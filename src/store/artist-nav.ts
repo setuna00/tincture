@@ -1,3 +1,4 @@
+import { goToPage } from '@/lib/route'
 import { create } from 'zustand'
 import { nextCollectionTitle, useLibrary } from './library'
 
@@ -12,12 +13,12 @@ export const useArtistStatus = create(() => ({ detail: false, zoom: false }))
 
 export function openInArtistLibrary(name: string) {
   useArtistNav.setState({ open: name, collection: null })
-  location.hash = '/artists'
+  goToPage('artists')
 }
 
 export function newCollectionInArtistLibrary(name: string) {
   const lib = useLibrary.getState()
   const c = lib.createCollection(nextCollectionTitle(lib.artistCollections), [name])
   useArtistNav.setState({ open: null, collection: c.id })
-  location.hash = '/artists'
+  goToPage('artists')
 }

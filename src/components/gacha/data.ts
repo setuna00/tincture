@@ -1,3 +1,5 @@
+import { t as tr, effectiveChipLang } from '@/i18n'
+import { treeLabel } from '@/lib/tree-label'
 import { toast } from 'sonner'
 import { listTree } from '@/components/discover/data'
 import { allChars, canonGender, charsOfWork, charWorksReady, worksOf } from '@/lib/char-works'
@@ -37,8 +39,9 @@ import { naiImageBlob } from '@/lib/nai-write'
 import { charsSourceName } from '@/lib/random-block'
 import { lookupTag } from '@/lib/tagdb'
 import { makeSection, nextCharColor } from '@/store/doc'
-import { findPool, splitTagKey, useGacha, useGachaRun, type Results } from '@/store/gacha'
+import { findPool, splitTagKey, tagKey, useGacha, useGachaRun, type Results } from '@/store/gacha'
 import { FAV_COLLECTION, useLibrary } from '@/store/library'
+import { useLists } from '@/store/lists'
 import { NSFW_MAX_LEVEL, newDocSettings, usePrefs } from '@/store/prefs'
 import { getDocStore, useTabs } from '@/store/tabs'
 import type { Character, Chip, Doc, Section } from '@/types'
@@ -76,6 +79,15 @@ export function resolveLiveSource(s: PoolSource): string[] | null | undefined {
   if (s.kind === 'chars') return resolveChars(s)
   return null
 }
+
+/** Random block rules read user lists live, so tags added to a list are drawn on the next reroll. */
+export function resolveMyList(s: Extract<PoolSource, { kind: 'mylist' }>): string[] | null {
+  const l = useLists.getState().lists.find((x) => x.id === s.list)
+  const n = l && findListNode(l.nodes, s.node)
+  return n ? allTags(n) : null
+}
+
+export const resolveRuleSource = (s: PoolSource) => (s.kind === 'mylist' ? resolveMyList(s) : resolveLiveSource(s))
 
 export const waitingForLive = (p: Pick<GachaPool, 'source'>) => p.source.some((s) => isLiveSource(s) && resolveLiveSource(s) === undefined)
 
@@ -121,34 +133,34 @@ export const sameSource = (a: PoolSource, b: PoolSource) =>
           ? b.kind === 'artistColl' && a.coll === b.coll
           : true)
 
-export const artistCollTitle = (id: string) => useLibrary.getState().artistCollections.find((c) => c.id === id)?.title ?? '（已删除的合集）'
+export const artistCollTitle = (id: string) => useLibrary.getState().artistCollections.find((c) => c.id === id)?.title ?? tr('gacha.data.deletedCollection')
 
-const pathLabel = (path: string, sep = ' / ') => path.split('/').map((x) => x.replace(/^@/, '')).join(sep)
+const pathLabel = (path: string, sep = ' / ') => path.split('/').map((x) => treeLabel(x.replace(/^@/, ''))).join(sep)
 
 export function sourceName(s: PoolSource, lists: readonly UserList[]): string {
   if (s.kind === 'artists') return artistsSourceName(s)
   if (s.kind === 'chars') return charsSourceName(s)
-  if (s.kind === 'artistColl') return s.coll === FAV_COLLECTION ? '收藏' : artistCollTitle(s.coll)
-  if (s.kind === 'work') return lookupTag(s.work)?.zh || s.work
+  if (s.kind === 'artistColl') return s.coll === FAV_COLLECTION ? tr('gacha.data.favorites') : artistCollTitle(s.coll)
+  if (s.kind === 'work') return charName(s.work)
   if (s.kind === 'list') return pathLabel(s.path)
   const l = lists.find((x) => x.id === s.list)
   const n = l && findListNode(l.nodes, s.node)
-  return l && n ? `${l.name} / ${n.title}` : '（已删除的 list）'
+  return l && n ? `${l.name} / ${n.title}` : l ? `${l.name}${tr('gacha.data.deletedNode')}` : tr('gacha.data.deletedList')
 }
 
-export const sourceTag = (s: PoolSource) => (s.kind === 'list' ? `分类 ${s.list.toUpperCase()}` : s.kind === 'mylist' ? '我的 list' : '')
+export const sourceTag = (s: PoolSource) => (s.kind === 'list' ? tr('gacha.data.category', { v0: s.list.toUpperCase() }) : s.kind === 'mylist' ? tr('gacha.data.myLists') : '')
 
 export const liveCount = (p: Pick<GachaPool, 'tags'>, off: readonly string[] = []) => (off.length ? p.tags.filter((t) => !off.includes(t)).length : p.tags.length)
 
 export const fmtN = (n: number) => n.toLocaleString('en-US')
 
 export function poolHeadLabel(p: Pick<GachaPool, 'kind' | 'source' | 'picked' | 'tags'>, lists: readonly UserList[], off: readonly string[] = []): string {
-  const n = `${fmtN(liveCount(p, off))}${p.kind === 'artist' ? ' 位' : ''}`
-  if (!p.source.length) return `单独选择 · ${n}`
+  const n = `${fmtN(liveCount(p, off))}${p.kind === 'artist' ? tr('gacha.data.artists', { count: liveCount(p, off) }) : ''}`
+  if (!p.source.length) return tr('gacha.data.individualSelections', { v0: n })
   if (p.source.length === 1 && !p.picked?.length) return `${p.source[0].kind === 'list' ? pathLabel(p.source[0].path, '/') : sourceName(p.source[0], lists)} · ${n}`
   const extra = p.picked?.length ? ` + ${p.picked.length}` : ''
-  if (p.kind === 'char' && p.source.every((s) => s.kind === 'work')) return `${p.source.length} 部作品${extra} · ${n}`
-  return `${p.source.length} 个${p.kind === 'artist' || p.kind === 'char' ? '来源' : '分类'}${extra} · ${n}`
+  if (p.kind === 'char' && p.source.every((s) => s.kind === 'work')) return tr('gacha.data.works', { v0: p.source.length, v1: extra, v2: n })
+  return tr('gacha.data.label', { v0: p.source.length, v1: p.kind === 'artist' || p.kind === 'char' ? tr('gacha.data.sources') : tr('gacha.data.categories'), v2: extra, v3: n })
 }
 
 export const ratingMode = () => (usePrefs.getState().nsfw === 'off' ? 'sfw' : 'all')
@@ -160,7 +172,7 @@ export function drawCtx(p: Pick<GachaPool, 'kind'> & Partial<Pick<GachaPool, 'so
     const algo = poolArtistAlgo(p.source)
     const mode = ratingMode()
     const countOf = algo === 'count' ? artistCount : (n: string) => artistScore(n, algo, mode) ?? 0
-    return { countOf, allowed: (n) => nsfw || !isNsfwOnlyArtist(n), rng: Math.random }
+    return { countOf, allowed: (n) => nsfw || !isNsfwOnlyArtist(n), rng: Math.random, weights: usePrefs.getState().artistWeights }
   }
   if (p.kind === 'char') return { countOf: (t) => lookupTag(t)?.count ?? 0, allowed: () => true, rng: Math.random }
   return { countOf: (t) => lookupTag(t)?.count ?? 0, allowed: (t) => (lookupTag(t)?.level ?? 0) <= max, rng: Math.random }
@@ -215,11 +227,20 @@ function syncChars(c: GachaCollection, prev: Results, next: Results, rollKids: R
   }
 }
 
-function commit(c: GachaCollection, results: Results, push = true, rollKids: ReadonlySet<string> = new Set()) {
+type CommitOptions = { history?: 'append' | 'keep' | 'restore'; rollKids?: ReadonlySet<string>; replacements?: Map<string, string> }
+export function commit(c: GachaCollection, results: Results, { history = 'append', rollKids = new Set<string>(), replacements }: CommitOptions = {}) {
   const run = useGachaRun.getState()
-  syncChars(c, run.results[c.id] ?? {}, results, rollKids)
-  const history = push ? [{ at: Date.now(), results }, ...(run.history[c.id] ?? [])].slice(0, 12) : run.history[c.id]
-  run.set({ results: { ...run.results, [c.id]: results }, history: { ...run.history, ...(history ? { [c.id]: history } : {}) }, rollSeq: run.rollSeq + 1 })
+  if (history !== 'restore') syncChars(c, run.results[c.id] ?? {}, results, rollKids)
+  const remap = (key: string) => replacements?.get(key) ?? key
+  const present = new Set(Object.entries(results).flatMap(([pool, draws]) => draws.map((d) => tagKey(pool, d.tag))))
+  const anchor = run.anchor && remap(run.anchor)
+  run.set({
+    results: { ...run.results, [c.id]: results },
+    ...(history === 'append' && { history: { ...run.history, [c.id]: [{ at: Date.now(), results }, ...(run.history[c.id] ?? [])].slice(0, 12) } }),
+    selTags: run.selTags.map(remap).filter((key) => present.has(key)),
+    anchor: anchor && present.has(anchor) ? anchor : null,
+    selPools: run.selPools.filter((id) => c.pools.some((p) => p.id === id)),
+  })
 }
 
 export function rollPools(c: GachaCollection, ids?: string[]) {
@@ -234,7 +255,7 @@ export function rollPools(c: GachaCollection, ids?: string[]) {
     next[p.id] = drawPool(p, prev[p.id] ?? [], { ...effective(c.id, p), exclude: exclude(c.id, p.id), ctx: drawCtx(p) })
     if (p.kind === 'char') rollKids.add(p.id)
   }
-  commit(c, next, true, rollKids)
+  commit(c, next, { rollKids })
 }
 
 export function ensureResults(c: GachaCollection) {
@@ -244,7 +265,7 @@ export function ensureResults(c: GachaCollection) {
   if (!missing.length && !kidsMissing) return
   const next: Results = { ...prev }
   for (const p of missing) next[p.id] = drawPool(p, [], { ...effective(c.id, p), exclude: exclude(c.id, p.id), ctx: drawCtx(p) })
-  commit(c, next, !prev)
+  commit(c, next, { history: prev ? 'keep' : 'append' })
 }
 
 function byPool(keys: readonly string[]): Map<string, string[]> {
@@ -259,17 +280,16 @@ function byPool(keys: readonly string[]): Map<string, string[]> {
 export function rerollTags(c: GachaCollection, keys: readonly string[]) {
   const prev = useGachaRun.getState().results[c.id] ?? {}
   const next: Results = { ...prev }
-  const newKeys: string[] = []
+  const replacements = new Map<string, string>()
   for (const [pid, tags] of byPool(keys)) {
     const hit = poolOf(c, pid)
     if (!hit) continue
     const before = prev[pid] ?? []
     const after = rerollDraws(hit.pool, before, tags, { popularity: effective(c.id, hit.pool).popularity, exclude: exclude(c.id, hit.exId), ctx: drawCtx(hit.pool) })
     next[pid] = hit.pool.kind === 'char' ? after.map((d, i) => (d.tag !== before[i]?.tag ? { tag: d.tag, ...(d.locked ? { locked: true } : {}) } : d)) : after
-    after.forEach((d, i) => tags.includes(before[i]?.tag ?? '') && newKeys.push(`${pid}|${d.tag}`))
+    before.forEach((d, i) => after[i] && replacements.set(tagKey(pid, d.tag), tagKey(pid, after[i].tag)))
   }
-  commit(c, next)
-  if (useGachaRun.getState().selTags.length) useGachaRun.getState().set({ selTags: newKeys, anchor: newKeys[0] ?? null })
+  commit(c, next, { replacements })
 }
 
 export function toggleLockTags(c: GachaCollection, keys: readonly string[]) {
@@ -278,7 +298,7 @@ export function toggleLockTags(c: GachaCollection, keys: readonly string[]) {
   const all = [...groups].every(([pid, tags]) => (prev[pid] ?? []).filter((d) => tags.includes(d.tag)).every((d) => d.locked))
   const next: Results = { ...prev }
   for (const [pid, tags] of groups) next[pid] = (prev[pid] ?? []).map((d) => (tags.includes(d.tag) ? { ...d, locked: all ? undefined : true } : d))
-  commit(c, next, false)
+  commit(c, next, { history: 'keep' })
 }
 
 export function toggleLockPools(c: GachaCollection, ids: readonly string[]) {
@@ -291,15 +311,14 @@ export function toggleLockPools(c: GachaCollection, ids: readonly string[]) {
 export function refit(c: GachaCollection, p: GachaPool) {
   const prev = useGachaRun.getState().results[c.id] ?? {}
   if (!prev[p.id]) return
-  commit(c, { ...prev, [p.id]: fitDraws(p, prev[p.id], { ...effective(c.id, p), exclude: exclude(c.id, p.id), ctx: drawCtx(p) }) }, false)
+  commit(c, { ...prev, [p.id]: fitDraws(p, prev[p.id], { ...effective(c.id, p), exclude: exclude(c.id, p.id), ctx: drawCtx(p) }) }, { history: 'keep' })
 }
 
 export function dropTags(c: GachaCollection, keys: readonly string[]) {
   const prev = useGachaRun.getState().results[c.id] ?? {}
   const next: Results = { ...prev }
   for (const [pid, tags] of byPool(keys)) next[pid] = (prev[pid] ?? []).filter((d) => !tags.includes(d.tag))
-  commit(c, next, false)
-  useGachaRun.getState().set({ selTags: [], anchor: null })
+  commit(c, next, { history: 'keep' })
 }
 
 export function drawChips(p: Pick<GachaPool, 'kind'>, draws: readonly Draw[]): Chip[] {
@@ -312,7 +331,7 @@ export function workOf(p: Pick<GachaPool, 'source' | 'sourceTags'>, tag: string)
   return s?.kind === 'work' ? s.work : (worksOf(tag)[0] ?? null)
 }
 
-export const charName = (tag: string) => lookupTag(tag)?.zh || tag
+export const charName = (tag: string) => effectiveChipLang('zh') === 'en' ? tag : lookupTag(tag)?.zh || tag
 
 const charChips = (p: GachaPool, tag: string) => {
   const work = workOf(p, tag)
@@ -321,13 +340,13 @@ const charChips = (p: GachaPool, tag: string) => {
 
 export function drawnCharacter(results: Results, p: GachaPool, d: Draw, color: Character['color']): Character {
   const work = workOf(p, d.tag)
-  const first = makeSection('角色', charChips(p, d.tag), color)
+  const first = makeSection(tr('gacha.data.character'), charChips(p, d.tag), color)
   const kids = charRows(results, p, d.tag)
     .filter((r) => r.draws.length)
     .map((r) => makeSection(r.pool.name, drawChips(r.pool, r.draws), color))
   const ch: Character = { id: newId('ch'), name: charName(d.tag), gender: d.gender ?? 'other', color, prompt: [first, ...kids], uc: [], enabled: true, center: { x: 0.5, y: 0.5 } }
   if (d.genderExtra) ch.genderExtra = structuredClone(d.genderExtra)
-  if (work) ch.work = lookupTag(work)?.zh || work
+  if (work) ch.work = charName(work)
   return ch
 }
 
@@ -356,7 +375,7 @@ const poolSections = (c: GachaCollection, results: Results, ids?: readonly strin
 
 export function resultsDoc(c: GachaCollection, results: Results, ids?: readonly string[]): Doc {
   const count = countChips(c, results, ids)
-  const countSec: Section[] = count?.length ? [makeSection('人数', count.map((t) => toChip(tagChip(t))), 'slate')] : []
+  const countSec: Section[] = count?.length ? [makeSection(tr('gacha.data.characterCount'), count.map((t) => toChip(tagChip(t))), 'slate')] : []
   const settings = newDocSettings()
   return {
     base: { prompt: [...countSec, ...poolSections(c, results, ids)], uc: [] },
@@ -372,12 +391,12 @@ const goEditor = () => (location.hash = '/')
 
 export async function copyLine(c: GachaCollection) {
   const text = resultLine(c, useGachaRun.getState().results[c.id] ?? {})
-  if (!text) return void toast.error('本次未抽到内容')
+  if (!text) return void toast.error(tr('gacha.data.nothingDrawn'))
   try {
     await navigator.clipboard.writeText(text)
-    toast.success('已复制', { description: text })
+    toast.success(tr('gacha.data.copied'), { description: text })
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('gacha.data.copyFailedNoClipboardPermission'))
   }
 }
 
@@ -385,9 +404,9 @@ export async function copyNaiImage(c: GachaCollection) {
   const doc = resultsDoc(c, useGachaRun.getState().results[c.id] ?? {})
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': naiImageBlob(doc) })])
-    toast.success('已复制 NAI 图', { description: '在 NAI 中按 Ctrl+V，选择 Import Metadata；导入位置和生成参数需勾选 Settings' })
+    toast.success(tr('gacha.data.copiedNAIImage'), { description: tr('gacha.data.pressCtrlVInNAIAndSelectImportMetadata') })
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('gacha.data.copyFailedNoClipboardPermission'))
   }
 }
 
@@ -398,7 +417,7 @@ export function openInNewTab(c: GachaCollection) {
   const id = tabs.newTab()
   useTabs.getState().openInTab(id, doc)
   goEditor()
-  toast(`已在新 tab 中打开 · ${doc.base.prompt.length} 个区块${doc.characters.length ? ` · ${doc.characters.length} 个角色` : ''}`)
+  toast(tr('gacha.data.openedInNewTabBlocks', { v0: doc.base.prompt.length, v1: doc.characters.length ? tr('gacha.data.characters', { v0: doc.characters.length }) : '' }))
 }
 
 export function insertIntoCurrent(c: GachaCollection) {
@@ -408,12 +427,12 @@ export function insertIntoCurrent(c: GachaCollection) {
   const store = getDocStore(tabs.activeId)
   const sections = poolSections(c, results)
   const chars = drawnCharacters(c, results, undefined, store.getState().doc.characters.map((x) => x.color))
-  if (!sections.length && !chars.length) return void toast.error('本次未抽到内容')
+  if (!sections.length && !chars.length) return void toast.error(tr('gacha.data.nothingDrawn'))
   const n = store.getState().insertMany({ prompt: sections, characters: chars })
   goEditor()
-  if (n < chars.length) return void toast(`角色数已达上限（${maxCharacters(store.getState().doc.settings.model)}），已添加 ${n} 个`)
-  const what = [sections.length ? `${sections.length} 个区块` : '', n ? `${n} 个角色` : ''].filter(Boolean).join(' · ')
-  docUndoToast(store, `已插入 ${what}`)
+  if (n < chars.length) return void toast(tr('gacha.data.characterLimitReachedAdded', { v0: maxCharacters(store.getState().doc.settings.model), v1: n }))
+  const what = [sections.length ? tr('gacha.data.blocks', { v0: sections.length, count: sections.length }) : '', n ? tr('gacha.data.characters2', { v0: n, count: n }) : ''].filter(Boolean).join(' · ')
+  docUndoToast(store, tr('gacha.data.inserted', { v0: what }))
 }
 
 export const asText = (c: GachaCollection, keys: readonly string[]) =>

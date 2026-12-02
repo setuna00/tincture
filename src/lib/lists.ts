@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { produce } from 'immer'
 import { newId, parsePrompt, chipLiteral } from './nai'
 import { untitledName, type ListNode } from './discover'
@@ -313,11 +314,11 @@ export function exampleLists(): UserList[] {
   const n = (title: string, tags: string, children: UserListNode[] = []): UserListNode => ({ ...newNode(title, tags ? tags.split(', ') : []), children })
   return [
     {
-      ...newList('樱花场景'),
+      ...newList(tr('ai.examples.cherryBlossomScene')),
       createdAt: 0,
       nodes: [
-        n('人物', '', [n('发型', 'hime cut, sidelocks, bangs, hair flower, hair ornament, floating hair'), n('表情', 'smile, light smile, gentle smile, closed eyes, half-closed eyes, blush')]),
-        n('场景', '', [n('樱花', 'cherry blossoms, petals, falling petals, petals on liquid, under tree, spring (season)'), n('光', 'backlighting, sunlight, dappled sunlight, light rays, rim lighting, lens flare')]),
+        n(tr('ai.examples.people'), '', [n(tr('ai.examples.hair'), 'hime cut, sidelocks, bangs, hair flower, hair ornament, floating hair'), n(tr('ai.examples.expressions'), 'smile, light smile, gentle smile, closed eyes, half-closed eyes, blush')]),
+        n(tr('ai.examples.scene'), '', [n(tr('ai.examples.cherryBlossoms'), 'cherry blossoms, petals, falling petals, petals on liquid, under tree, spring (season)'), n(tr('ai.examples.light'), 'backlighting, sunlight, dappled sunlight, light rays, rim lighting, lens flare')]),
       ],
     },
   ]

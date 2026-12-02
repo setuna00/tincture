@@ -1,12 +1,23 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cp, readdir, rename, rm, stat, unlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp, FILE_CSP, PAGE_CSP } from './app.ts'
 import type { Config } from './config.ts'
 import { Library, LibraryLocked, pngSeed } from './library.ts'
+import { IMAGE_FILE_LIMIT, VIBE_TEXT_LIMIT } from '../src/lib/ref-file-limits.ts'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, renameSync: vi.fn(fs.renameSync) }
+})
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readdir: vi.fn(fs.readdir), rename: vi.fn(fs.rename), stat: vi.fn(fs.stat), unlink: vi.fn(fs.unlink) }
+})
 
 let root: string
 let config: Config
@@ -41,6 +52,25 @@ const meta = (id: string, extra: object = {}) => ({ id, tabId: 't_a', batch: 'b1
 const postImage = (lib: string, id: string, bytes = png(1000), extra: object = {}) =>
   app.inject({ method: 'POST', url: '/api/images', headers: { ...H, 'x-pe-library': lib, 'content-type': 'application/x-pe-image' }, payload: framed(meta(id, extra), { meta: { title: '雨夜' } }, bytes) })
 
+it('reads only absolute local reference files within the editor import limits', async () => {
+  const get = (file: string) => app.inject({ url: '/api/agent/file', query: { path: file }, headers: H })
+  for (const [ext, mime] of Object.entries({ PNG: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', naiv4vibe: 'application/json', naiv4vibebundle: 'application/json' })) {
+    const file = path.join(root, `参考.${ext}`)
+    writeFileSync(file, png(8))
+    const res = await get(file)
+    expect(res.headers['content-type']).toMatch(mime)
+    expect(res.rawPayload).toEqual(Buffer.from(png(8)))
+    truncateSync(file, (mime === 'application/json' ? VIBE_TEXT_LIMIT : IMAGE_FILE_LIMIT) + 1)
+    expect((await get(file)).statusCode).toBe(413)
+  }
+  expect((await get('relative.png')).statusCode).toBe(400)
+  expect((await get('https://example.com/a.jpg')).statusCode).toBe(400)
+  expect((await get(path.join(root, 'absent.webp'))).statusCode).toBe(404)
+  expect((await get(path.join(root, 'secret.txt'))).statusCode).toBe(415)
+  mkdirSync(path.join(root, 'dir.png'))
+  expect((await get(path.join(root, 'dir.png'))).statusCode).toBeGreaterThanOrEqual(400)
+})
+
 describe('kv', () => {
   it('空库 → 写 → 启动时一次取全；中文原样', async () => {
     const b = await boot()
@@ -71,6 +101,64 @@ describe('kv', () => {
 })
 
 describe('图', () => {
+  it('shares one directory scan across concurrent document histories and retries a failed scan', async () => {
+    const { libraryId } = await boot()
+    await postImage(libraryId, 'img_a')
+    const list = (tab: string) => app.inject({ method: 'GET', url: `/api/images?tab=${tab}`, headers: H })
+    vi.mocked(readdir).mockClear()
+    const [a, b] = await Promise.all([list('t_a'), list('t_b')])
+    expect(a.json()).toMatchObject([{ id: 'img_a' }])
+    expect(b.json()).toEqual([])
+    expect(readdir).toHaveBeenCalledOnce()
+    vi.mocked(readdir).mockRejectedValueOnce(new Error('scan failed'))
+    expect((await list('t_a')).statusCode).toBe(500)
+    expect((await list('t_a')).statusCode).toBe(200)
+  })
+
+  it('skips a recovery candidate whose stat fails and recovers it on the next scan', async () => {
+    const { libraryId } = await boot()
+    await postImage(libraryId, 'lost')
+    await postImage(libraryId, 'good')
+    const dir = path.join(config.defaultLibraryDir, 'images', '2026-10')
+    renameSync(path.join(dir, 'lost.webp'), path.join(dir, 'moved.webp'))
+    vi.mocked(stat).mockRejectedValueOnce(new Error('stat failed'))
+    const list = () => app.inject({ method: 'GET', url: '/api/images?tab=t_a', headers: H })
+    const first = await list()
+    expect(first.statusCode).toBe(200)
+    expect(first.json().filter((x: { missing?: boolean }) => x.missing)).toMatchObject([{ id: 'lost' }])
+    expect((await list()).json().some((x: { missing?: boolean }) => x.missing)).toBe(false)
+  })
+
+  it('retains locked files on purge and startup, then deletes records for absent files', async () => {
+    const { libraryId } = await boot()
+    await postImage(libraryId, 'busy')
+    const headers = { ...H, 'x-pe-library': libraryId }
+    const del = (suffix: string) => app.inject({ method: 'DELETE', url: '/api/images/busy' + suffix, headers })
+    await del('')
+    const locked = Object.assign(new Error('locked'), { code: 'EPERM' })
+    vi.mocked(unlink).mockRejectedValueOnce(locked)
+    expect((await del('?purge=1')).statusCode).toBe(423)
+    expect((await boot()).empty).toBe(false)
+    await app.close()
+    app = await buildApp(config)
+    vi.mocked(unlink).mockRejectedValueOnce(locked)
+    expect(await boot()).toMatchObject({ empty: false, imageTabs: [] })
+    unlinkSync(path.join(config.defaultLibraryDir, 'images', '2026-10', 'busy.webp'))
+    expect((await del('?purge=1')).statusCode).toBe(204)
+    expect((await boot()).empty).toBe(true)
+  })
+
+  it('cleans only the temporary file of a failed atomic write', async () => {
+    const { libraryId } = await boot()
+    await postImage(libraryId, 'original')
+    const dir = path.join(config.defaultLibraryDir, 'images', '2026-10')
+    writeFileSync(path.join(dir, 'other.tmp'), 'keep')
+    vi.mocked(rename).mockRejectedValueOnce(new Error('rename failed'))
+    expect((await postImage(libraryId, 'original', png(5))).statusCode).toBe(500)
+    expect(readdirSync(dir).sort()).toEqual(['original.webp', 'other.tmp'])
+    expect(readFileSync(path.join(dir, 'original.webp'))).toEqual(Buffer.from(png(1000)))
+  })
+
   it('上传 → 列表（带快照）→ 原样读回；文件在 images/年-月/', async () => {
     const { libraryId } = await boot()
     const bytes = png(5000)
@@ -190,7 +278,11 @@ describe('配图', () => {
     await putA('tpl-img:abc', png(400))
     expect(readdirSync(path.join(config.defaultLibraryDir, 'assets'))).toHaveLength(2)
     expect((await app.inject({ method: 'GET', url: '/api/assets/tpl-img%3Aabc', headers: H })).rawPayload.length).toBe(400)
-    await app.inject({ method: 'DELETE', url: '/api/assets/tpl-img%3Aabc', headers: { ...H, 'x-pe-library': libraryId } })
+    const del = () => app.inject({ method: 'DELETE', url: '/api/assets/tpl-img%3Aabc', headers: { ...H, 'x-pe-library': libraryId } })
+    vi.mocked(unlink).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EBUSY' }))
+    expect((await del()).statusCode).toBe(500)
+    expect((await app.inject({ method: 'GET', url: '/api/assets/tpl-img%3Aabc', headers: H })).rawPayload.length).toBe(400)
+    expect((await del()).statusCode).toBe(204)
     expect((await app.inject({ method: 'GET', url: '/api/assets/tpl-img%3Aabc', headers: H })).statusCode).toBe(404)
     expect(readdirSync(path.join(config.defaultLibraryDir, 'assets'))).toHaveLength(1)
   })
@@ -213,6 +305,62 @@ describe('迁移', () => {
   const stageAsset = (lib: string, token: string, key: string, bytes: Uint8Array) =>
     app.inject({ method: 'POST', url: `/api/migrate/${token}/asset?key=${encodeURIComponent(key)}`, headers: { ...H, 'x-pe-library': lib, 'content-type': 'image/webp' }, payload: Buffer.from(bytes) })
   const commit = (lib: string, token: string, body: object) => app.inject({ method: 'POST', url: `/api/migrate/${token}/commit`, headers: { ...H, 'x-pe-library': lib }, payload: body })
+
+  it.each(['versionOrphans', 'kvApply', 'counts'] as const)('keeps records and files consistent when %s fails', async (method) => {
+    const lib = new Library(config.defaultLibraryDir)
+    try {
+      const token = await lib.beginMigration()
+      await lib.stageImage(token, { ...meta('img_1'), size: 4 }, '{}', png(4))
+      const file = path.join(lib.dir, 'images', '2026-10', 'img_1.webp')
+      vi.spyOn(lib, method).mockImplementationOnce(() => { throw new Error('injected failure') })
+      await expect(lib.commitMigration(token, { test: 'ok' }, { images: 1, imageBytes: 4, assets: 0, assetBytes: 0 })).rejects.toThrow('injected failure')
+      const committed = method === 'counts'
+      expect(lib.imageFile('img_1') !== null).toBe(committed)
+      expect(lib.kvGet('test')).toBe(committed ? 'ok' : undefined)
+      expect(existsSync(file)).toBe(committed)
+    } finally {
+      lib.close()
+    }
+  })
+
+  it('rolls back staged versions and preserves a pre-existing file with the same image name', async () => {
+    const lib = new Library(config.defaultLibraryDir)
+    try {
+      const token = await lib.beginMigration()
+      await lib.stageImage(token, { ...meta('img_1'), size: 4 }, '{}', png(4))
+      lib.stageVersion(token, { id: 'v1', docId: 'doc', n: 1, kind: 'ai', createdAt: 1 }, '{}')
+      const dir = path.join(lib.dir, 'images', '2026-10')
+      mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, 'img_1.webp')
+      writeFileSync(file, 'keep')
+      vi.spyOn(lib, 'versionOrphans').mockImplementationOnce(() => { throw new Error('version failure') })
+      await expect(lib.commitMigration(token, {}, { images: 1, imageBytes: 4, assets: 0, assetBytes: 0, versions: 1 })).rejects.toThrow('version failure')
+      expect(JSON.parse(lib.versionsJson('doc'))).toEqual([])
+      expect(lib.imageFile('img_1')).toBeNull()
+      expect(readdirSync(dir)).toEqual(['img_1.webp'])
+      expect(readFileSync(file, 'utf8')).toBe('keep')
+    } finally {
+      lib.close()
+    }
+  })
+
+  it('preserves an unregistered staging folder through open, interrupted migration and commit', async () => {
+    const foreign = path.join(config.defaultLibraryDir, '.migrating')
+    mkdirSync(foreign, { recursive: true })
+    writeFileSync(path.join(foreign, 'foo'), 'keep')
+    const { libraryId } = await boot()
+    expect(readFileSync(path.join(foreign, 'foo'), 'utf8')).toBe('keep')
+    const first = (await begin(libraryId)).json().token
+    await stage(libraryId, first, 'img_1', png(3))
+    await app.close()
+    app = await buildApp(config)
+    await boot()
+    expect(readdirSync(config.defaultLibraryDir).filter((f) => f.startsWith('.migrating'))).toEqual(['.migrating'])
+    const token = (await begin(libraryId)).json().token
+    expect((await commit(libraryId, token, { kv: {}, expect: { images: 0, imageBytes: 0, assets: 0, assetBytes: 0 } })).statusCode).toBe(200)
+    expect(readFileSync(path.join(foreign, 'foo'), 'utf8')).toBe('keep')
+    expect(readdirSync(config.defaultLibraryDir).filter((f) => f.startsWith('.migrating'))).toEqual(['.migrating'])
+  })
 
   it('空库：暂存 → 核对 → 一次写进去；之后库不是空的，不能再迁', async () => {
     const { libraryId } = await boot()
@@ -252,6 +400,81 @@ describe('迁移', () => {
 describe('图库文件夹', () => {
   const change = (lib: string, dir: string) => app.inject({ method: 'POST', url: '/api/library', headers: { ...H, 'x-pe-library': lib }, payload: { dir } })
 
+  it('binds writes and migration requests to the folder even after copying the whole database', async () => {
+    const original = await boot()
+    await app.close()
+    const copy = path.join(root, '副本')
+    await cp(original.dir, copy, { recursive: true })
+    app = await buildApp(config)
+    expect((await boot()).libraryId).toBe(original.libraryId)
+    expect((await change(original.libraryId, copy)).statusCode).toBe(200)
+    const duplicate = await boot()
+    expect(duplicate.libraryId).not.toBe(original.libraryId)
+    expect((await put(original.libraryId, { set: { x: '1' } })).statusCode).toBe(409)
+    const begin = await app.inject({ method: 'POST', url: '/api/migrate/begin', headers: { ...H, 'x-pe-library': original.libraryId } })
+    expect(begin.statusCode).toBe(409)
+    expect((await boot()).kv).toEqual({})
+    expect((await put(duplicate.libraryId, { set: { x: '2' } })).statusCode).toBe(204)
+  })
+
+  it('preserves the write identifier when the same folder is reopened through a directory alias', async () => {
+    const original = await boot()
+    await app.close()
+    let alias = path.join(root, 'Alias')
+    try {
+      symlinkSync(original.dir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (e) {
+      // Restricted Windows runners can still exercise a case-only alias.
+      if (process.platform !== 'win32' || (e as NodeJS.ErrnoException).code !== 'EPERM') throw e
+      alias = original.dir
+    }
+    const lib = new Library(process.platform === 'win32' ? alias.toUpperCase() : alias)
+    try {
+      expect(lib.writeId).toBe(original.libraryId)
+    } finally {
+      lib.close()
+    }
+  })
+
+  it('checks writability concurrently without changing existing files', async () => {
+    const { libraryId, dir } = await boot()
+    const existing = path.join(dir, `.write-test-${process.pid}`)
+    writeFileSync(existing, 'keep')
+    const results = await Promise.all([change(libraryId, dir), change(libraryId, dir)])
+    expect(results.map((r) => r.statusCode)).toEqual([200, 200])
+    expect(readdirSync(dir).filter((f) => f.startsWith('.write-test-'))).toEqual([path.basename(existing)])
+    expect(readFileSync(existing, 'utf8')).toBe('keep')
+  })
+
+  it('ignores out-of-library file records during lookup, cleanup and permanent deletion', async () => {
+    const dir = path.join(config.defaultLibraryDir, 'nested')
+    const external = path.join(root, 'outside.txt')
+    writeFileSync(external, 'keep')
+    const lib = new Library(dir)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const stored = '../../outside.txt'
+      for (const id of ['live', 'deleted']) await lib.addImage({ ...meta(id), size: 1 }, '{}', png(1))
+      lib.db.prepare('UPDATE images SET file = ?').run(stored)
+      await lib.putAsset('tpl-img:k', 'image/png', png(1))
+      lib.db.prepare('UPDATE assets SET file = ?').run(stored)
+      lib.softDelete('deleted')
+      await lib.tidy()
+      expect(await lib.checkFiles()).toMatchObject({ relinked: 0, missing: 1 })
+      expect(lib.imageFile('live')).toBeNull()
+      expect(lib.assetFile('tpl-img:k')).toBeNull()
+      await lib.purge('live')
+      await lib.delAsset('tpl-img:k')
+      expect(lib.isEmpty()).toBe(true)
+      expect(lib.restore('deleted')).toBe(false)
+      expect(readFileSync(external, 'utf8')).toBe('keep')
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+      lib.close()
+    }
+  })
+
   it('换文件夹：校验路径；换成功 = 换一个库（不复制），记进 settings.json；重启后照旧', async () => {
     const { libraryId } = await boot()
     await put(libraryId, { set: { 'pe:prefs': '1' } })
@@ -285,6 +508,52 @@ describe('图库文件夹', () => {
     expect(r.json()).toMatchObject({ dir: gone })
     expect(existsSync(gone)).toBe(false)
   })
+
+  it('keeps the selected library writable and releases the candidate when saving settings fails', async () => {
+    const first = await boot()
+    const selected = path.join(root, 'selected')
+    expect((await change(first.libraryId, selected)).statusCode).toBe(200)
+    const current = await boot()
+    const file = path.join(config.appDir, 'settings.json')
+    const saved = readFileSync(file, 'utf8')
+    const candidate = path.join(root, 'candidate')
+    vi.mocked(renameSync).mockImplementationOnce(() => { throw new Error('settings rename failed') })
+    const res = await change(current.libraryId, candidate)
+    expect(res.statusCode).toBe(500)
+    expect(res.json().message).toBe('settings rename failed')
+    expect(readFileSync(file, 'utf8')).toBe(saved)
+    expect(readdirSync(config.appDir).some(name => name.endsWith('.tmp'))).toBe(false)
+    expect((await put(current.libraryId, { set: { k: 'still writable' } })).statusCode).toBe(204)
+    expect(await boot()).toMatchObject({ dir: selected, libraryId: current.libraryId, kv: { k: 'still writable' } })
+    expect(existsSync(path.join(candidate, 'library.db'))).toBe(true)
+    new Library(candidate).close()
+  })
+
+  it('allows switches only within the configured test root, including through directory links', async () => {
+    await app.close()
+    const testRoot = path.join(root, 'suite')
+    app = await buildApp({ ...config, test: true, testRoot, defaultLibraryDir: path.join(testRoot, 'library') })
+    const current = await boot()
+    const outside = path.join(root, 'suite-other')
+    mkdirSync(outside)
+    const link = path.join(testRoot, 'link')
+    const rejected = [testRoot, outside, path.join(outside, 'new')]
+    try {
+      symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+      rejected.push(link, path.join(link, 'new'))
+    } catch (e) {
+      if (process.platform !== 'win32' || (e as NodeJS.ErrnoException).code !== 'EPERM') throw e
+    }
+    for (const dir of rejected) {
+      const res = await change(current.libraryId, dir)
+      expect(res.statusCode).toBe(400)
+      expect(res.json().code).toBe('LIBRARY_WRITE_FAILED')
+    }
+    expect(readdirSync(outside)).toEqual([])
+    const other = path.join(testRoot, 'other')
+    expect((await change(current.libraryId, other)).statusCode).toBe(200)
+    expect(await boot()).toMatchObject({ dir: other, empty: true })
+  })
 })
 
 describe('测试模式', () => {
@@ -303,6 +572,37 @@ describe('测试模式', () => {
     expect((await boot({ cookie: 'pe-test=b' })).kv).toEqual({ k: 'b' })
     expect((await put(a.libraryId, { set: { k: 'late' } }, { cookie: 'pe-test=a' })).statusCode).toBe(409)
     expect(readdirSync(config.defaultLibraryDir).sort()).toEqual(['a', 'b'])
+  })
+
+  it('清空时同时进来的请求等清空完，不在删文件时打开图库', async () => {
+    await app.close()
+    app = await buildApp({ ...config, test: true })
+    let resumeWipe!: () => void
+    const gate = new Promise<void>(resolve => { resumeWipe = resolve })
+    app.addHook('preHandler', (req, _reply, done) => {
+      done()
+      if (req.headers['x-test-during-wipe']) resumeWipe()
+    })
+    const c = { cookie: 'pe-test=a' }
+    const a = await boot(c)
+    await put(a.libraryId, { set: { k: 'a' } }, c)
+    const wipe = Library.wipe
+    const paused = vi.spyOn(Library, 'wipe').mockImplementationOnce(async dir => {
+      await gate
+      await wipe(dir)
+    })
+    try {
+      const reset = app.inject({ method: 'POST', url: '/api/test/reset', headers: { ...H, ...c }, payload: { kv: { k: 'fresh' } } })
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledOnce())
+      const during = await boot({ ...c, 'x-test-during-wipe': '1' })
+      const r = await reset
+      expect(r.statusCode, r.body).toBe(200)
+      expect(r.json().libraryId).not.toBe(a.libraryId)
+      expect(during).toMatchObject({ libraryId: r.json().libraryId, kv: { k: 'fresh' } })
+    } finally {
+      resumeWipe()
+      paused.mockRestore()
+    }
   })
 })
 

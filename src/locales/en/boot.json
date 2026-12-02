@@ -1,0 +1,13 @@
+{
+  "otherBrowserTab": "Already open in another browser tab",
+  "loadAfterTabCloses": "Will load automatically when the other tab closes",
+  "movingToLibrary": "Moving data to the library folder",
+  "loadAfterServiceStarts": "Will load automatically when the local service starts",
+  "libraryLocked": "The library folder is in use by another window",
+  "loadAfterWindowCloses": "Will load automatically when the other window closes",
+  "cannotMoveToLibrary": "Cannot move data to the library folder",
+  "browserDataKept": "Browser data is unchanged; reload to retry",
+  "movedToLibrary": "Moved data to the library folder",
+  "duplicateNamesNumbered_one": "Added a number to {{count}} duplicate name",
+  "duplicateNamesNumbered_other": "Added numbers to {{count}} duplicate names"
+}

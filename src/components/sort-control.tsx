@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { ArrowDown02Icon, ArrowUp02Icon, Sorting01Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
 import { Button } from '@/components/ui/button'
@@ -23,17 +25,18 @@ export function SortControl<T extends string>({
   onFlip: () => void
   testId: string
 }) {
+  useTranslation()
   return (
     <div className="flex h-7 shrink-0 items-center rounded-md border border-border bg-background shadow-xs" data-testid={`${testId}-sort-group`}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="h-full gap-1.5 rounded-r-none pr-2 pl-2.5 text-[12px] font-normal text-ink-2" aria-label={`排序：${labels[by]}`} data-testid={`${testId}-sort`}>
+          <Button variant="ghost" className="h-full gap-1.5 rounded-r-none pr-2 pl-2.5 text-[12px] font-normal text-ink-2" aria-label={tr('common.sortBy', { v0: labels[by] })} data-testid={`${testId}-sort`}>
             <Icon icon={Sorting01Icon} size={14} className="text-ink-2" />
             {labels[by]}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-36" data-testid={`${testId}-sort-menu`}>
-          <DropdownMenuLabel className="text-ink-3">排序方式</DropdownMenuLabel>
+          <DropdownMenuLabel className="text-ink-3">{tr('common.sortOrder')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={by} onValueChange={(v) => onBy(v as T)}>
             {options.map((o) => (
               <DropdownMenuRadioItem key={o} value={o} className="text-[13px]" data-testid={`${testId}-sort-${o}`}>
@@ -50,7 +53,7 @@ export function SortControl<T extends string>({
             <Icon icon={desc ? ArrowDown02Icon : ArrowUp02Icon} size={16} />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{dirLabel}（点击反转）</TooltipContent>
+        <TooltipContent>{tr('common.reverseSort', { v0: dirLabel })}</TooltipContent>
       </Tooltip>
     </div>
   )

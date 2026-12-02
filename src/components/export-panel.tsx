@@ -1,3 +1,5 @@
+import { currentLang, t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { characterLabel } from '@/lib/character-label'
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -29,9 +31,12 @@ import { useDoc, useDocStore } from '@/store/context'
 type Mode = 'en' | 'zh' | 'json'
 
 export function CopyPane() {
+  useTranslation()
   const doc = useDoc((s) => s.doc)
-  const [mode, setMode] = useState<Mode>('en')
-  const enBoxes = useMemo(() => exportDoc(doc), [doc])
+  const [savedMode, setMode] = useState<Mode>('en')
+  const lang = currentLang()
+  const mode = lang === 'en' && savedMode === 'zh' ? 'en' : savedMode
+  const enBoxes = useMemo(() => exportDoc(doc).map((box) => ({ ...box, label: lang === 'zh' ? box.label : box.char ? `${characterLabel(doc, box.char)} · ${box.field === 'prompt' ? tr('editor.exportPanel.positive') : tr('storage.negative')}` : box.field === 'prompt' ? tr('editor.labels.positive') : tr('editor.labels.negativeUc') })), [doc, lang])
   const boxes = useMemo(() => (mode === 'zh' ? exportDoc(doc, { translate: (c) => chipZh(c) }) : enBoxes), [doc, mode, enBoxes])
   const json = useMemo(() => (mode === 'json' ? JSON.stringify(naiComment(doc), null, 2) : ''), [doc, mode])
   const { meters, failed } = useMeters(doc, mode !== 'json')
@@ -45,7 +50,7 @@ export function CopyPane() {
       ['base.prompt', place('base.prompt', a.prompt)],
       ['base.uc', place('base.uc', a.uc)],
     ])
-  }, [doc, enBoxes])
+  }, [doc, enBoxes, lang])
   const dups = dupIndex(doc)
   const rowProps = (b: BoxExport) => ({
     meter: meters.get(b.key),
@@ -63,9 +68,8 @@ export function CopyPane() {
               <TabsTrigger value="en" className="rounded-[4px] px-[7px] text-[11px]" data-testid="export-tab-en">
                 EN
               </TabsTrigger>
-              <TabsTrigger value="zh" className="rounded-[4px] px-[7px] text-[11px]" data-testid="export-tab-zh">
-                中文
-              </TabsTrigger>
+              {lang === 'zh' && <TabsTrigger value="zh" className="rounded-[4px] px-[7px] text-[11px]" data-testid="export-tab-zh">
+                {tr('editor.exportPanel.text')}</TabsTrigger>}
               <TabsTrigger value="json" className="rounded-[4px] px-[7px] text-[11px]" data-testid="export-tab-json">
                 JSON
               </TabsTrigger>
@@ -77,8 +81,8 @@ export function CopyPane() {
             {mode === 'json' ? (
               <div className="px-3 pt-1 pb-3">
                 <div className="mb-2 flex items-center gap-2">
-                  <span className="shrink-0 text-[13px] font-semibold text-ink-1">NAI 元数据</span>
-                  <span className="truncate text-[11px] text-ink-2">「复制为 NAI 图」写入的内容</span>
+                  <span className="shrink-0 text-[13px] font-semibold text-ink-1">{tr('editor.exportPanel.naiMetadata')}</span>
+                  <span className="truncate text-[11px] text-ink-2">{tr('editor.exportPanel.contentWrittenByCopyAsNaiImage')}</span>
                   <CopyButton text={json} what=" JSON" className="ml-auto" />
                 </div>
                 <pre className="x-out x-code rounded-md border border-line bg-work p-2.5 text-[11px]" data-testid="export-json">
@@ -122,6 +126,7 @@ export function CopyPane() {
 }
 
 function CopySplit({ text }: { text: string }) {
+  useTranslation()
   const store = useDocStore()
   const [done, setDone] = useState(false)
   useEffect(() => {
@@ -133,28 +138,27 @@ function CopySplit({ text }: { text: string }) {
     try {
       // Put the asynchronous image promise inside ClipboardItem to preserve user activation in Safari.
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': naiImageBlob(store.getState().doc) })])
-      toast.success('已复制 NAI 图', { description: '在 NAI 中按 Ctrl+V，选择 Import Metadata；导入位置和生成参数需勾选 Settings' })
+      toast.success(tr('editor.exportPanel.copiedNaiImage'), { description: tr('editor.exportPanel.pasteInNaiWithCtrlVAnd') })
       setDone(true)
     } catch {
-      toast.error('复制失败：无剪贴板权限')
+      toast.error(tr('common.clipboardDenied'))
     }
   }
   return (
     <ButtonGroup className="w-full">
       <Button className={cn(MAIN_BUTTON, 'min-w-0 flex-1 gap-1.5')} data-done={done ? '' : undefined} onClick={copy} data-testid="copy-nai-image">
         {done && <Icon icon={Tick02Icon} size={16} className="animate-in duration-150 fade-in-0" />}
-        {done ? '已复制' : '复制为 NAI 图'}
+        {done ? tr('common.copied') : tr('editor.exportPanel.copyAsNaiImage')}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button className="h-11 w-10 rounded-md border-l-black/15 px-0" aria-label="更多复制方式" data-testid="copy-more">
+          <Button className="h-11 w-10 rounded-md border-l-black/15 px-0" aria-label={tr('editor.exportPanel.moreCopyOptions')} data-testid="copy-more">
             <Icon icon={ArrowDown01Icon} size={16} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52" data-testid="copy-menu">
-          <DropdownMenuItem onSelect={() => void copyText(text, '全部')} data-testid="copy-all">
-            复制全部文本（按框分段）
-          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void copyText(text, tr('editor.exportPanel.all'))} data-testid="copy-all">
+            {tr('editor.exportPanel.copyAllTextSeparatedByBox')}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </ButtonGroup>
@@ -162,18 +166,19 @@ function CopySplit({ text }: { text: string }) {
 }
 
 export function ExportRail({ blocked = false }: { blocked?: boolean }) {
+  useTranslation()
   return (
-    <Tip label={blocked ? '窗口过窄，无法展开右栏' : undefined} side="left">
+    <Tip label={blocked ? tr('editor.exportPanel.windowTooNarrowToExpandTheRight') : undefined} side="left">
       <button
         type="button"
         className="flex h-full w-full flex-col items-center gap-2 bg-shell pt-2.5 text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink-1 aria-disabled:cursor-default aria-disabled:text-ink-3 aria-disabled:hover:bg-shell aria-disabled:hover:text-ink-3"
         onClick={() => !blocked && usePrefs.getState().set({ exportOpen: true })}
-        aria-label="展开右栏"
+        aria-label={tr('editor.exportPanel.expandRightPanel')}
         aria-disabled={blocked || undefined}
         data-testid="export-rail"
       >
         <Icon icon={SidebarRightIcon} size={16} />
-        <span className="text-[11px] tracking-[0.3em] [writing-mode:vertical-rl]">图片生成 · 提示词复制</span>
+        <span className="text-[11px] tracking-[0.3em] [writing-mode:vertical-rl]">{tr('editor.exportPanel.imageGenerationCopyPrompts')}</span>
       </button>
     </Tip>
   )
@@ -202,6 +207,7 @@ function CharCard({
   zh: boolean
   rowProps: (b: BoxExport) => Omit<RowProps, 'box' | 'zh' | 'divider'>
 }) {
+  useTranslation()
   const named = name.trim() && name.trim() !== title ? name.trim() : null
   const head = (
     <>
@@ -224,7 +230,7 @@ function CharCard({
       <div className={`${CARD} flex items-baseline gap-2 px-3 py-2 data-[off]:opacity-60`} data-off={enabled ? undefined : ''} data-testid="export-char">
         {head}
         <span className="ml-auto shrink-0 text-[12px] text-ink-2" data-testid="export-char-note">
-          {enabled ? '正面为空 · 负面为空' : '未启用 · 不导出'}
+          {enabled ? tr('editor.exportPanel.positiveAndNegativePromptsAreEmpty') : tr('editor.exportPanel.disabledExcludedFromExport')}
         </span>
       </div>
     )
@@ -275,9 +281,10 @@ const rowSig = (p: RowProps) =>
 const ExportRow = memo(ExportRowImpl, (a, b) => rowSig(a) === rowSig(b))
 
 function ExportRowImpl({ box, zh, divider, meter, failed, adds, dup }: RowProps) {
+  useTranslation()
   const label = (
     <span className="truncate text-[13px] font-semibold" style={box.field === 'uc' ? UC_TINT : { color: 'var(--ink-1)' }} data-testid="export-label">
-      {box.char ? (box.field === 'prompt' ? '正面' : '负面') : box.label}
+      {box.char ? (box.field === 'prompt' ? tr('editor.exportPanel.positive') : tr('storage.negative')) : box.label}
     </span>
   )
   if (!box.text && !adds.length)
@@ -285,8 +292,7 @@ function ExportRowImpl({ box, zh, divider, meter, failed, adds, dup }: RowProps)
       <div className="flex items-baseline gap-2 px-3 py-2 data-[divider]:border-t data-[divider]:border-line" data-divider={divider ? '' : undefined} data-testid={`export-${box.key}`}>
         {label}
         <span className="text-[12px] text-ink-2" data-testid="export-empty">
-          · 空
-        </span>
+          {tr('editor.exportPanel.empty')}</span>
       </div>
     )
   return (
@@ -308,6 +314,7 @@ function ExportRowImpl({ box, zh, divider, meter, failed, adds, dup }: RowProps)
 }
 
 function AddedText({ text, label, dupKeys }: { text: string; label: string; dupKeys?: Set<string> }) {
+  useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -323,12 +330,13 @@ function AddedText({ text, label, dupKeys }: { text: string; label: string; dupK
           )}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{label} · NAI 出图时添加，复制时不包含</TooltipContent>
+      <TooltipContent>{label}{tr('editor.exportPanel.addedByNaiDuringGenerationExcludedWhen')}</TooltipContent>
     </Tooltip>
   )
 }
 
 function Tokens({ tokens, adds = NO_ADDS, dupKeys }: { tokens: OutToken[]; adds?: Added[]; dupKeys?: Set<string> }) {
+  useTranslation()
   const out: ReactNode[] = []
   const added = (a: Added) => <AddedText key={`add${adds.indexOf(a)}`} text={a.text} label={a.label} dupKeys={dupKeys} />
   tokens.forEach((t, i) => {
@@ -348,6 +356,7 @@ function Tokens({ tokens, adds = NO_ADDS, dupKeys }: { tokens: OutToken[]; adds?
 
 /** Include gender tags when copying character prompts because NovelAI requires them in the character text. */
 function GenderTok({ t, text, dup }: { t: Extract<OutToken, { k: 'tag' }>; text: string; dup?: boolean }) {
+  useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -355,12 +364,13 @@ function GenderTok({ t, text, dup }: { t: Extract<OutToken, { k: 'tag' }>; text:
           {text}
         </span>
       </TooltipTrigger>
-      <TooltipContent>性别 {t.gname ?? GENDER_LABEL[t.gender!]} 自动添加 · 复制时包含</TooltipContent>
+      <TooltipContent>{tr('editor.exportPanel.gender')}{t.gname ?? GENDER_LABEL[t.gender!]}{tr('editor.exportPanel.addedAutomaticallyIncludedWhenCopying')}</TooltipContent>
     </Tooltip>
   )
 }
 
 function NsfwTok({ text, dup }: { text: string; dup?: boolean }) {
+  useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -368,7 +378,7 @@ function NsfwTok({ text, dup }: { text: string; dup?: boolean }) {
           {text}
         </span>
       </TooltipTrigger>
-      <TooltipContent>NSFW 自动添加 · 复制时包含</TooltipContent>
+      <TooltipContent>{tr('editor.exportPanel.nsfwAddedAutomaticallyIncludedWhenCopying')}</TooltipContent>
     </Tooltip>
   )
 }

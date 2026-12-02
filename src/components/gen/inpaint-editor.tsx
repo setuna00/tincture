@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import {
   ContrastIcon,
   Delete02Icon,
@@ -24,8 +26,9 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { PopoverAnchor } from '@/components/ui/popover'
 import { PRICE_TOO_LONG } from '@/lib/nai-api'
-import { applyPixels, brushEdgePath, bucketFill, CELL, fillPolygon, invertMask, maskEdgePath, maskEmpty, stamp, stroke, wandSelect, type Mask } from '@/lib/nai-inpaint'
+import { applyPixels, brushEdgePath, bucketFill, CELL, fillPolygon, invertMask, maskEdgePath, maskEmpty, stamp, stroke, wandSelect, type Mask, type Pixels } from '@/lib/nai-inpaint'
 import { cn } from '@/lib/utils'
+import { useDim } from '@/lib/use-dim'
 import { imageUrl, type GenImage } from '@/store/gen'
 import {
   beginStroke,
@@ -33,6 +36,7 @@ import {
   currentSession,
   editMask,
   endStroke,
+  markMaskChanged,
   redoMask,
   runInpaint,
   SIZE_RANGE,
@@ -48,12 +52,12 @@ import { SpendConfirm, SpendPopover } from './spend-confirm'
 import { transparencyStyle } from './zoom-pan'
 
 const TOOLS: { key: InpaintTool; icon: IconSvgElement; name: string; k: string; how?: string; sel?: boolean }[] = [
-  { key: 'draw', icon: INPAINT_ICON, name: '画笔', k: 'B' },
-  { key: 'erase', icon: EraserIcon, name: '橡皮', k: 'E' },
-  { key: 'bucket', icon: PaintBucketIcon, name: '油漆桶', k: 'G', how: '单击填满蒙版上连在一起的区域', sel: true },
-  { key: 'wand', icon: MagicWand01Icon, name: '魔棒', k: 'W', sel: true },
-  { key: 'pen', icon: PenTool01Icon, name: '钢笔', k: 'P', how: '单击加点，双击或点回起点闭合', sel: true },
-  { key: 'lasso', icon: LassoTool01Icon, name: '套索', k: 'L', how: '按住拖动圈出区域，松手闭合', sel: true },
+  { key: 'draw', icon: INPAINT_ICON, get name() { return tr('gen.inpaint.brush') }, k: 'B' },
+  { key: 'erase', icon: EraserIcon, get name() { return tr('gen.inpaint.eraser') }, k: 'E' },
+  { key: 'bucket', icon: PaintBucketIcon, get name() { return tr('gen.inpaint.bucket') }, k: 'G', get how() { return tr('gen.inpaint.bucketHint') }, sel: true },
+  { key: 'wand', icon: MagicWand01Icon, get name() { return tr('gen.inpaint.wand') }, k: 'W', sel: true },
+  { key: 'pen', icon: PenTool01Icon, get name() { return tr('gen.inpaint.pen') }, k: 'P', get how() { return tr('gen.inpaint.penHint') }, sel: true },
+  { key: 'lasso', icon: LassoTool01Icon, get name() { return tr('gen.inpaint.lasso') }, k: 'L', get how() { return tr('gen.inpaint.lassoHint') }, sel: true },
 ]
 const KEY_TOOL: Record<string, InpaintTool> = { b: 'draw', e: 'erase', g: 'bucket', w: 'wand', p: 'pen', l: 'lasso' }
 const BRUSH = new Set<InpaintTool>(['draw', 'erase'])
@@ -66,17 +70,17 @@ export function InpaintEditor({ tabId }: { tabId: string }) {
   const mine = open?.tabId === tabId ? open : null
   return (
     <Dialog open={!!mine} onOpenChange={(o) => !o && closeInpaint()}>
-      {mine && <Editor tabId={tabId} img={mine.img} />}
+      {mine && <Editor tabId={tabId} img={mine.img} px={mine.px} />}
     </Dialog>
   )
 }
 
-function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
-  const { tool, size, tol, strength, hide } = useInpaint()
-  useInpaint((s) => s.rev)
+function Editor({ tabId, img, px }: { tabId: string; img: GenImage; px: Pixels }) {
+  useTranslation()
+  const { tool, size, tol, strength, hide, rev } = useInpaint()
   const s = currentSession()!
   const m = s.mask
-  const nat = { w: s.px.width, h: s.px.height }
+  const nat = { w: px.width, h: px.height }
   const { price, n } = useInpaintPrice(tabId, img)
   const bg = useNai((x) => x.transparencyBg)
   const bgColor = useNai((x) => x.transparencyColor)
@@ -127,7 +131,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const edgeOuter = useRef<SVGPathElement>(null)
   const edgeInner = useRef<SVGPathElement>(null)
-  const paint = () => {
+  useLayoutEffect(() => {
     const c = canvas.current
     if (!c) return
     const g = c.getContext('2d')!
@@ -137,8 +141,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
     const d = maskEdgePath(m)
     edgeOuter.current?.setAttribute('d', d)
     edgeInner.current?.setAttribute('d', d)
-  }
-  useLayoutEffect(paint)
+  }, [m, rev, stage])
 
   const [space, setSpace] = useState(false)
   const [alt, setAlt] = useState(false)
@@ -146,15 +149,11 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
   const [confirm, setConfirm] = useState(false)
   const [pen, setPen] = useState<{ x: number; y: number }[]>([])
   const [lasso, setLasso] = useState<{ x: number; y: number }[] | null>(null)
-  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const [panDown, setPanDown] = useState(false)
   const drag = useRef<{ kind: 'paint'; last: { x: number; y: number } } | { kind: 'pan'; x: number; y: number; vx: number; vy: number } | { kind: 'lasso' } | null>(null)
   const lastClick = useRef(0)
 
-  useEffect(() => {
-    document.documentElement.dataset.dim = ''
-    return () => void delete document.documentElement.dataset.dim
-  }, [])
+  useDim()
   useEffect(() => {
     const up = (e: KeyboardEvent) => {
       if (e.key === ' ') setSpace(false)
@@ -176,6 +175,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
 
   const set = useInpaint.setState
   const setTool = (t: InpaintTool) => {
+    if (t === tool) return
     setPen([])
     set({ tool: t })
   }
@@ -212,14 +212,14 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
       const c = toCell(p)
       beginStroke()
       stamp(m, c.x, c.y, size, tool === 'draw' ? 1 : 0)
-      paint()
+      markMaskChanged()
       drag.current = { kind: 'paint', last: c }
     } else if (tool === 'bucket') {
       const c = toCell(p)
       editMask((mm) => bucketFill(mm, Math.floor(c.x), Math.floor(c.y), add))
     } else if (tool === 'wand') {
       const q = toPx(p)
-      const sel = wandSelect(s.px, Math.floor(q.x), Math.floor(q.y), tol)
+      const sel = wandSelect(px, Math.floor(q.x), Math.floor(q.y), tol)
       editMask((mm) => applyPixels(mm, sel, nat.w, nat.h, add))
     } else if (tool === 'lasso') {
       setLasso([toPx(p)])
@@ -234,9 +234,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
       if (!dbl) setPen([...pen, q])
     }
   }
-  const onPointerMove = (e: ReactPointerEvent) => {
-    const p = local(e)
-    setPointer(p)
+  const onPointerMove = (e: ReactPointerEvent, p: Point) => {
     setAlt(e.altKey)
     const d = drag.current
     if (!d) return
@@ -245,7 +243,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
       const c = toCell(p)
       stroke(m, d.last, c, size, tool === 'draw' ? 1 : 0)
       d.last = c
-      paint()
+      markMaskChanged()
     } else if (d.kind === 'lasso') {
       const q = toPx(p)
       setLasso((l) => {
@@ -269,10 +267,15 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
 
   // Disabling a focused button can move focus to body; capture inpaint shortcuts on window so they still work.
   const onKeyDown = (e: KeyboardEvent) => {
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     const t = e.target as HTMLElement
     if (e.key === 'Escape' || t.closest?.('input, textarea')) return
     const k = e.key.toLowerCase()
-    const mod = e.ctrlKey || e.metaKey
     let done = true
     if (e.key === 'Alt') setAlt(true)
     else if (mod && k === 'z' && !e.shiftKey) undoMask()
@@ -288,8 +291,9 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
     } else if (k === 'h') setHoldHide(true)
     else if (e.key === ' ') setSpace(true)
     else if (e.key === 'Enter' && tool === 'pen' && pen.length > 2) closePen(pen, e.altKey)
-    else if (e.key === 'Backspace' && pen.length) setPen(pen.slice(0, -1))
-    else done = false
+    else if (e.key === 'Backspace' && tool === 'pen') {
+      if (!e.repeat && pen.length) setPen(pen.slice(0, -1))
+    } else done = false
     if (done) {
       e.preventDefault()
       e.stopPropagation()
@@ -310,10 +314,33 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
   const brush = BRUSH.has(tool)
   const panning = space || panDown
   const points = tool === 'lasso' ? (lasso ?? []) : tool === 'pen' ? pen : []
-  const live = tool === 'pen' && pointer && pen.length ? toPx(pointer) : null
-  const nearStart = !!live && pen.length > 2 && Math.hypot(live.x - pen[0].x, live.y - pen[0].y) * scale < 10
   const k1 = 1 / scale
-  const cursorCell = pointer ? toCell(pointer) : { x: 0, y: 0 }
+  const overlay = (pointer: Point | null) => {
+    const live = tool === 'pen' && pointer && pen.length ? toPx(pointer) : null
+    const nearStart = !!live && pen.length > 2 && Math.hypot(live.x - pen[0].x, live.y - pen[0].y) * scale < 10
+    const cursorCell = pointer ? toCell(pointer) : { x: 0, y: 0 }
+    return (
+      <>
+        {points.length > 0 && (
+          <svg className="pointer-events-none absolute overflow-visible" style={sheet} viewBox={`0 0 ${nat.w} ${nat.h}`} preserveAspectRatio="none" data-testid="inpaint-path">
+            <polyline points={points.map((a) => `${a.x},${a.y}`).join(' ')} fill={tool === 'lasso' ? 'rgb(100 100 200 / .25)' : 'none'} stroke="#000" strokeWidth={3 * k1} strokeLinejoin="round" />
+            <polyline points={points.map((a) => `${a.x},${a.y}`).join(' ')} fill="none" stroke="#fff" strokeWidth={1.5 * k1} strokeLinejoin="round" />
+            {live && <line x1={pen[pen.length - 1].x} y1={pen[pen.length - 1].y} x2={live.x} y2={live.y} stroke="#fff" strokeWidth={k1} strokeDasharray={`${4 * k1} ${3 * k1}`} />}
+            {tool === 'pen' &&
+              pen.map((a, i) => (
+                <circle key={i} cx={a.x} cy={a.y} r={(i === 0 && nearStart ? 5 : 3) * k1} fill={i === 0 && nearStart ? 'var(--accent)' : '#fff'} stroke="#000" strokeWidth={k1} />
+              ))}
+          </svg>
+        )}
+        {pointer && !panning && brush && <BrushCursor d={brushEdgePath(cursorCell.x, cursorCell.y, size)} erase={tool === 'erase'} gw={m.gw} gh={m.gh} sheet={sheet} at={pointer} />}
+        {pointer && !panning && !brush && alt && (
+          <span className="pointer-events-none absolute text-[13px] leading-none font-semibold text-white [text-shadow:0_0_2px_#000,0_0_2px_#000]" style={{ left: pointer.x + 9, top: pointer.y + 7 }}>
+            −
+          </span>
+        )}
+      </>
+    )
+  }
 
   return (
     <DialogContent
@@ -337,17 +364,17 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
       }}
       data-testid="inpaint-editor"
     >
-      <DialogTitle className="sr-only">重绘</DialogTitle>
-      <DialogDescription className="sr-only">涂出要重画的区域，Esc 退出</DialogDescription>
+      <DialogTitle className="sr-only">{tr('gen.actions.inpaint')}</DialogTitle>
+      <DialogDescription className="sr-only">{tr('gen.inpaint.instructionsEsc')}</DialogDescription>
 
-      <div
+      <InpaintStage
+        overlay={overlay}
         ref={setStage}
         className={cn('absolute inset-0 overflow-hidden', panning ? (panDown ? 'cursor-grabbing' : 'cursor-grab') : brush ? 'cursor-none' : 'cursor-crosshair')}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
+        onMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onPointerLeave={() => setPointer(null)}
         onAuxClick={(e) => e.preventDefault()}
         data-testid="inpaint-stage"
       >
@@ -372,39 +399,23 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
           <path ref={edgeOuter} fill="none" stroke="#000" strokeWidth={3} vectorEffect="non-scaling-stroke" />
           <path ref={edgeInner} fill="none" stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         </svg>
-        {points.length > 0 && (
-          <svg className="pointer-events-none absolute overflow-visible" style={sheet} viewBox={`0 0 ${nat.w} ${nat.h}`} preserveAspectRatio="none" data-testid="inpaint-path">
-            <polyline points={points.map((a) => `${a.x},${a.y}`).join(' ')} fill={tool === 'lasso' ? 'rgb(100 100 200 / .25)' : 'none'} stroke="#000" strokeWidth={3 * k1} strokeLinejoin="round" />
-            <polyline points={points.map((a) => `${a.x},${a.y}`).join(' ')} fill="none" stroke="#fff" strokeWidth={1.5 * k1} strokeLinejoin="round" />
-            {live && <line x1={pen[pen.length - 1].x} y1={pen[pen.length - 1].y} x2={live.x} y2={live.y} stroke="#fff" strokeWidth={k1} strokeDasharray={`${4 * k1} ${3 * k1}`} />}
-            {tool === 'pen' &&
-              pen.map((a, i) => (
-                <circle key={i} cx={a.x} cy={a.y} r={(i === 0 && nearStart ? 5 : 3) * k1} fill={i === 0 && nearStart ? 'var(--accent)' : '#fff'} stroke="#000" strokeWidth={k1} />
-              ))}
-          </svg>
-        )}
-        {pointer && !panning && brush && <BrushCursor d={brushEdgePath(cursorCell.x, cursorCell.y, size)} erase={tool === 'erase'} gw={m.gw} gh={m.gh} sheet={sheet} at={pointer} />}
-        {pointer && !panning && !brush && alt && (
-          <span className="pointer-events-none absolute text-[13px] leading-none font-semibold text-white [text-shadow:0_0_2px_#000,0_0_2px_#000]" style={{ left: pointer.x + 9, top: pointer.y + 7 }}>
-            −
-          </span>
-        )}
-      </div>
+      </InpaintStage>
 
       <div className="pointer-events-none absolute top-[calc(14px+var(--wco-h,0px))] left-4 flex animate-in items-center gap-2 text-[13px] text-white duration-200 fade-in-0">
         <span className="flex items-center gap-1.5 font-semibold">
           <Icon icon={INPAINT_ICON} size={16} />
-          重绘
+
+          {tr('gen.actions.inpaint')}
         </span>
         <span className="text-white/40">·</span>
-        <span className="text-white/75">涂出要重画的区域</span>
+        <span className="text-white/75">{tr('gen.inpaint.instructions')}</span>
       </div>
 
       <div className={cn(PANEL, 'absolute top-1/2 left-4 flex -translate-y-1/2 animate-in flex-col gap-0.5 p-1 duration-200 fade-in-0')} data-testid="inpaint-tools">
         {TOOLS.map((x, i) => (
           <div key={x.key} className="flex flex-col">
             {i === 2 && <span className="mx-auto my-1 h-px w-5 bg-line" />}
-            <Tip label={`${x.name}（${x.k}）${x.sel ? '\n按住 Alt 减去' : ''}`} side="right">
+            <Tip label={tr('gen.inpaint.toolKey', { name: x.name, key: x.k, hint: x.sel ? tr('gen.inpaint.subtract') : '' })} side="right">
               <button
                 type="button"
                 className={cn(
@@ -426,9 +437,9 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
       <div className={cn(PANEL, 'absolute top-[calc(10px+var(--wco-h,0px))] left-1/2 flex -translate-x-1/2 animate-in items-center gap-1 p-1 duration-200 fade-in-0 slide-in-from-top-1')} data-testid="inpaint-toolbar">
         <div key={tool} className="flex w-[300px] animate-in items-center pl-1 duration-150 fade-in-0" data-testid="inpaint-options">
           {brush ? (
-            <Stepper label="大小" tip="笔刷直径（[ ]）" value={size} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={16} fine={1} digits={0} onChange={(v) => set({ size: v })} testId="mask-size" className="h-7" />
+            <Stepper label={tr('gen.inpaint.size')} tip={tr('gen.inpaint.diameter')} value={size} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={16} fine={1} digits={0} onChange={(v) => set({ size: v })} testId="mask-size" className="h-7" />
           ) : tool === 'wand' ? (
-            <Stepper label="容差" tip="颜色相差多少以内算同一块（[ ]）" value={tol} min={TOL_RANGE[0]} max={TOL_RANGE[1]} step={8} fine={1} digits={0} onChange={(v) => set({ tol: v })} testId="mask-tol" className="h-7" />
+            <Stepper label={tr('gen.inpaint.tolerance')} tip={tr('gen.inpaint.toleranceHint')} value={tol} min={TOL_RANGE[0]} max={TOL_RANGE[1]} step={8} fine={1} digits={0} onChange={(v) => set({ tol: v })} testId="mask-tol" className="h-7" />
           ) : (
             <span className="truncate text-[12px] text-ink-2" data-testid="mask-how">
               {t.how}
@@ -436,31 +447,31 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
           )}
         </div>
         <Sep />
-        <IconAction icon={UndoIcon} label="撤销（Ctrl+Z）" disabled={!s.undo.length} onClick={undoMask} testId="mask-undo" />
-        <IconAction icon={RedoIcon} label="重做（Ctrl+Y）" disabled={!s.redo.length} onClick={redoMask} testId="mask-redo" />
+        <IconAction icon={UndoIcon} label={tr('gen.inpaint.undoKey')} disabled={!s.undo.length} onClick={undoMask} testId="mask-undo" />
+        <IconAction icon={RedoIcon} label={tr('gen.inpaint.redoKey')} disabled={!s.redo.length} onClick={redoMask} testId="mask-redo" />
         <Sep />
-        <TextAction icon={ContrastIcon} label="反选" tip="反选（Ctrl+I）" onClick={() => editMask(invertMask)} testId="mask-invert" />
-        <TextAction icon={Delete02Icon} label="清空" tip="清空蒙版" disabled={empty} onClick={() => editMask((mm: Mask) => mm.grid.fill(0))} testId="mask-clear" />
+        <TextAction icon={ContrastIcon} label={tr('gen.inpaint.invert')} tip={tr('gen.inpaint.invertKey')} onClick={() => editMask(invertMask)} testId="mask-invert" />
+        <TextAction icon={Delete02Icon} label={tr('parameters.clear')} tip={tr('gen.inpaint.clearMask')} disabled={empty} onClick={() => editMask((mm: Mask) => mm.grid.fill(0))} testId="mask-clear" />
         <Sep />
-        <IconAction icon={hide ? ViewOffIcon : ViewIcon} label={hide ? '显示蒙版' : '隐藏蒙版（按住 H 临时隐藏）'} onClick={() => set({ hide: !hide })} on={hide} testId="mask-eye" />
+        <IconAction icon={hide ? ViewOffIcon : ViewIcon} label={hide ? tr('gen.inpaint.showMask') : tr('gen.inpaint.hideMask')} onClick={() => set({ hide: !hide })} on={hide} testId="mask-eye" />
       </div>
 
       <div className={cn(PANEL, 'absolute bottom-4 left-4 flex animate-in items-center gap-0.5 p-1 duration-200 fade-in-0')} data-testid="inpaint-zoom">
-        <IconAction icon={MinusSignIcon} label="缩小" side="top" onClick={() => zoomAt(1 / 1.2, cx, cy)} testId="mask-zoom-out" />
-        <Tip label="适合窗口（Ctrl+0）">
+        <IconAction icon={MinusSignIcon} label={tr('gen.inpaint.zoomOut')} side="top" onClick={() => zoomAt(1 / 1.2, cx, cy)} testId="mask-zoom-out" />
+        <Tip label={tr('gen.inpaint.fit')}>
           <button type="button" className="h-7 w-[52px] rounded-sm text-[12px] text-ink-1 tabular-nums transition-colors outline-none hover:bg-muted" onClick={fit} data-testid="mask-zoom">
             {Math.round(scale * 100)}%
           </button>
         </Tip>
-        <IconAction icon={PlusSignIcon} label="放大" side="top" onClick={() => zoomAt(1.2, cx, cy)} testId="mask-zoom-in" />
+        <IconAction icon={PlusSignIcon} label={tr('gen.inpaint.zoomIn')} side="top" onClick={() => zoomAt(1.2, cx, cy)} testId="mask-zoom-in" />
         <Sep />
-        <IconAction icon={FitToScreenIcon} label="适合窗口（Ctrl+0）" side="top" onClick={fit} testId="mask-fit" />
+        <IconAction icon={FitToScreenIcon} label={tr('gen.inpaint.fit')} side="top" onClick={fit} testId="mask-fit" />
       </div>
 
       <div className={cn(PANEL, 'absolute right-4 bottom-4 flex animate-in items-center gap-2 p-1 pl-1 duration-200 fade-in-0')} data-testid="inpaint-actions">
         <Stepper
-          label="重绘强度"
-          tip="数值越低，重绘结果越接近原图；价格按强度折算"
+          label={tr('gen.inpaint.strength')}
+          tip={tr('gen.inpaint.strengthHint')}
           value={strength}
           min={0.01}
           max={1}
@@ -468,9 +479,10 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
           testId="mask-strength"
           className="h-8"
         />
-        <Tip label="退出重绘（Esc）">
+        <Tip label={tr('gen.inpaint.exitKey')}>
           <Button variant="outline" className="h-8 px-3 text-[13px]" onClick={closeInpaint} data-testid="mask-exit">
-            退出
+
+            {tr('gen.inpaint.exit')}
           </Button>
         </Tip>
         <SpendPopover
@@ -479,7 +491,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
           anchor={
             <PopoverAnchor asChild>
               <span className="flex">
-                <Tip label={empty ? '请先涂出要重画的区域' : price === PRICE_TOO_LONG ? '当前参数生成耗时过长' : null}>
+                <Tip label={empty ? tr('gen.inpaint.paintFirst') : price === PRICE_TOO_LONG ? tr('gen.page.tooLong') : null}>
                   <span className="flex">
                     <Button
                       className="h-8 gap-1.5 pr-1.5 pl-3 text-[13px] font-semibold"
@@ -487,7 +499,7 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
                       onClick={() => setConfirm(true)}
                       data-testid="inpaint-button"
                     >
-                      {n > 1 ? `重绘 ${n} 张` : '重绘'}
+                      {n > 1 ? tr('gen.inpaint.count', { count: n, v0: n }) : tr('gen.actions.inpaint')}
                       {price !== PRICE_TOO_LONG && <PricePill n={price} tone="on" testId="inpaint-price" />}
                     </Button>
                   </span>
@@ -497,9 +509,9 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
           }
         >
           <SpendConfirm
-            title="重绘"
-            desc={`将按编辑器当前的 prompt 和参数重画涂出的区域${s.prefill ? '，原图不透明的部分保持不变' : ''}，结果作为新版本加入历史${n > 1 ? `（${n} 张）` : ''}。`}
-            label="重绘"
+            title={tr('gen.actions.inpaint')}
+            desc={tr('gen.inpaint.description', { v0: s.prefill ? tr('gen.inpaint.preserveOpaque') : '', v1: n > 1 ? tr('gen.actions.countSuffix', { v0: n }) : '' })}
+            label={tr('gen.actions.inpaint')}
             price={price}
             onRun={() => void runInpaint()}
             onCancel={() => setConfirm(false)}
@@ -509,6 +521,26 @@ function Editor({ tabId, img }: { tabId: string; img: GenImage }) {
         </SpendPopover>
       </div>
     </DialogContent>
+  )
+}
+
+type Point = { x: number; y: number }
+
+function InpaintStage({ children, overlay, onMove, ...props }: ComponentProps<'div'> & {
+  overlay: (pointer: Point | null) => ReactNode
+  onMove: (e: ReactPointerEvent<HTMLDivElement>, p: Point) => void
+}) {
+  const [pointer, setPointer] = useState<Point | null>(null)
+  return (
+    <div {...props} onPointerLeave={() => setPointer(null)} onPointerMove={(e) => {
+      const r = e.currentTarget.getBoundingClientRect()
+      const p = { x: e.clientX - r.left, y: e.clientY - r.top }
+      setPointer(p)
+      onMove(e, p)
+    }}>
+      {children}
+      {overlay(pointer)}
+    </div>
   )
 }
 

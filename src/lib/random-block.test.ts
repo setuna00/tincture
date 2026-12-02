@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildCatalog, findNode, nodeAtoms, parseList, type TreeFile } from './discover'
 import { characterDisplay, templateFromCharacter, type WorkContext } from './char-template'
 import { decodeChars, type CharsFile } from './char-works'
-import { charsAtLeast, isLiveSource, pushCount, resultLineOf, stripLive, newPool, type Draw, type PoolSource } from './gacha'
+import { charsAtLeast, cleanSource, fromFile, isLiveSource, pushCount, resultLineOf, stripLive, newPool, type Draw, type PoolSource } from './gacha'
 import { gachaTemplates } from './gacha-templates'
 import { exportDoc, parsePrompt, toChip } from './nai'
 import { charWorksOf, charWorksScope, cleanRandomRule, defaultRule, hasScope, newRandomSection, poolOfRule, runRandom, scopeOfPool, scopeSize, slotsOf, toggleLocked, type RandomCtx } from './random-block'
@@ -48,9 +48,10 @@ const tagRule = (patch: Partial<RandomRule> = {}): RandomRule => ({ ...defaultRu
 const texts = (chips: readonly Chip[]) => chips.map((c) => c.text)
 
 describe('随机区块：规则 → 池子', () => {
-  it('三种默认：角色随机 = 角色库全部抽 1（按人气），画师随机 = 画师库代表作人气前 1000 抽 3（主次），随机区块 = 没有范围', () => {
-    expect(defaultRule('char')).toMatchObject({ source: [{ kind: 'chars', minCount: 0 }], count: [1, 1], popularity: 1, genders: ['canon'] })
-    expect(defaultRule('artist')).toMatchObject({ source: [{ kind: 'artists', by: 'rep', top: 1000 }], count: [3, 3], weight: 'main' })
+  it('三种默认：角色随机 = 角色库全部抽 1（抽法 0.75），画师随机 = 画师库代表作人气前 1000 抽 3（不加权），随机区块 = 没有范围', () => {
+    expect(defaultRule('char')).toMatchObject({ source: [{ kind: 'chars', minCount: 0 }], count: [1, 1], popularity: 0.75, genders: ['canon'] })
+    expect(defaultRule('artist')).toMatchObject({ source: [{ kind: 'artists', by: 'rep', top: 1000 }], count: [3, 3], weight: 'none' })
+    expect(defaultRule('artist').weightMain).toBeUndefined()
     expect(hasScope(defaultRule('tag'))).toBe(false)
     expect(newRandomSection('artist')).toMatchObject({ name: '画师', color: 'rose', chips: [], random: { kind: 'artist' } })
   })
@@ -125,17 +126,65 @@ describe('随机区块：抽 / 重抽 / 锁 / 对上新范围', () => {
     const r = runRandom(tagRule({ count: [1, 1], locked: ['fog'] }), parsePrompt('day').map(toChip), { kind: 'roll' }, ctx())!
     expect(r.locked).toEqual([])
   })
-  it('画师：写成 artist:x，主次权重 1.15 + 0.9；改成不加权不重抽', () => {
+  it('画师：插入 = 3 个都不带权重；换主次 = 0.45 · 0.35 · 0.35（设置），改主 1.5、其余 1 不重抽；设置变了没单独改的跟着；随机在设的范围里；改回不加权不重抽', () => {
     const rule: RandomRule = { ...defaultRule('artist'), sourceTags: [[]] }
     const r = runRandom(rule, [], { kind: 'roll' }, ctx(5))!
     expect(r.chips.map((c) => [c.type, c.weight])).toEqual([
-      ['artist', 1.15],
-      ['artist', 0.9],
-      ['artist', 0.9],
+      ['artist', 1],
+      ['artist', 1],
+      ['artist', 1],
     ])
-    const plain = runRandom({ ...rule, weight: 'none' }, r.chips, { kind: 'reweigh' }, ctx())!
+    const main = runRandom({ ...rule, weight: 'main' }, r.chips, { kind: 'reweigh' }, ctx())!
+    expect(texts(main.chips)).toEqual(texts(r.chips))
+    expect(main.chips.map((c) => c.weight)).toEqual([0.45, 0.35, 0.35])
+    const set = runRandom({ ...rule, weight: 'main' }, r.chips, { kind: 'reweigh' }, { ...ctx(), weights: { main: 0.6, rest: 0.3, range: [0.2, 0.3] } })!
+    expect(set.chips.map((c) => c.weight)).toEqual([0.6, 0.3, 0.3])
+    const more = runRandom({ ...rule, weight: 'main', weightMain: 1.5, weightRest: 1 }, main.chips, { kind: 'reweigh' }, ctx())!
+    expect(texts(more.chips)).toEqual(texts(r.chips))
+    expect(more.chips.map((c) => c.weight)).toEqual([1.5, 1, 1])
+    const rand = runRandom({ ...rule, weight: 'rand', weightRange: [0.8, 0.9] }, more.chips, { kind: 'reweigh' }, ctx(8))!
+    expect(texts(rand.chips)).toEqual(texts(r.chips))
+    for (const c of rand.chips) expect([0.8, 0.85, 0.9]).toContain(c.weight)
+    const plain = runRandom({ ...rule, weight: 'none' }, rand.chips, { kind: 'reweigh' }, ctx())!
     expect(texts(plain.chips)).toEqual(texts(r.chips))
     expect(plain.chips.every((c) => c.weight === 1)).toBe(true)
+  })
+  it('来源 / 性别校验只有一份：每种来源、扩展性别在随机区块规则和抽卡导入里都留着', () => {
+    // Record keyed by kind: adding a PoolSource kind without a sample here fails tsc.
+    const samples: Record<PoolSource['kind'], PoolSource> = {
+      list: { kind: 'list', list: 'a', path: '场景', minCount: 100 },
+      mylist: { kind: 'mylist', list: 'l1', node: 'n1' },
+      work: { kind: 'work', work: 'sword art online', minCount: 0 },
+      artists: { kind: 'artists', by: 'rep', top: 1000 },
+      artistColl: { kind: 'artistColl', coll: 'c1' },
+      chars: { kind: 'chars', minCount: 500 },
+    }
+    const genders = ['canon', ' male ', { gender: 'female', name: 'futa', tags: ['futanari'] }, 'bogus']
+    for (const s of Object.values(samples)) {
+      const kind = s.kind === 'artists' || s.kind === 'artistColl' ? 'artist' : s.kind === 'chars' || s.kind === 'work' ? 'char' : 'tag'
+      expect(cleanSource(s)).toEqual(s)
+      expect(cleanRandomRule({ kind, source: [s], sourceTags: [[]], count: [1, 1], popularity: 0 })!.source).toEqual([s])
+      // Import still drops live sources from non-artist pools on purpose (it reports an issue).
+      if (isLiveSource(s) && kind !== 'artist') continue
+      const res = fromFile({ name: 'x', pools: [{ name: 'p', kind, sources: [{ source: s, tags: ['a'] }], genders }] }, () => true, () => true)
+      expect('error' in res ? res.error : res.collection.pools[0].source).toEqual([s])
+    }
+    const rule = cleanRandomRule({ kind: 'char', source: [], count: [1, 1], popularity: 0, genders })!
+    const imported = fromFile({ name: 'x', pools: [{ name: 'p', kind: 'char', tags: ['a'], genders }] }, () => true)
+    expect('error' in imported ? imported.error : imported.collection.pools[0].genders).toEqual(rule.genders)
+    expect(rule.genders).toEqual(['canon', 'male', { gender: 'female', name: 'futa', tags: ['futanari'] }])
+  })
+  it('整理权重数值：夹到 0.1–2、按 0.05 取整、范围两头排好序；不像数的丢掉；只有画师规则留着', () => {
+    const r = cleanRandomRule({ kind: 'artist', source: [], count: [3, 3], popularity: 0, weight: 'main', weightMain: 2.6, weightRest: 0.33, weightRange: [1.33, 0.02] })!
+    expect(r.weightMain).toBe(2)
+    expect(r.weightRest).toBe(0.35)
+    expect(r.weightRange).toEqual([0.1, 1.35])
+    const odd = cleanRandomRule({ kind: 'artist', source: [], count: [3, 3], popularity: 0, weightMain: 'x', weightRange: [1] })!
+    expect(odd.weightMain).toBeUndefined()
+    expect(odd.weightRange).toBeUndefined()
+    expect(odd.weight).toBe('none')
+    expect(cleanRandomRule({ kind: 'tag', source: [], count: [1, 1], popularity: 0, weightMain: 1.2 })!.weightMain).toBeUndefined()
+    expect(poolOfRule({ ...defaultRule('artist'), weightMain: 1.4, weightRest: 0.8, weightRange: [0.6, 1.1] }, () => [])).toMatchObject({ weightMain: 1.4, weightRest: 0.8, weightRange: [0.6, 1.1] })
   })
   it('角色：角色 tag + 作品 tag 一组；原作性别跟着抽到的人；只换角色时作品跟着换，性别重新定', () => {
     const rule: RandomRule = { ...defaultRule('char'), sourceTags: [[]], picked: [] }
@@ -239,8 +288,8 @@ describe('抽卡页的 4 个模板', () => {
       ['光', [1, 1], 0.5],
       ['构图镜头', [0, 1], 0.5],
     ])
-    expect(all[0].pools[0]).toMatchObject({ kind: 'char', count: [1, 1], popularity: 1, genders: ['canon'] })
-    expect(all[1].pools[0]).toMatchObject({ kind: 'artist', count: [2, 2], popularity: 0, weight: 'main' })
+    expect(all[0].pools[0]).toMatchObject({ kind: 'char', count: [1, 1], popularity: 0.75, genders: ['canon'] })
+    expect(all[1].pools[0]).toMatchObject({ kind: 'artist', count: [3, 3], popularity: 0, weight: 'none' })
     expect(all[1].summary).toBe('画师库 · 代表作人气前 1000')
     console.log('模板池子个数', JSON.stringify(sizes))
   })
@@ -303,7 +352,7 @@ const doc = (prompt: Section[]): Doc => ({ base: { prompt, uc: [] }, characters:
 describe('文档里的随机区块', () => {
   it('normalizeDoc 认 random：整理好的留着，不像规则的去掉（= 普通区块）', () => {
     const ok = normalizeDoc(doc([sec({ random: { kind: 'artist', source: [{ kind: 'artists', minCount: 777 }, { kind: 'bogus' }], count: [5, 2], popularity: 9 } as unknown as RandomRule })]))
-    expect(ok.base.prompt[0].random).toEqual({ kind: 'artist', source: [{ kind: 'artists', minCount: 500 }], sourceTags: [[]], count: [2, 5], popularity: 1, weight: 'main' })
+    expect(ok.base.prompt[0].random).toEqual({ kind: 'artist', source: [{ kind: 'artists', minCount: 500 }], sourceTags: [[]], count: [2, 5], popularity: 1, weight: 'none' })
     const bad = normalizeDoc(doc([sec({ random: { hello: 1 } as unknown as RandomRule })]))
     expect('random' in bad.base.prompt[0]).toBe(false)
   })

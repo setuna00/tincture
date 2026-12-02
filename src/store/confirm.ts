@@ -1,14 +1,16 @@
+import { t as tr } from '@/i18n'
 import type { ReactNode } from 'react'
 import { create } from 'zustand'
 
 export type ConfirmChoice = 'ok' | 'discard' | 'cancel'
 
 export interface ConfirmAsk {
-  kind: 'delete' | 'save' | 'spend'
+  kind: 'delete' | 'save' | 'spend' | 'edit'
   title: string
   body: ReactNode
   action: string
   price?: number
+  focusContent?: boolean
   refocus?: HTMLElement | null
   resolve: (choice: ConfirmChoice) => void
 }
@@ -40,12 +42,33 @@ export async function confirmDelete(o: Omit<ConfirmAsk, 'resolve' | 'kind'>): Pr
   return (await open({ ...o, kind: 'delete' })) === 'ok'
 }
 
-export async function confirmSave(title: string): Promise<'save' | 'discard' | 'cancel'> {
-  const c = await open({ kind: 'save', title: `保存对「${title}」的更改？`, body: '不保存将移至新标签页的「最近关闭」', action: '保存' })
+async function askSave(title: string, body: string, action: string): Promise<'save' | 'discard' | 'cancel'> {
+  const c = await open({ kind: 'save', title, body, action })
   return c === 'ok' ? 'save' : c
 }
 
-export function confirmSpend(o: { title: string; body: string; action: string; price: number }): { ok: Promise<boolean>; close: () => void } {
-  const { ask, choice } = openAsk({ ...o, kind: 'spend' })
+export function confirmSave(title: string, body: string) {
+  return askSave(tr('storage.saveChanges', { v0: title }), body, tr('common.save'))
+}
+
+export function confirmSaveAll(count: number) {
+  return askSave(tr('storage.saveChangesToDocuments', { v0: count }), tr('storage.discardAllChanges'), tr('common.saveAll'))
+}
+
+export function confirmSpend(o: { title: string; body: string; action: string; price: number; focusContent?: boolean }): { ok: Promise<boolean>; close: () => void } {
+  return confirmAction({ ...o, kind: 'spend' })
+}
+
+export function confirmEdit(title: string, body: string) {
+  return confirmAction({ title, body, action: tr('ai.apply'), kind: 'edit' })
+}
+
+/** A plain (non-destructive-styled) confirmation with its own action label. */
+export function confirmChange(title: string, body: string, action: string): Promise<boolean> {
+  return confirmAction({ title, body, action, kind: 'edit' }).ok
+}
+
+function confirmAction(o: Omit<ConfirmAsk, 'resolve'>) {
+  const { ask, choice } = openAsk(o)
   return { ok: choice.then((c) => c === 'ok'), close: () => closeConfirm('cancel', ask) }
 }

@@ -3,6 +3,7 @@ import charsUrl from '@/assets/tags/chars.json.gz?url'
 import type { Gender } from '@/types'
 import type { WorkContext } from './char-template'
 import { fetchJsonGz } from './tag-data'
+import { lazyLoad } from './lazy-load'
 import { aliasOf, lookupTag, npmi } from './tagdb'
 
 export interface CharsFile {
@@ -25,7 +26,6 @@ export interface CharsIndex {
 
 const index: CharsIndex = { works: new Map(), chars: new Map(), gender: new Map(), all: [] }
 let ready = false
-let loading: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
 export function decodeChars(f: CharsFile, into = index.works, more: Omit<CharsIndex, 'works'> = index) {
@@ -40,14 +40,13 @@ export function decodeChars(f: CharsFile, into = index.works, more: Omit<CharsIn
   return into
 }
 
+const loadChars = lazyLoad(async () => {
+  decodeChars(await fetchJsonGz<CharsFile>(new URL(charsUrl, location.href).href))
+  ready = true
+  for (const l of listeners) l()
+})
 export function loadCharWorks(): Promise<void> {
-  return (loading ??= fetchJsonGz<CharsFile>(new URL(charsUrl, location.href).href)
-    .then((f) => {
-      decodeChars(f)
-      ready = true
-      for (const l of listeners) l()
-    })
-    .catch((e) => console.error('角色 → 作品表加载失败', e)))
+  return loadChars().catch((e) => console.error('角色 → 作品表加载失败', e))
 }
 
 export const worksOf = (tag: string) => index.works.get(tag.toLowerCase()) ?? []

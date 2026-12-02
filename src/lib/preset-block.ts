@@ -3,7 +3,7 @@ import type { BoxField, Chip, Doc, QualityPreset, UcPreset } from '@/types'
 import { basePrompt, parsePrompt, toChip } from './nai'
 import { dupKey } from './nai-length'
 import { qualityOptions, qualityText, ucOptions, ucText } from './nai-models'
-import { composePrompt, effectiveSettings, naiAddsNsfw } from './nai-write'
+import { promptWithQuality, effectiveSettings, naiAddsNsfw } from './nai-write'
 
 export interface PresetView {
   field: BoxField
@@ -26,7 +26,7 @@ export function presetView(doc: DocPart, field: BoxField): PresetView {
   const id = s.ucPreset
   const head = ucText(s.model, id)
   // Same check as composeUc (positive with quality tags, without the Furry prefix), or the preview differs from the sent UC.
-  const nsfw = naiAddsNsfw(s, composePrompt(basePrompt(doc), { ...s, mode: 'anime' }))
+  const nsfw = naiAddsNsfw(s, promptWithQuality(basePrompt(doc), s))
   return { field, id, label: UC_LABEL[id], options: ucOptions(s.model), text: nsfw ? `nsfw, ${head}` : head, nsfw, locked: s.effort === 'medium' }
 }
 

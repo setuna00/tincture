@@ -175,6 +175,7 @@ export const MODEL_IDS = Object.keys(MODELS) as ModelId[]
 export const isModelId = (v: unknown): v is ModelId => typeof v === 'string' && v in MODELS
 export const modelInfo = (m: ModelId): ModelInfo => MODELS[m] ?? MODELS['v5-full']
 export const modelName = (m: ModelId) => modelInfo(m).name
+export const isV5FullMedium = (s: Pick<DocSettings, 'model' | 'effort'>) => s.model === 'v5-full' && s.effort === 'medium'
 
 /** NovelAI Medium has its own Source hashes despite sharing the V5 Full UI model. */
 export const MEDIUM_HASHES = ['93F4BD30', '70AB5786']
@@ -300,6 +301,6 @@ export function modelFromSource(source: string): { model: ModelId; medium: boole
 
 export function sourceString(s: Pick<DocSettings, 'model' | 'effort'>): string {
   const info = modelInfo(s.model)
-  const hash = s.model === 'v5-full' && s.effort === 'medium' ? MEDIUM_HASHES[0] : info.hashes[0]
+  const hash = isV5FullMedium(s) ? MEDIUM_HASHES[0] : info.hashes[0]
   return `${info.source} ${hash}`
 }

@@ -16,4 +16,4 @@ export const useHistoryGrid = create<{ open: boolean }>()(() => ({ open: false }
 
 export const useLightbox = create<{ open: boolean }>()(() => ({ open: false }))
 
-export const useToolsMenu = create<{ openFor: string | null }>()(() => ({ openFor: null }))
+export const useToolsMenu = create<{ pendingFor: string | null }>()(() => ({ pendingFor: null }))

@@ -32,12 +32,14 @@ const away = () => page.mouse.move(2, width < 1200 ? 790 : 890)
 const shot = async (name, { keep = false } = {}) => {
   if (!keep) await away()
   await page.waitForTimeout(350)
+  if (process.env.E2E_NO_SCREENSHOTS) return
   const file = `${out}/${prefix}-${name}-${suffix}.png`
   await page.screenshot({ path: file })
   console.log('shot', file)
 }
 const clip = async (loc, name, pad = 10) => {
   await page.waitForTimeout(300)
+  if (process.env.E2E_NO_SCREENSHOTS) return
   const b = await loc.boundingBox()
   const file = `${out}/${prefix}-${name}-${suffix}.png`
   await page.screenshot({ path: file, clip: { x: Math.max(0, b.x - pad), y: Math.max(0, b.y - pad), width: b.width + pad * 2, height: b.height + pad * 2 } })

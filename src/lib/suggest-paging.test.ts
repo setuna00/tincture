@@ -1,7 +1,19 @@
 import { describe, expect, test } from 'vitest'
-import { pageCount, pageMove, pageOf } from './suggest-paging'
+import { pageCount, pageMove, pageOf, selectionAfterSearch } from './suggest-paging'
+import type { Suggestion } from './tagdb'
 
 describe('suggestion paging', () => {
+  test('迟到结果保留当前查询导航过的行号', () => {
+    const hits: Suggestion[] = ['a', 'b', 'c'].map((name) => ({
+      tag: { name, category: 'general', count: 1, zh: '' }, via: 'name',
+    }))
+    expect(selectionAfterSearch(hits, 1, true)).toBe('b')
+    expect(selectionAfterSearch(hits, 10, true)).toBe('c')
+    expect(selectionAfterSearch(hits, 1, false)).toBe('a')
+    expect(selectionAfterSearch(hits, -1, true)).toBe('a')
+    expect(selectionAfterSearch([], 1, true)).toBe('')
+  })
+
   test('page of an index and page count', () => {
     expect(pageOf(-1)).toBe(0)
     expect(pageOf(0)).toBe(0)

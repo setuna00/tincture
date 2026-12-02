@@ -2,9 +2,11 @@
 // Publish files by temporary-file rename before committing records; keep soft-deleted images until restart so undo can restore them.
 import Database from 'better-sqlite3'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
-import { readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { constants, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { copyFile, link, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { contentKey } from '../src/lib/version-content.ts'
+import { IMPORTED } from '../src/lib/gallery-ids.ts'
 
 export interface ImageMeta {
   id: string
@@ -65,8 +67,6 @@ interface VersionRow {
   ai_count: number | null
 }
 
-const IMPORTED = 'imported'
-
 export interface Counts {
   kv: number
   kvBytes: number
@@ -118,8 +118,31 @@ const monthOf = (t: number) => {
 async function writeAtomic(file: string, data: Uint8Array) {
   mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`
-  await writeFile(tmp, data)
-  await rename(tmp, file)
+  try {
+    await writeFile(tmp, data)
+    await rename(tmp, file)
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+async function unlinkIfPresent(file: string) {
+  try {
+    await unlink(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+/** Publish without replacing existing files. Volumes without hard links use an exclusive copy. */
+async function publishStaged(source: string, dest: string) {
+  try {
+    await link(source, dest)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw e
+    await copyFile(source, dest, constants.COPYFILE_EXCL)
+  }
 }
 
 /** Stage migration files separately and commit their records in one transaction so interrupted imports can restart safely. */
@@ -128,17 +151,21 @@ interface Staging {
   dir: string
   images: { meta: ImageMeta; doc: string; tmp: string }[]
   assets: { key: string; mime: string; size: number; tmp: string }[]
+  versions: Map<string, { meta: VersionMeta; snapshot: string }>
 }
 
 export class Library {
   readonly dir: string
   readonly db: Database.Database
-  readonly id: string
+  readonly writeId: string
   private staging: Staging | null = null
+  private changingStage = false
+  private warnedPaths = new Set<string>()
 
   constructor(dir: string) {
     this.dir = dir
     mkdirSync(dir, { recursive: true })
+    const canonical = realpathSync.native(dir)
     // Hold an OS-backed exclusive lock for the library lifetime to prevent concurrent backends from overwriting data.
     this.db = new Database(path.join(dir, 'library.db'), { timeout: 0 })
     try {
@@ -162,7 +189,7 @@ export class Library {
       id = randomUUID()
       this.metaSet('id', id)
     }
-    this.id = id
+    this.writeId = createHash('sha256').update(JSON.stringify([id, process.platform === 'win32' ? canonical.toLowerCase() : canonical])).digest('hex')
   }
 
   close() {
@@ -171,10 +198,38 @@ export class Library {
 
   async tidy() {
     this.versionOrphans()
-    const gone = this.db.prepare('SELECT file FROM images WHERE deleted_at IS NOT NULL').all() as { file: string }[]
-    this.db.prepare('DELETE FROM images WHERE deleted_at IS NOT NULL').run()
-    for (const g of gone) await unlink(path.join(this.dir, g.file)).catch(() => {})
-    await rm(path.join(this.dir, '.migrating'), { recursive: true, force: true }).catch(() => {})
+    const gone = this.db.prepare('SELECT id FROM images WHERE deleted_at IS NOT NULL').all() as { id: string }[]
+    for (const { id } of gone) await this.purge(id).catch((e) => console.warn('Could not purge deleted image:', id, e))
+    await this.cleanStage().catch((e) => console.warn('Could not clean migration staging directory:', e))
+  }
+
+  private storagePath(folder: 'images' | 'assets', stored: string): string | null {
+    const root = path.join(this.dir, folder)
+    if (typeof stored === 'string' && !stored.includes('\0') && !path.isAbsolute(stored)) {
+      const file = path.resolve(this.dir, stored)
+      const rel = path.relative(root, file)
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        let current = this.dir
+        const unsafe = [folder, ...rel.split(path.sep)].some((part) => {
+          // Win32 strips trailing dots and spaces and interprets colons as stream names.
+          if (process.platform === 'win32' && (/[. ]$/.test(part) || part.includes(':'))) return true
+          current = path.join(current, part)
+          return lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()
+        })
+        if (!unsafe) return file
+      }
+    }
+    if (!this.warnedPaths.has(stored)) {
+      this.warnedPaths.add(stored)
+      console.warn('Ignoring unsafe library file path:', stored)
+    }
+    return null
+  }
+
+  private requireStoragePath(folder: 'images' | 'assets', rel: string) {
+    const file = this.storagePath(folder, rel)
+    if (!file) throw new Error('无效的图库文件路径')
+    return file
   }
 
   metaGet(key: string): string | undefined {
@@ -227,12 +282,17 @@ export class Library {
   }
 
   private missing = new Set<string>()
+  private checking: Promise<{ relinked: number; missing: number }> | null = null
+
+  checkFiles() {
+    return this.checking ??= this.scanFiles().finally(() => { this.checking = null })
+  }
 
   /** Recover renamed files by hash; without a hash, require a unique size match and matching readable NAI seed to avoid attaching the wrong image. */
-  async checkFiles(): Promise<{ relinked: number; missing: number }> {
+  private async scanFiles() {
     const root = path.join(this.dir, 'images')
     const files = new Set<string>()
-    if (existsSync(root))
+    if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory())
       for (const f of await readdir(root, { recursive: true, withFileTypes: true })) {
         if (!f.isFile() || f.name.endsWith('.tmp')) continue
         files.add(path.relative(this.dir, path.join(f.parentPath, f.name)).split(path.sep).join('/'))
@@ -243,22 +303,31 @@ export class Library {
     if (lost.length) {
       const known = new Set(rows.map((r) => r.file))
       const unknown: { rel: string; size: number }[] = []
-      for (const rel of files) if (!known.has(rel)) unknown.push({ rel, size: (await stat(path.join(this.dir, rel))).size })
+      for (const rel of files) {
+        if (known.has(rel)) continue
+        try {
+          const file = this.storagePath('images', rel)
+          if (file) unknown.push({ rel, size: (await stat(file)).size })
+        } catch {
+          // A recovery candidate may have disappeared since readdir.
+        }
+      }
       const taken = new Set<string>()
       const hashes = new Map<string, string>()
       const hashOf = async (rel: string) => {
         let h = hashes.get(rel)
-        if (!h) hashes.set(rel, (h = createHash('sha256').update(await readFile(path.join(this.dir, rel))).digest('hex')))
+        if (!h) hashes.set(rel, (h = createHash('sha256').update(await readFile(this.requireStoragePath('images', rel))).digest('hex')))
         return h
       }
       const relink = this.db.prepare('UPDATE images SET file = ? WHERE id = ?')
       for (const r of lost) {
+        if (!this.storagePath('images', r.file)) continue
         const same = unknown.filter((u) => !taken.has(u.rel) && u.size === r.size && u.rel.endsWith(`.${extOf(r.mime)}`))
         let hit: string | undefined
         if (r.hash) {
           for (const u of same) if ((await hashOf(u.rel)) === r.hash) hit = u.rel
         } else if (same.length === 1 && lost.filter((x) => !x.hash && x.size === r.size).length === 1) {
-          const seed = r.mime === 'image/png' ? pngSeed(await readFile(path.join(this.dir, same[0].rel))) : undefined
+          const seed = r.mime === 'image/png' ? pngSeed(await readFile(this.requireStoragePath('images', same[0].rel))) : undefined
           if (seed === undefined || seed === r.seed) hit = same[0].rel
         }
         if (!hit) continue
@@ -274,7 +343,8 @@ export class Library {
 
   imageFile(id: string): { file: string; mime: string } | null {
     const r = this.db.prepare('SELECT file, mime FROM images WHERE id = ? AND deleted_at IS NULL').get(id) as { file: string; mime: string } | undefined
-    return r ? { file: path.join(this.dir, r.file), mime: r.mime } : null
+    const file = r && this.storagePath('images', r.file)
+    return file && r ? { file, mime: r.mime } : null
   }
 
   private imagePath(meta: ImageMeta) {
@@ -296,7 +366,7 @@ export class Library {
 
   async addImage(meta: ImageMeta, doc: string, bytes: Uint8Array) {
     const rel = this.imagePath(meta)
-    await writeAtomic(path.join(this.dir, rel), bytes)
+    await writeAtomic(this.requireStoragePath('images', rel), bytes)
     this.insertImage({ ...meta, size: bytes.byteLength }, rel, doc, createHash('sha256').update(bytes).digest('hex'))
     this.missing.delete(meta.id)
   }
@@ -309,8 +379,10 @@ export class Library {
   }
   async purge(id: string) {
     const r = this.db.prepare('SELECT file FROM images WHERE id = ?').get(id) as { file: string } | undefined
-    this.db.prepare('DELETE FROM images WHERE id = ?').run(id)
-    if (r) await unlink(path.join(this.dir, r.file)).catch(() => {})
+    if (!r) return
+    const file = this.storagePath('images', r.file)
+    if (file) await unlinkIfPresent(file)
+    this.db.prepare('DELETE FROM images WHERE id = ? AND file = ?').run(id, r.file)
   }
 
   chatsJson(docId: string): string {
@@ -383,7 +455,8 @@ export class Library {
 
   assetFile(key: string): { file: string; mime: string } | null {
     const r = this.db.prepare('SELECT file, mime FROM assets WHERE key = ?').get(key) as { file: string; mime: string } | undefined
-    return r ? { file: path.join(this.dir, r.file), mime: r.mime } : null
+    const file = r && this.storagePath('assets', r.file)
+    return file && r ? { file, mime: r.mime } : null
   }
 
   private insertAsset(key: string, file: string, mime: string, size: number) {
@@ -395,26 +468,54 @@ export class Library {
   async putAsset(key: string, mime: string, bytes: Uint8Array) {
     const old = this.assetFile(key)
     const rel = path.posix.join('assets', `${randomUUID()}.${extOf(mime)}`)
-    await writeAtomic(path.join(this.dir, rel), bytes)
+    await writeAtomic(this.requireStoragePath('assets', rel), bytes)
     this.insertAsset(key, rel, mime, bytes.byteLength)
     if (old) await unlink(old.file).catch(() => {})
   }
 
   async delAsset(key: string) {
-    const old = this.assetFile(key)
-    this.db.prepare('DELETE FROM assets WHERE key = ?').run(key)
-    if (old) await unlink(old.file).catch(() => {})
+    const r = this.db.prepare('SELECT file FROM assets WHERE key = ?').get(key) as { file: string } | undefined
+    if (!r) return
+    const file = this.storagePath('assets', r.file)
+    if (file) await unlinkIfPresent(file)
+    this.db.prepare('DELETE FROM assets WHERE key = ? AND file = ?').run(key, r.file)
+  }
+
+  private async cleanStage() {
+    const name = this.metaGet('migrationStage')
+    if (!name || !/^\.migrating[/-][0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name)) return
+    const root = path.join(this.dir, '.migrating')
+    const nested = name.startsWith('.migrating/')
+    if (!nested || lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+      await rm(path.join(this.dir, name), { recursive: true, force: true })
+      if (nested) await rmdir(root).catch(() => {}) // Preserve unrelated entries added during migration.
+    }
+    this.db.prepare('DELETE FROM meta WHERE key = ? AND value = ?').run('migrationStage', name)
   }
 
   async beginMigration(): Promise<string> {
     if (!this.isEmpty()) throw Object.assign(new Error('图库文件夹不是空的'), { statusCode: 409 })
-    const root = path.join(this.dir, '.migrating')
-    await rm(root, { recursive: true, force: true })
-    const token = randomUUID()
-    const dir = path.join(root, token)
-    mkdirSync(dir, { recursive: true })
-    this.staging = { token, dir, images: [], assets: [] }
-    return token
+    if (this.changingStage) throw Object.assign(new Error('迁移进行中'), { statusCode: 409 })
+    this.changingStage = true
+    this.staging = null
+    try {
+      await this.cleanStage()
+      const token = randomUUID()
+      let name = `.migrating/${token}`
+      try {
+        mkdirSync(path.join(this.dir, '.migrating'))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+        name = `.migrating-${token}`
+      }
+      const dir = path.join(this.dir, name)
+      mkdirSync(dir)
+      this.metaSet('migrationStage', name)
+      this.staging = { token, dir, images: [], assets: [], versions: new Map() }
+      return token
+    } finally {
+      this.changingStage = false
+    }
   }
 
   private stage(token: string): Staging {
@@ -436,14 +537,22 @@ export class Library {
     s.assets.push({ key, mime, size: bytes.byteLength, tmp })
   }
 
+  stageVersion(token: string, meta: VersionMeta, snapshot: string) {
+    this.stage(token).versions.set(meta.id, { meta, snapshot })
+  }
+
   /** Validate staged counts and byte totals before moving files and committing records; reject incomplete migrations. */
-  async commitMigration(token: string, kv: Record<string, string>, expect: Pick<Counts, 'images' | 'imageBytes' | 'assets' | 'assetBytes'>): Promise<Counts> {
+  async commitMigration(token: string, kv: Record<string, string>, expect: Pick<Counts, 'images' | 'imageBytes' | 'assets' | 'assetBytes'> & { versions?: number }) {
     const s = this.stage(token)
     this.staging = null
-    const moved: string[] = []
+    this.changingStage = true
+    const moved: { folder: 'images' | 'assets'; rel: string }[] = []
+    let committed = false
     try {
       const imageBytes = s.images.reduce((a, x) => a + x.meta.size, 0)
       const assetBytes = s.assets.reduce((a, x) => a + x.size, 0)
+      if (s.versions.size !== (expect.versions ?? 0)) throw new Error('暂存的版本数对不上')
+      if (new Set(s.images.map((i) => i.meta.id)).size !== s.images.length) throw new Error('迁移图片 ID 重复')
       if (s.images.length !== expect.images || imageBytes !== expect.imageBytes || s.assets.length !== expect.assets || assetBytes !== expect.assetBytes)
         throw new Error(`暂存的和发来的对不上：图 ${s.images.length}/${expect.images} 张 ${imageBytes}/${expect.imageBytes} 字节，配图 ${s.assets.length}/${expect.assets} 张 ${assetBytes}/${expect.assetBytes} 字节`)
       for (const x of [...s.images.map((i) => ({ tmp: i.tmp, size: i.meta.size })), ...s.assets]) {
@@ -452,26 +561,47 @@ export class Library {
       const images = s.images.map((i) => ({ ...i, rel: this.imagePath(i.meta) }))
       const assets = s.assets.map((a) => ({ ...a, rel: path.posix.join('assets', `${randomUUID()}.${extOf(a.mime)}`) }))
       for (const x of [...images, ...assets]) {
-        const to = path.join(this.dir, x.rel)
+        const folder = 'meta' in x ? 'images' : 'assets'
+        let to = this.requireStoragePath(folder, x.rel)
         mkdirSync(path.dirname(to), { recursive: true })
-        await rename(x.tmp, to)
-        moved.push(to)
+        try {
+          await publishStaged(x.tmp, to)
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+          x.rel = path.posix.join(path.posix.dirname(x.rel), `${randomUUID()}${path.extname(x.rel)}`)
+          to = this.requireStoragePath(folder, x.rel)
+          await publishStaged(x.tmp, to)
+        }
+        moved.push({ folder, rel: x.rel })
+        await unlink(x.tmp)
       }
       this.db.transaction(() => {
         if (!this.isEmpty()) throw new Error('图库文件夹不是空的')
         this.kvApply(kv, [])
         for (const i of images) this.insertImage(i.meta, i.rel, i.doc)
         for (const a of assets) this.insertAsset(a.key, a.rel, a.mime, a.size)
+        const existingVersion = this.db.prepare('SELECT 1 FROM versions WHERE id = ?')
+        for (const v of s.versions.values()) {
+          if (existingVersion.get(v.meta.id)) throw new Error('迁移的版本 ID 已存在')
+          this.addVersion(v.meta, v.snapshot)
+        }
+        this.versionOrphans()
         this.metaSet('migratedAt', String(Date.now()))
       })()
-      this.versionOrphans()
+      committed = true
+      return { ...this.counts(), ...(expect.versions === undefined ? {} : { versions: s.versions.size }) }
     } catch (e) {
-      for (const f of moved) await unlink(f).catch(() => {})
+      if (!committed) {
+        for (const { folder, rel } of moved) {
+          const file = this.storagePath(folder, rel)
+          if (file && !this.db.prepare(`SELECT 1 FROM ${folder} WHERE file = ?`).get(rel)) await unlink(file).catch(() => {})
+        }
+      }
       throw e
     } finally {
-      await rm(path.join(this.dir, '.migrating'), { recursive: true, force: true }).catch(() => {})
+      await this.cleanStage().catch((e) => console.warn('Could not clean migration staging directory:', e))
+      this.changingStage = false
     }
-    return this.counts()
   }
 
   static async wipe(dir: string) {
@@ -541,33 +671,12 @@ function toVersion(r: VersionRow): VersionMeta {
   }
 }
 
-type Obj = Record<string, unknown>
-const list = (v: unknown): Obj[] => (Array.isArray(v) ? (v as Obj[]) : [])
-const sectionContent = (s: Obj) => ({ muted: s.muted, chips: list(s.chips).map((c) => ({ text: c.text, type: c.type, weight: c.weight, disabled: c.disabled, interaction: c.interaction })) })
-
 export function versionKey(snapshot: string): string {
-  let d: { base?: Obj; characters?: unknown; settings?: Obj }
+  let d: Parameters<typeof contentKey>[0]
   try {
     d = JSON.parse(snapshot) as typeof d
   } catch {
     return snapshot
   }
-  const { perModel: _p, gen, ...settings } = d.settings ?? {}
-  const { seed: _s, nSamples: _n, strength, noise, ...g } = (gen ?? {}) as Obj
-  if (settings.baseImage) Object.assign(g, { strength, noise })
-  return stable({
-    base: { prompt: list(d.base?.prompt).map(sectionContent), uc: list(d.base?.uc).map(sectionContent) },
-    characters: list(d.characters).map((c) => ({ gender: c.gender, genderExtra: c.genderExtra, enabled: c.enabled, center: c.center, prompt: list(c.prompt).map(sectionContent), uc: list(c.uc).map(sectionContent) })),
-    settings: { ...settings, gen: g },
-  })
-}
-
-function stable(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>
-    const keys = Object.keys(o).filter((k) => o[k] !== undefined).sort()
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
-  }
-  return JSON.stringify(v) ?? 'null'
+  return contentKey(d)
 }

@@ -1,0 +1,12 @@
+{
+  "otherBrowserTab": "已在另一个浏览器标签页中打开",
+  "loadAfterTabCloses": "关闭另一个标签页后将自动加载",
+  "movingToLibrary": "正在将数据移至图库文件夹",
+  "loadAfterServiceStarts": "本地服务启动后将自动加载",
+  "libraryLocked": "图库文件夹已被另一个窗口使用",
+  "loadAfterWindowCloses": "关闭另一个窗口后将自动加载",
+  "cannotMoveToLibrary": "无法将数据移至图库文件夹",
+  "browserDataKept": "浏览器中的数据未改动，请刷新页面重试",
+  "movedToLibrary": "已将数据移至图库文件夹",
+  "duplicateNamesNumbered": "已为 {{count}} 个重名项添加序号"
+}

@@ -1,16 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { PresenceDiv } from '@/components/presence-div'
+import { AnimatePresence } from 'motion/react'
+import { useTranslation } from 'react-i18next'
+import { i18n, t as tr } from '@/i18n'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AiChat02Icon, ArrowDown02Icon, ArrowLeft01Icon, ArrowRight01Icon, CheckListIcon, Copy01Icon, PencilEdit01Icon, RepeatIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
 import { Tint } from '@/components/ai-import'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { altOf, altText, docKey, proseOf, userOf, type ChatAction, type ChatAiMsg, type ChatAlt, type ChatConv, type ChatMsg, type ChatUserMsg } from '@/lib/ai-chat'
+import { altOf, altText, canUndoCard, proseOf, usersByReply, type ChatAction, type ChatAiMsg, type ChatAlt, type ChatConv, type ChatMsg, type ChatUserMsg } from '@/lib/ai-chat'
 import type { AiChange } from '@/lib/ai-doc'
 import { chipLiteral, formatWeight } from '@/lib/nai'
 import { cn } from '@/lib/utils'
 import { openSettings } from '@/lib/settings-nav'
-import { aiOptions } from '@/store/ai-import'
 import {
   applyCard,
   cardPlan,
@@ -23,7 +26,6 @@ import {
   toggleCardExpanded,
   undoCard,
   useChat,
-  type ChatSending,
 } from '@/store/chat'
 import { useDoc } from '@/store/context'
 import { usePrefs } from '@/store/prefs'
@@ -33,18 +35,21 @@ import { grow, isSendKey } from './compose'
 import { ProviderIcon } from './provider-icon'
 
 const near = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60
+const EMPTY_MSGS: ChatMsg[] = []
 
 export function ChatList({ docId, conv }: { docId: string; conv: ChatConv | null }) {
-  const sending = useChat((s) => (s.sending && s.sending.docId === docId && s.sending.convId === conv?.id ? s.sending : null))
+  useTranslation()
+  const sending = useChat((s) => s.sending?.docId === docId && s.sending.convId === conv?.id)
   const busy = useChat((s) => !!s.sending)
   const wrap = useRef<HTMLDivElement>(null)
   const viewport = () => wrap.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]') ?? null
   const [away, setAway] = useState(false)
   const stick = useRef(true)
-  useLayoutEffect(() => {
+  const followLatest = () => {
     const v = viewport()
     if (v && stick.current) v.scrollTop = v.scrollHeight
-  })
+  }
+  useLayoutEffect(followLatest)
   useEffect(() => {
     stick.current = true
     const v = viewport()
@@ -60,23 +65,30 @@ export function ChatList({ docId, conv }: { docId: string; conv: ChatConv | null
     v.addEventListener('scroll', on, { passive: true })
     return () => v.removeEventListener('scroll', on)
   }, [])
-  const msgs = conv?.msgs ?? []
+  const msgs = conv?.msgs ?? EMPTY_MSGS
+  const users = useMemo(() => usersByReply(msgs), [msgs])
   const lastAi = msgs.findLast((m) => m.role === 'ai')?.id
   const last = msgs.at(-1)?.id
   return (
     <div ref={wrap} className="relative min-h-0 flex-1" data-testid="ai-chat-list">
       <ScrollArea className="h-full">
         {msgs.length || sending ? (
-          <div className="flex flex-col gap-[18px] px-3.5 pt-4 pb-2">
+          <div
+            role="log"
+            aria-label={tr('ai.conversation')}
+            aria-live="polite"
+            aria-busy={sending}
+            className="flex flex-col gap-[18px] px-3.5 pt-4 pb-2"
+          >
             {msgs.map((m) => (
-              <Msg key={m.id} m={m} msgs={msgs} isLastAi={m.id === lastAi} isLast={m.id === last} busy={busy} />
+              <Msg key={m.id} m={m} user={users.get(m)} isLastAi={m.id === lastAi} isLast={m.id === last} busy={busy} />
             ))}
-            {sending && <Streaming s={sending} />}
+            {sending && conv && <Streaming docId={docId} convId={conv.id} followLatest={followLatest} />}
           </div>
         ) : (
           <div className="page-in absolute inset-0 flex flex-col items-center justify-center gap-2 px-3 pb-16 text-center" data-testid="ai-chat-empty">
             <Icon icon={AiChat02Icon} size={32} className="mb-1 text-ink-3" />
-            <p className="text-[13px] text-ink-2">暂无对话</p>
+            <p className="text-[13px] text-ink-2">{tr('ai.noConversations')}</p>
             <EmptyActions />
           </div>
         )}
@@ -89,13 +101,14 @@ export function ChatList({ docId, conv }: { docId: string; conv: ChatConv | null
         data-testid="ai-chat-latest"
       >
         <Icon icon={ArrowDown02Icon} size={14} />
-        跳至最新
+        {tr('ai.jumpToLatest')}
       </button>
     </div>
   )
 }
 
-function Msg({ m, msgs, isLastAi, isLast, busy }: { m: ChatMsg; msgs: ChatMsg[]; isLastAi: boolean; isLast: boolean; busy: boolean }) {
+const Msg = memo(function Msg({ m, user, isLastAi, isLast, busy }: { m: ChatMsg; user?: ChatUserMsg; isLastAi: boolean; isLast: boolean; busy: boolean }) {
+  useTranslation()
   if (m.role === 'note')
     return (
       <div className="chat-note" data-testid="ai-chat-note">
@@ -103,12 +116,13 @@ function Msg({ m, msgs, isLastAi, isLast, busy }: { m: ChatMsg; msgs: ChatMsg[];
       </div>
     )
   if (m.role === 'user') return <UserMsg m={m} isLast={isLast} busy={busy} />
-  return <AiMsg m={m} msgs={msgs} isLastAi={isLastAi} busy={busy} />
-}
+  return <AiMsg m={m} user={user} isLastAi={isLastAi} busy={busy} />
+})
 
 const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
 
 function IconBtn({ icon, label, onClick, disabled, children, testId }: { icon: Parameters<typeof Icon>[0]['icon']; label: string; onClick: () => void; disabled?: boolean; children?: string; testId?: string }) {
+  useTranslation()
   return (
     <Tip label={label}>
       <button type="button" className="chat-ib" onClick={onClick} disabled={disabled} aria-label={label} data-testid={testId}>
@@ -120,20 +134,21 @@ function IconBtn({ icon, label, onClick, disabled, children, testId }: { icon: P
 }
 
 function UserMsg({ m, isLast, busy }: { m: ChatUserMsg; isLast: boolean; busy: boolean }) {
+  useTranslation()
   const editing = useChat((s) => s.editing === m.id)
   if (editing) return <UserEditor m={m} />
   return (
     <>
       <div className="chat-u" data-testid="ai-chat-user" data-mode={m.edit ? 'edit' : 'chat'}>
-        <Tip label={m.edit ? '修改文档' : '问答'}>
+        <Tip label={m.edit ? tr('ai.editDocument') : tr('ai.chat')}>
           <div className="chat-bubble select-text" data-edit={m.edit ? '' : undefined}>
             {m.text}
           </div>
         </Tip>
         {!!m.action?.found.length && <Attached a={m.action} />}
         <div className="chat-uacts">
-          <IconBtn icon={PencilEdit01Icon} label="编辑并重新发送" disabled={busy} onClick={() => useChat.setState({ editing: m.id })} testId="ai-chat-edit" />
-          <IconBtn icon={Copy01Icon} label="复制" onClick={() => copy(m.text)} />
+          <IconBtn icon={PencilEdit01Icon} label={tr('ai.editAndResend')} disabled={busy} onClick={() => useChat.setState({ editing: m.id })} testId="ai-chat-edit" />
+          <IconBtn icon={Copy01Icon} label={tr('common.copy')} onClick={() => copy(m.text)} />
         </div>
       </div>
       {m.failedReply && (
@@ -142,39 +157,43 @@ function UserMsg({ m, isLast, busy }: { m: ChatUserMsg; isLast: boolean; busy: b
           <ChatMd text={m.failedReply.raw} />
         </div>
       )}
-      {m.failed && (
-        <div className="chat-err" data-stopped={m.failureKind === 'stopped' ? '' : undefined} data-reply={m.failedReply ? '' : undefined} data-testid="ai-chat-error">
-          <span className="select-text">{m.failed}</span>
-          {(m.failureKind === 'unauthorized' || m.failureKind === 'quota') && (
-            <Button variant="link" size="xs" className="h-auto p-0 text-ink-2" onClick={() => openSettings('ai')} data-testid="ai-chat-error-settings">
-              设置 → AI
-            </Button>
-          )}
-          {isLast && (
-            <Button variant="outline" size="xs" disabled={busy} onClick={() => retryChat(m.id)} data-testid="ai-chat-retry">
-              重试
-            </Button>
-          )}
-        </div>
-      )}
+      <AnimatePresence>
+        {m.failed && (
+          <PresenceDiv className="chat-err" data-stopped={m.failureKind === 'stopped' ? '' : undefined} data-reply={m.failedReply ? '' : undefined} data-testid="ai-chat-error">
+            <span className="select-text">{m.failed}</span>
+            {(m.failureKind === 'unauthorized' || m.failureKind === 'quota') && (
+              <Button variant="link" size="xs" className="h-auto p-0 text-ink-2" onClick={() => openSettings('ai')} data-testid="ai-chat-error-settings">
+                {tr('ai.settingsAi')}
+              </Button>
+            )}
+            {isLast && (
+              <Button variant="outline" size="xs" disabled={busy} onClick={() => retryChat(m.id)} data-testid="ai-chat-retry">
+                {tr('editor.wikiGloss.retry')}
+              </Button>
+            )}
+          </PresenceDiv>
+        )}
+      </AnimatePresence>
     </>
   )
 }
 
 function Attached({ a }: { a: ChatAction }) {
-  const what = a.id === 'dedupe' ? '重复' : '未识别'
-  const words = a.found.slice(0, 12).map((w) => w.replace(/ /g, ' ')).join('、') + (a.found.length > 12 ? ` 等 ${a.found.length} 个` : '')
+  useTranslation()
+  const what = a.id === 'dedupe' ? tr('ai.duplicate') : tr('discover.catalog.unknown')
+  const words = a.found.slice(0, 12).map((w) => w.replace(/ /g, ' ')).join('、') + (a.found.length > 12 ? tr('ai.andMore', { v0: a.found.length }) : '')
   return (
     <Tip side="bottom" label={`${what}：${words}`}>
       <div className="chat-attach" data-testid="ai-chat-attach">
         <Icon icon={CheckListIcon} size={13} />
-        已附 tag 库检查 · {what} {a.found.length}
+        {tr('ai.tagLibraryCheckAttached')} {what} {a.found.length}
       </div>
     </Tip>
   )
 }
 
 function UserEditor({ m }: { m: ChatUserMsg }) {
+  useTranslation()
   const [text, setText] = useState(m.text)
   const sendKey = usePrefs((s) => s.chatSendKey)
   const ta = useRef<HTMLTextAreaElement>(null)
@@ -201,15 +220,15 @@ function UserEditor({ m }: { m: ChatUserMsg }) {
             cancel()
           }
         }}
-        aria-label="编辑要求"
+        aria-label={tr('ai.editRequest')}
       />
       <div className="flex items-center gap-1.5">
-        <span className="mr-auto text-[11px] text-ink-3">将从此处分出新对话</span>
+        <span className="mr-auto text-[11px] text-ink-3">{tr('ai.aNewConversationWillBranchFromHere')}</span>
         <Button variant="ghost" size="sm" className="text-ink-2" onClick={cancel}>
-          取消
+          {tr('common.cancel')}
         </Button>
         <Button size="sm" className="font-semibold" disabled={!text.trim()} onClick={() => resendEdited(m.id, text)} data-testid="ai-chat-resend">
-          发送
+          {tr('ai.send')}
         </Button>
       </div>
     </div>
@@ -217,6 +236,7 @@ function UserEditor({ m }: { m: ChatUserMsg }) {
 }
 
 function AiHead({ preset, label }: { preset: string; label: string }) {
+  useTranslation()
   return (
     <div className="chat-ahead">
       <ProviderIcon preset={preset} size={16} />
@@ -225,31 +245,31 @@ function AiHead({ preset, label }: { preset: string; label: string }) {
   )
 }
 
-function AiMsg({ m, msgs, isLastAi, busy }: { m: ChatAiMsg; msgs: ChatMsg[]; isLastAi: boolean; busy: boolean }) {
+function AiMsg({ m, user, isLastAi, busy }: { m: ChatAiMsg; user?: ChatUserMsg; isLastAi: boolean; busy: boolean }) {
+  useTranslation()
   const a = altOf(m)
-  const user = userOf(msgs, m)
   const text = altText(a, user?.edit ?? false)
   const many = m.alts.length > 1
   return (
     <div className="chat-a" data-testid="ai-chat-ai">
       <AiHead preset={a.preset} label={a.label} />
       {text && <ChatMd text={text} />}
-      {a.hidden && <div className="text-[12px] text-ink-3" data-testid="ai-chat-hidden">已隐藏 AI 给出的修改</div>}
+      {a.hidden && <div className="text-[12px] text-ink-3" data-testid="ai-chat-hidden">{tr('ai.changesFromAiHidden')}</div>}
       {a.card && user && <ChangeCard key={m.alt} m={m} a={a} user={user} />}
       <div className="chat-aacts" data-keep={many ? '' : undefined}>
-        <IconBtn icon={Copy01Icon} label="复制" onClick={() => copy(proseOf(a.raw) || a.raw)} />
+        <IconBtn icon={Copy01Icon} label={tr('common.copy')} onClick={() => copy(proseOf(a.raw) || a.raw)} />
         {isLastAi && (
-          <IconBtn icon={RepeatIcon} label="重新生成" disabled={busy} onClick={() => regenChat(m.id)} testId="ai-chat-regen">
-            重新生成
+          <IconBtn icon={RepeatIcon} label={tr('ai.regenerate')} disabled={busy} onClick={() => regenChat(m.id)} testId="ai-chat-regen">
+            {tr('ai.regenerate')}
           </IconBtn>
         )}
         {many && (
           <span className="chat-alt" data-testid="ai-chat-alts">
-            <IconBtn icon={ArrowLeft01Icon} label="上一个" disabled={m.alt === 0} onClick={() => setAlt(m.id, m.alt - 1)} testId="ai-chat-alt-prev" />
+            <IconBtn icon={ArrowLeft01Icon} label={tr('ai.previous')} disabled={m.alt === 0} onClick={() => setAlt(m.id, m.alt - 1)} testId="ai-chat-alt-prev" />
             <span className="tabular-nums">
               {m.alt + 1} / {m.alts.length}
             </span>
-            <IconBtn icon={ArrowRight01Icon} label="下一个" disabled={m.alt === m.alts.length - 1} onClick={() => setAlt(m.id, m.alt + 1)} testId="ai-chat-alt-next" />
+            <IconBtn icon={ArrowRight01Icon} label={tr('ai.next')} disabled={m.alt === m.alts.length - 1} onClick={() => setAlt(m.id, m.alt + 1)} testId="ai-chat-alt-next" />
           </span>
         )}
       </div>
@@ -257,8 +277,12 @@ function AiMsg({ m, msgs, isLastAi, busy }: { m: ChatAiMsg; msgs: ChatMsg[]; isL
   )
 }
 
-function Streaming({ s }: { s: ChatSending }) {
-  const prose = proseOf(s.text)
+function Streaming({ docId, convId, followLatest }: { docId: string; convId: string; followLatest: () => void }) {
+  useTranslation()
+  const s = useChat(({ sending }) => sending?.docId === docId && sending.convId === convId ? sending : null)
+  useLayoutEffect(followLatest)
+  if (!s) return null
+  const prose = proseOf(s.text, true)
   const gen = s.edit && /```/.test(s.text)
   return (
     <div className="chat-a" data-testid="ai-chat-streaming">
@@ -267,7 +291,7 @@ function Streaming({ s }: { s: ChatSending }) {
       {gen ? (
         <div className="chat-card-box" data-testid="ai-chat-generating">
           <div className="chat-gen">
-            <span>生成修改中…</span>
+            <span>{tr('ai.generatingChanges')}</span>
             <span className="chat-gen-bar" />
           </div>
         </div>
@@ -277,7 +301,7 @@ function Streaming({ s }: { s: ChatSending }) {
             <i />
             <i />
             <i />
-            <span>{s.thinking ? `已收到 ${s.thinking.toLocaleString('en-US')} 字` : '等待中…'}</span>
+            <span>{s.thinking ? tr('ai.receivedCharacters', { v0: s.thinking.toLocaleString('en-US'), count: s.thinking }) : tr('ai.waiting')}</span>
           </div>
         )
       )}
@@ -285,39 +309,44 @@ function Streaming({ s }: { s: ChatSending }) {
   )
 }
 
-const STATUS: Record<string, string> = { applied: '已应用', reviewed: '已部分应用', branch: '已在新 tab 中打开', here: '已应用' }
+const STATUS: Record<string, string> = { get applied() { return tr('ai.applied') }, get reviewed() { return tr('ai.partiallyApplied') }, get branch() { return tr('ai.openedInANewTab') }, get here() { return tr('ai.applied') } }
 
 function ChangeCard({ m, a, user }: { m: ChatAiMsg; a: ChatAlt; user: ChatUserMsg }) {
+  useTranslation()
   const card = a.card!
-  const [plan] = useState(() => cardPlan(user, a))
-  const nowKey = useDoc((s) => (card.status === 'applied' ? docKey(s.doc, aiOptions()) : ''))
-  const canUndo = card.status === 'applied' && card.afterKey === nowKey
-  const shown = card.expanded ? plan.changes : plan.changes.slice(0, 5)
+  const plan = useMemo(() => cardPlan(user, a), [user, a, i18n.resolvedLanguage])
+  const canUndo = useDoc((s) => canUndoCard(card, s.doc))
   return (
     <div className="chat-card-box" data-testid="ai-change-card" data-status={card.status}>
       <div className="chat-card-h">
-        <span>{plan.changes.length ? `修改 ${plan.changes.length} 处` : '未修改任何内容'}</span>
+        <span>{plan.changes.length ? tr('ai.changes', { v0: plan.changes.length, count: plan.changes.length }) : tr('ai.noChanges')}</span>
         {STATUS[card.status] && (
           <span className="chat-pill" data-testid="ai-chat-card-status">
             {STATUS[card.status]}
-            {canUndo && (
-              <>
-                {' · '}
-                <button type="button" onClick={() => undoCard(m.id)} data-testid="ai-chat-card-undo">
-                  撤销
-                </button>
-              </>
-            )}
           </span>
+        )}
+        {canUndo && (
+          <Button type="button" variant="ghost" size="sm" className="chat-undo -my-1" onClick={() => undoCard(m.id)} data-testid="ai-chat-card-undo">
+            {tr('common.undo')}
+          </Button>
         )}
       </div>
       <div className="chat-changes">
-        {shown.map((c) => (
+        {plan.changes.slice(0, 5).map((c) => (
           <Change key={c.key} c={c} />
         ))}
+        <AnimatePresence initial={false}>
+          {card.expanded && plan.changes.length > 5 && (
+            <PresenceDiv collapse className="-mt-2 overflow-hidden">
+              <div className="grid gap-2 pt-2">
+                {plan.changes.slice(5).map((c) => <Change key={c.key} c={c} />)}
+              </div>
+            </PresenceDiv>
+          )}
+        </AnimatePresence>
         {plan.changes.length > 5 && (
           <button type="button" className="chat-more" onClick={() => toggleCardExpanded(m.id)} data-testid="ai-chat-card-more">
-            {card.expanded ? '收起' : `展开全部 ${plan.changes.length} 处`}
+            {card.expanded ? tr('artists.artistsPage.collapse') : tr('ai.showAllChanges', { v0: plan.changes.length, count: plan.changes.length })}
           </button>
         )}
         {plan.skipped.map((t) => (
@@ -329,13 +358,13 @@ function ChangeCard({ m, a, user }: { m: ChatAiMsg; a: ChatAlt; user: ChatUserMs
       {plan.changes.length > 0 && (
         <div className="chat-acts">
           <Button variant={card.status === 'none' ? 'default' : 'outline'} size="sm" className="font-semibold" onClick={() => applyCard(m.id)} data-testid="ai-chat-card-apply">
-            应用
+            {tr('ai.apply')}
           </Button>
           <Button variant="outline" size="sm" onClick={() => previewCard(m.id)} data-testid="ai-chat-card-preview">
-            预览
+            {tr('ai.preview')}
           </Button>
           <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => openCardInTab(m.id)} data-testid="ai-chat-card-tab">
-            在新 tab 中打开
+            {tr('ai.openInANewTab')}
           </Button>
         </div>
       )}
@@ -344,6 +373,7 @@ function ChangeCard({ m, a, user }: { m: ChatAiMsg; a: ChatAlt; user: ChatUserMs
 }
 
 function Change({ c }: { c: AiChange }) {
+  useTranslation()
   const chips: [string, string][] = []
   let title = ''
   if (c.kind === 'section') {
@@ -351,12 +381,12 @@ function Change({ c }: { c: AiChange }) {
     for (const x of c.diff.added) chips.push(['add', `+ ${chipLiteral(x)}`])
     for (const x of c.diff.removed) chips.push(['rm', chipLiteral(x)])
     for (const r of c.diff.reweighted) chips.push(['w', `${chipLiteral(r.chip)} ${formatWeight(r.from)} → ${formatWeight(r.chip.weight)}`])
-    for (const x of c.diff.disabled) chips.push(['w', `禁用 ${chipLiteral(x)}`])
-    for (const x of c.diff.enabled) chips.push(['w', `启用 ${chipLiteral(x)}`])
-    if (c.diff.rename) chips.push(['w', `重命名为「${c.diff.rename[1]}」`])
-    if (!chips.length) chips.push(['w', '调整顺序'])
+    for (const x of c.diff.disabled) chips.push(['w', tr('ai.disable', { v0: chipLiteral(x) })])
+    for (const x of c.diff.enabled) chips.push(['w', tr('ai.enable', { v0: chipLiteral(x) })])
+    if (c.diff.rename) chips.push(['w', tr('ai.renameTo', { v0: c.diff.rename[1] })])
+    if (!chips.length) chips.push(['w', tr('ai.reorder')])
   } else if (c.kind === 'newSection') {
-    title = `新区块「${c.section.name}」`
+    title = tr('ai.newBlock', { v0: c.section.name })
     for (const x of c.section.chips) chips.push(['add', `+ ${chipLiteral(x)}`])
   } else if (c.kind === 'setting') {
     title = c.title
@@ -371,13 +401,14 @@ function Change({ c }: { c: AiChange }) {
             <Tint s={c.before} />
           </>
         ) : c.kind === 'newSection' ? (
-          <>新区块<Tint s={c.section} /></>
+          <>{tr('ai.newBlockPrefix')}<Tint s={c.section} /></>
         ) : title}
       </div>
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {chips.map(([k, t], i) => (
             <span key={i} className={cn('chat-chip', k)}>
+              {k === 'rm' && <span className="sr-only">{tr('ai.removed')} </span>}
               {t}
             </span>
           ))}

@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChipFace, chipAttrs } from '@/components/editor/chip-face'
 import { sectionTint, sectionVars } from '@/components/editor/labels'
@@ -8,6 +10,7 @@ import type { CharacterTemplate, SectionTemplate } from '@/store/library'
 import type { Chip, Section, SectionColor } from '@/types'
 
 export function TemplateImage({ imageKey, className, style, testId = 'template-image' }: { imageKey: string | undefined; className?: string; style?: CSSProperties; testId?: string }) {
+  useTranslation()
   const url = useTemplateImage(imageKey)
   const [loaded, setLoaded] = useState<string | null>(null)
   return (
@@ -29,6 +32,7 @@ export function TemplateImage({ imageKey, className, style, testId = 'template-i
 export const TemplateChips = ({ t }: { t: SectionTemplate }) => <ReadonlyChips id={t.id} chips={t.chips} color={t.color} />
 
 export function ReadonlyChips({ id, chips: list, color }: { id: string; chips: readonly Omit<Chip, 'id'>[]; color: SectionColor }) {
+  useTranslation()
   const chips = useMemo(() => list.map((c, i): Chip => ({ ...c, id: `${id}:${i}` })), [id, list])
   return (
     <div className="flex flex-wrap gap-1" style={sectionVars(color)}>
@@ -42,6 +46,7 @@ export function ReadonlyChips({ id, chips: list, color }: { id: string; chips: r
 }
 
 export function PreviewBody({ imageKey, color, name, meta, note, children }: { imageKey?: string; color: string; name: string; meta: ReactNode; note?: string; children: ReactNode }) {
+  useTranslation()
   return (
     <div className="flex flex-col gap-2" data-testid="template-preview">
       {imageKey && <TemplateImage imageKey={imageKey} className="h-[140px] w-full rounded-md" />}
@@ -57,6 +62,7 @@ export function PreviewBody({ imageKey, color, name, meta, note, children }: { i
 }
 
 export function CharacterSections({ t }: { t: Pick<CharacterTemplate, 'id' | 'prompt' | 'uc'> }) {
+  useTranslation()
   const row = (s: Section, uc: boolean) => (
     <div key={s.id} className="flex flex-col gap-1" data-testid="char-tpl-section">
       <div className={cn('flex items-center gap-1.5 text-[11px]', s.muted && 'opacity-55')}>
@@ -64,8 +70,8 @@ export function CharacterSections({ t }: { t: Pick<CharacterTemplate, 'id' | 'pr
           {s.name}
         </span>
         <span className="text-ink-2">
-          {uc ? '负面' : '正面'} · {s.chips.length}
-          {s.muted && ' · 未启用'}
+          {uc ? tr('storage.negative') : tr('editor.templatePreview.positive')} · {s.chips.length}
+          {s.muted && tr('editor.templatePreview.disabled')}
         </span>
       </div>
       {s.chips.length > 0 && <ReadonlyChips id={`${t.id}:${s.id}`} chips={s.chips} color={s.color} />}
@@ -81,10 +87,11 @@ export function CharacterSections({ t }: { t: Pick<CharacterTemplate, 'id' | 'pr
 
 export const charTemplateCounts = (t: Pick<CharacterTemplate, 'prompt' | 'uc'>) => {
   const all = [...t.prompt, ...t.uc]
-  return `${all.length} 个区块 · ${all.reduce((n, s) => n + s.chips.length, 0)} 个 tag`
+  return tr('editor.templatePreview.blocksTags', { v0: all.length, v1: all.reduce((n, s) => n + s.chips.length, 0) })
 }
 
 export function CharacterPreview({ t }: { t: CharacterTemplate }) {
+  useTranslation()
   return (
     <PreviewBody
       imageKey={t.imageKey}
@@ -93,8 +100,7 @@ export function CharacterPreview({ t }: { t: CharacterTemplate }) {
       meta={
         <span className="inline-flex items-center gap-1">
           <GenderIcon gender={t.gender} extra={t.genderExtra} size={14} />
-          {t.work?.trim() || '无所属作品'} · {[...t.prompt, ...t.uc].reduce((n, s) => n + s.chips.length, 0)} 个 tag
-        </span>
+          {t.work?.trim() || tr('editor.templatePreview.noAssociatedWork')} · {[...t.prompt, ...t.uc].reduce((n, s) => n + s.chips.length, 0)}{tr('editor.templatePreview.tags')}</span>
       }
       note={t.note}
     >
@@ -104,8 +110,9 @@ export function CharacterPreview({ t }: { t: CharacterTemplate }) {
 }
 
 export function TemplatePreview({ t }: { t: SectionTemplate }) {
+  useTranslation()
   return (
-    <PreviewBody imageKey={t.imageKey} color={sectionTint(t.color)} name={t.name} meta={`${t.folder ? `${t.folder} · ` : ''}${t.chips.length} 个 tag`} note={t.note}>
+    <PreviewBody imageKey={t.imageKey} color={sectionTint(t.color)} name={t.name} meta={tr('editor.templatePreview.tags2', { v0: t.folder ? `${t.folder} · ` : '', v1: t.chips.length })} note={t.note}>
       <TemplateChips t={t} />
     </PreviewBody>
   )

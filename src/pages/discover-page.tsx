@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { subscribePanelFocus, TEXT_HINT } from '@/lib/status-hints'
 import { DndContext, DragOverlay, MouseSensor, pointerWithin, useSensor, useSensors, type DragMoveEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
@@ -6,14 +8,15 @@ import { useHotkeys } from 'react-hotkeys-hook'
 import { toast } from 'sonner'
 import { DiscoverCart } from '@/components/discover/cart'
 import { DiscoverCatalog } from '@/components/discover/catalog'
-import { customTree, listTagOf, listTree, loadWikiZh, rowTagOf, useCatalog, useUsage } from '@/components/discover/data'
+import { customTree, listTagOf, listTree, loadWikiZh, rowTagOf, useCatalogState, useUsage } from '@/components/discover/data'
 import { hoverClose } from '@/components/discover/hover-card'
 import { PutDialog } from '@/components/discover/put-dialog'
 import { placesOf } from '@/components/discover/search'
 import { DiscoverTree } from '@/components/discover/tree'
 import { ancestors, findNode, type ListNode } from '@/lib/discover'
 import { canMoveNode, findListNode, isBuiltinList, type DropPos } from '@/lib/lists'
-import { NODE_DRAG, NODE_DROP, overlayOpen, ROW_DRAG, splitRowKey, useDiscover } from '@/store/discover'
+import { overlayOpen } from '@/lib/overlay'
+import { NODE_DRAG, NODE_DROP, ROW_DRAG, splitRowKey, useDiscover } from '@/store/discover'
 import { useLists } from '@/store/lists'
 import { NSFW_MAX_LEVEL, usePrefs, type BuiltinListId } from '@/store/prefs'
 
@@ -23,27 +26,29 @@ const nearCursor: Modifier = ({ transform, activatorEvent, draggingNodeRect }) =
   return { ...transform, x: transform.x + p.x - draggingNodeRect.left + 14, y: transform.y + p.y - draggingNodeRect.top + 12 }
 }
 
-const textActive = () => document.activeElement?.getAttribute('data-testid') === 'discover-text'
+const textActive = () => document.activeElement?.hasAttribute('data-discover-text') === true
 
 export function DiscoverHint() {
+  useTranslation()
   const list = usePrefs((s) => s.discoverList)
   const custom = useLists((s) => !isBuiltinList(list) && s.lists.some((l) => l.id === list))
   const selected = useDiscover((s) => s.selected.length > 0)
   const text = useSyncExternalStore(subscribePanelFocus, textActive)
   const hint = text ? TEXT_HINT : selected
-    ? `Ctrl+点击 加选 / 取消 · Shift+点击 连选 · Ctrl+A 全选 · 右键 批量操作 · ${custom ? 'Del 移除 · ' : ''}Esc 取消选择`
-    : `单击 复制 · + 加入购物车 · Ctrl / Shift+点击 多选 · Ctrl+A 全选${custom ? ' · 拖动到左侧节点 移至 · F2 重命名节点 · Ctrl+Z 撤销' : ''}`
+    ? tr('discover.discoverPage.selectionHint', { v0: custom ? tr('discover.discoverPage.deleteHint') : '' })
+    : tr('discover.discoverPage.browseHint', { v0: custom ? tr('discover.discoverPage.customHint') : '' })
   return <span className="truncate max-sm:hidden" data-testid="status-hint" data-state={text ? 'text' : selected ? 'discover-multi' : 'discover'}>{hint}</span>
 }
 
 export function DiscoverPage() {
+  useTranslation()
   const listPref = usePrefs((s) => s.discoverList)
   const nodes = usePrefs((s) => s.discoverNode)
   const openMap = usePrefs((s) => s.discoverOpen)
   const lists = useLists((s) => s.lists)
   const custom = isBuiltinList(listPref) ? null : (lists.find((l) => l.id === listPref) ?? null)
   const list: string = custom ? custom.id : isBuiltinList(listPref) ? listPref : 'b'
-  const catalog = useCatalog()
+  const { catalog, failed } = useCatalogState()
   useEffect(() => void loadWikiZh(), [])
   const usage = useUsage(catalog)
   const tree = useMemo(() => (custom ? customTree(custom) : listTree(list as BuiltinListId)), [custom, list])
@@ -56,8 +61,11 @@ export function DiscoverPage() {
     const open = { ...s.discoverOpen }
     for (const a of ancestors(path)) open[`${list}:${a}`] = true
     s.set({ discoverNode: { ...s.discoverNode, [list]: path }, discoverOpen: open })
-    const l = useDiscover.getState().located
-    if (l && !l.paths.includes(path)) useDiscover.getState().setLocated(null)
+    const { located, setLocated } = useDiscover.getState()
+    if (located && located.paths[located.i] !== path) {
+      const i = located.paths.indexOf(path)
+      setLocated(i < 0 ? null : { ...located, i })
+    }
   }
   const toggle = (path: string) => {
     const s = usePrefs.getState()
@@ -81,7 +89,7 @@ export function DiscoverPage() {
     const down = (e: PointerEvent) => {
       if (!useDiscover.getState().located) return
       const t = e.target as Element | null
-      if (t?.closest?.('[data-locate-keep],[data-located],[data-slot="scroll-area-scrollbar"]')) return
+      if (t?.closest?.('[data-locate-keep],[data-located],[data-node],[data-slot="scroll-area-scrollbar"]')) return
       useDiscover.getState().setLocated(null)
     }
     const key = (e: KeyboardEvent) => {
@@ -143,7 +151,7 @@ export function DiscoverPage() {
     lists.moveTags(custom.id, items, over.id)
     const title = findListNode(useLists.getState().lists.find((l) => l.id === custom.id)?.nodes ?? [], over.id)?.title ?? ''
     useDiscover.getState().set({ selected: [], anchor: null })
-    toast(`已移至「${title}」· ${items.length} 个`, { action: { label: '撤销', onClick: () => useLists.getState().undo() } })
+    toast(tr('discover.discoverPage.moved', { count: items.length, v0: title, v1: items.length }), { action: { label: tr('discover.discoverPage.undo'), onClick: () => useLists.getState().undo() } })
   }
 
   return (
@@ -156,13 +164,13 @@ export function DiscoverPage() {
       onDragCancel={() => useDiscover.getState().set({ drag: null, over: null })}
     >
       <div className="flex h-full min-h-0" data-testid="discover-page" data-list={list}>
-        <DiscoverTree catalog={catalog} tree={tree} list={list} custom={custom} nodePath={node?.path ?? ''} isOpen={isOpen} onSelect={select} onToggle={toggle} onLocate={locate} />
+        <DiscoverTree catalog={catalog} failed={failed} tree={tree} list={list} custom={custom} nodePath={node?.path ?? ''} isOpen={isOpen} onSelect={select} onToggle={toggle} onLocate={locate} />
         {!node ? (
-          <div className="flex min-w-0 flex-1 items-center justify-center bg-work pb-16 text-[13px] text-ink-2 animate-in fade-in duration-200" data-testid="discover-empty">请在左栏选择分类</div>
+          <div className="flex min-w-0 flex-1 items-center justify-center bg-work pb-16 text-[13px] text-ink-2 animate-in fade-in duration-200" data-testid="discover-empty">{tr('discover.discoverPage.selectCategory')}</div>
         ) : catalog ? (
           <DiscoverCatalog catalog={catalog} node={node} tree={tree} custom={custom} usage={usage} onSelect={select} />
         ) : (
-          <div className="grid min-w-0 flex-1 place-items-center bg-work text-[13px] text-ink-3">加载中…</div>
+          <div className="grid min-w-0 flex-1 place-items-center bg-work text-[13px] text-ink-3">{tr(failed ? 'discover.discoverPage.loadFailed' : 'discover.discoverPage.loading')}</div>
         )}
         <DiscoverCart />
       </div>
@@ -175,6 +183,7 @@ export function DiscoverPage() {
 }
 
 function Ghost({ tree }: { tree: ListNode }) {
+  useTranslation()
   const drag = useDiscover((s) => s.drag)
   const over = useDiscover((s) => s.over)
   if (!drag) return null
@@ -189,14 +198,14 @@ function Ghost({ tree }: { tree: ListNode }) {
   }
   const n = drag.type === 'rows' ? new Set(drag.keys.map((k) => splitRowKey(k)[1])).size : 1
   const name = drag.type === 'rows' ? splitRowKey(drag.keys[0])[1] : titleOf(drag.id)
-  const hint = over ? (drag.type === 'node' && over.pos !== 'inside' ? `放在「${titleOf(over.id)}」${over.pos === 'before' ? '前面' : '后面'}` : `移至「${titleOf(over.id)}」`) : ''
+  const hint = over ? (drag.type === 'node' && over.pos !== 'inside' ? tr('discover.discoverPage.dropBeside', { v0: titleOf(over.id), v1: over.pos === 'before' ? tr('discover.discoverPage.before') : tr('discover.discoverPage.after') }) : tr('discover.discoverPage.moveTo', { v0: titleOf(over.id) })) : ''
   return (
     <div className="pointer-events-none w-56" data-testid="discover-ghost">
       <div className="relative">
         {n > 1 && <div className="absolute inset-0 rounded-lg border border-line bg-work" style={{ transform: 'translate(4px, 4px)' }} />}
         <div className="relative flex h-9 items-center gap-2 rounded-lg border border-line bg-work px-2.5 shadow-(--shadow-pop)">
           <span className="truncate text-[13px] font-medium text-ink-1">{name}</span>
-          {n > 1 && <span className="shrink-0 text-[11px] text-ink-2">等 {n} 个</span>}
+          {n > 1 && <span className="shrink-0 text-[11px] text-ink-2">{tr('discover.discoverPage.more', { count: n })}</span>}
         </div>
         {n > 1 && (
           <span className="absolute grid h-5 place-items-center rounded-full bg-lamp px-1.5 text-[11px] font-semibold text-lamp-ink" style={{ top: -8, right: -8, minWidth: 20 }}>

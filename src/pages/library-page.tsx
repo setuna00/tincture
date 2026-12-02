@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { useEffect, useMemo } from 'react'
@@ -20,6 +22,7 @@ import { LibraryTree } from '@/components/library/tree'
 import { charsIn, isGroupNode, kindOf, NONE, nodeLabel, pathOf, sectionMatches, sectionsIn, useLibPage, validNode, workNode } from '@/components/library/state'
 import { baseName, folderPaths, joinPath } from '@/lib/library-ops'
 import { chipLiteral } from '@/lib/nai'
+import { overlayOpen } from '@/lib/overlay'
 import { cn } from '@/lib/utils'
 import { chipZh } from '@/lib/tagdb'
 import { favCharacter, favTemplate, useLibrary, type CharacterTemplate, type SectionTemplate } from '@/store/library'
@@ -59,9 +62,8 @@ const nearCursor: Modifier = ({ transform, activatorEvent, draggingNodeRect }) =
   return { ...transform, x: transform.x + p.x - draggingNodeRect.left + 14, y: transform.y + p.y - draggingNodeRect.top + 12 }
 }
 
-const overlayOpen = () => !!document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')
-
 export function LibraryPage() {
+  useTranslation()
   const sections = useLibrary((s) => s.sectionTemplates)
   const chars = useLibrary((s) => s.characterTemplates)
   const rawNode = useLibPage((s) => s.node)
@@ -134,11 +136,11 @@ export function LibraryPage() {
   const none = (kind === 's' ? sections : chars).length === 0
   const hasSub = kind === 's' && isGroupNode(node) && folderPaths(sections.map((t) => t.folder)).some((f) => f.startsWith(`${pathOf(node)}/`))
   const empty = query
-    ? `未找到匹配「${query}」的模板`
+    ? tr('library.libraryPage.noTemplatesMatching', { v0: query })
     : pathOf(node) === NONE
       ? kind === 's'
-        ? '根目录中暂无模板'
-        : '暂无无所属作品的角色模板'
+        ? tr('library.libraryPage.noTemplatesInTheRootFolder')
+        : tr('library.libraryPage.noCharacterTemplatesWithoutAnAssociatedWork')
       : ''
 
   return (
@@ -159,40 +161,34 @@ export function LibraryPage() {
         >
           <header className="app-drag flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-5 pb-3">
             <div className="flex min-w-0 items-baseline gap-2">
-              {pathOf(node) !== '' && <span className="shrink-0 text-[13px] text-ink-2">{kind === 's' ? '区块模板' : '角色模板'} /</span>}
+              {pathOf(node) !== '' && <span className="shrink-0 text-[13px] text-ink-2">{kind === 's' ? tr('library.libraryPage.blockTemplate') : tr('library.libraryPage.characterTemplate')} /</span>}
               <h1 className="truncate text-[17px] font-semibold text-ink-1" data-testid="lib-title">
                 {nodeLabel(node, true)}
               </h1>
-              <span className="shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="lib-count">
-                {query ? `${items.length} / ${total}` : total} 个{hasSub ? ' · 含子目录' : ''}
-              </span>
+              <span className="shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="lib-count">{tr('library.libraryPage.items', { v0: query ? `${items.length} / ${total}` : total, v1: hasSub ? tr('library.libraryPage.includingSubfolders') : '', count: items.length })}</span>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
               <div className={cn('flex items-center gap-2', none && 'hidden')}>
                 <Tabs value={view} onValueChange={(v) => usePrefs.getState().set({ libraryView: v as 'list' | 'grid' })} data-testid="lib-view">
                   <TabsList className="rounded-md p-0.5 group-data-horizontal/tabs:h-7">
                     <TabsTrigger value="list" className="gap-1 rounded-[4px] px-2 text-[12px]" data-testid="lib-view-list">
-                      <Icon icon={Menu01Icon} size={14} />
-                      列表
-                    </TabsTrigger>
+                      <Icon icon={Menu01Icon} size={14} />{tr('library.libraryPage.list')}</TabsTrigger>
                     <TabsTrigger value="grid" className="gap-1 rounded-[4px] px-2 text-[12px]" data-testid="lib-view-grid">
-                      <Icon icon={GridViewIcon} size={14} />
-                      网格
-                    </TabsTrigger>
+                      <Icon icon={GridViewIcon} size={14} />{tr('library.libraryPage.grid')}</TabsTrigger>
                   </TabsList>
                 </Tabs>
                 <div className="relative w-56">
                   <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
                   <Input
                     className="pr-7 pl-8"
-                    placeholder={`搜索「${nodeLabel(node)}」`}
+                    placeholder={tr('library.libraryPage.search', { v0: nodeLabel(node) })}
                     value={q}
                     onChange={(e) => set({ q: e.target.value })}
                     onKeyDown={(e) => e.key === 'Escape' && (set({ q: '' }), e.currentTarget.blur())}
                     data-testid="lib-search"
                   />
                   {q && (
-                    <button type="button" className="absolute top-1/2 right-2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => set({ q: '' })} aria-label="清空搜索">
+                    <button type="button" className="absolute top-1/2 right-2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => set({ q: '' })} aria-label={tr('library.libraryPage.clearSearch')}>
                       <Icon icon={Cancel01Icon} size={14} />
                     </button>
                   )}
@@ -204,8 +200,8 @@ export function LibraryPage() {
           {none ? (
             <div className="page-in m-auto flex flex-col items-center gap-2 pb-16 text-center" data-testid="lib-empty" data-state="none">
               <Icon icon={kind === 's' ? Layers01Icon : UserMultipleIcon} size={32} className="mb-1 text-ink-3" />
-              <span className="text-[13px] text-ink-2">{kind === 's' ? '暂无区块模板' : '暂无角色模板'}</span>
-              <span className="text-[12px] text-ink-2">{kind === 's' ? '在编辑器中选中区块后点击「保存为区块模板」' : '在编辑器中选中角色后点击「保存为角色模板」'}</span>
+              <span className="text-[13px] text-ink-2">{kind === 's' ? tr('library.libraryPage.noBlockTemplates') : tr('library.libraryPage.noCharacterTemplates')}</span>
+              <span className="text-[12px] text-ink-2">{kind === 's' ? tr('library.libraryPage.selectABlockInTheEditorAnd') : tr('library.libraryPage.selectACharacterInTheEditorAnd')}</span>
               {kind === 'c' && <NewCharButton node={node} testId="lib-empty-new-char" className="mt-2" />}
             </div>
           ) : (
@@ -235,6 +231,7 @@ export function LibraryPage() {
 }
 
 function NewCharButton({ node, testId, className }: { node: string; testId: string; className?: string }) {
+  useTranslation()
   const reveal = (t: CharacterTemplate) => {
     const s = useLibPage.getState()
     const shown = kindOf(s.node) === 'c' && charsIn(s.node, [t]).length > 0
@@ -243,32 +240,31 @@ function NewCharButton({ node, testId, className }: { node: string; testId: stri
   }
   return (
     <Button variant="outline" size="lg" className={className} onClick={() => openTemplateCreate({ work: isGroupNode(node) ? pathOf(node) : '', onCreated: reveal })} data-testid={testId}>
-      <Icon icon={Add01Icon} size={14} />
-      新建角色模板
-    </Button>
+      <Icon icon={Add01Icon} size={14} />{tr('library.libraryPage.newCharacterTemplate')}</Button>
   )
 }
 
 export function LibraryHint() {
+  useTranslation()
   const node = useLibPage((s) => s.node)
   const n = useLibPage((s) => s.selected.length)
   const renaming = useLibPage((s) => !!s.renaming)
   const drag = useLibDrag((s) => (s.active ? s.active.type : null))
   const none = useLibrary((s) => (kindOf(node) === 's' ? s.sectionTemplates : s.characterTemplates).length === 0)
-  const where = kindOf(node) === 's' ? '目录' : '作品'
+  const where = kindOf(node) === 's' ? tr('library.libraryPage.folder') : tr('library.libraryPage.work')
   const [state, text] = renaming
-    ? ['library-rename', '↵ 完成 · Esc 取消']
+    ? ['library-rename', tr('library.libraryPage.doneEscCancel')]
     : drag === 'folder'
-      ? ['library-drag', '拖动到其他目录 / 根目录上 = 移入 · Esc 取消']
+      ? ['library-drag', tr('library.libraryPage.dragOntoAnotherFolderRootFolderMove')]
       : drag
-        ? ['library-drag', `拖动到左侧${where}上 = 移至 · Esc 取消`]
+        ? ['library-drag', tr('library.libraryPage.dragOntoAOnTheLeftMove', { v0: where.toLowerCase() })]
         : none
           ? ['library', '']
           : n > 1
-            ? ['library-multi', `Ctrl+点击 加选 / 取消 · Shift+点击 连选 · 拖动 整组移至左侧${where} · Del 删除 ${n} 个 · Esc 取消选择`]
+            ? ['library-multi', tr('library.libraryPage.ctrlClickAddRemoveSelectionShiftClick', { v0: where.toLowerCase(), v1: n })]
             : n === 1
-              ? ['library-single', `双击 / F2 编辑 · 拖动到左侧${where}上 移至 · Ctrl / Shift+点击 多选 · Del 删除 · Esc 取消选择`]
-              : ['library', `单击选中 · Ctrl / Shift+点击 多选 · Ctrl+A 全选 · 双击 编辑 · 拖动到左侧${where}上 移至 · 双击${where} 重命名${isGroupNode(node) ? ' · F2 重命名当前' + where : ''} · 右键${where} 删除`]
+              ? ['library-single', tr('library.libraryPage.doubleClickF2EditDragOntoOn', { v0: where.toLowerCase() })]
+              : ['library', tr('library.libraryPage.clickSelectCtrlShiftClickMultiSelect', { v0: where.toLowerCase(), v1: where.toLowerCase(), v2: isGroupNode(node) ? tr('library.libraryPage.f2RenameCurrent') + where : '', v3: where.toLowerCase() })]
   if (!text) return null
   return (
     <span className="truncate max-sm:hidden" data-testid="status-hint" data-state={state}>
@@ -278,6 +274,7 @@ export function LibraryHint() {
 }
 
 function Ghost({ sections, chars }: { sections: SectionTemplate[]; chars: CharacterTemplate[] }) {
+  useTranslation()
   const active = useLibDrag((s) => s.active)
   const over = useLibDrag((s) => s.over)
   if (!active) return null
@@ -303,7 +300,7 @@ function Ghost({ sections, chars }: { sections: SectionTemplate[]; chars: Charac
         <div className="relative flex h-9 items-center gap-2 rounded-lg border border-line bg-work px-2.5 shadow-(--shadow-pop)">
           {mark}
           <span className="truncate text-[13px] font-medium text-ink-1">{name}</span>
-          {n > 1 && <span className="shrink-0 text-[11px] text-ink-2">等 {n} 个</span>}
+          {n > 1 && <span className="shrink-0 text-[11px] text-ink-2">{tr('library.libraryPage.items2', { v0: n, count: n })}</span>}
         </div>
         {n > 1 && (
           <span className="absolute grid h-5 place-items-center rounded-full bg-lamp px-1.5 text-[11px] font-semibold text-lamp-ink" style={{ top: -8, right: -8, minWidth: 20 }} data-testid="lib-ghost-count">
@@ -316,7 +313,7 @@ function Ghost({ sections, chars }: { sections: SectionTemplate[]; chars: Charac
         style={{ background: 'var(--ink-1)', color: 'var(--work)', opacity: ok ? 1 : 0 }}
         data-testid="lib-ghost-hint"
       >
-        {merge ? `并入「${into}」` : `移至「${over ? nodeLabel(over, true) : ''}」`}
+        {merge ? tr('library.libraryPage.mergeInto', { v0: into }) : tr('library.libraryPage.moveTo', { v0: over ? nodeLabel(over, true) : '' })}
       </span>
     </div>
   )

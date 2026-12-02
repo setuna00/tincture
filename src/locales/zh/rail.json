@@ -1,0 +1,25 @@
+{
+  "pages": {
+    "editor": "编辑器",
+    "gallery": "图库",
+    "discover": "百科",
+    "gacha": "抽卡",
+    "artists": "画师库",
+    "library": "模板管理",
+    "playground": "设计台",
+    "settings": "设置"
+  },
+  "chipLang": {
+    "en-zh": "英文在前",
+    "zh-en": "中文在前",
+    "en": "只显示英文",
+    "zh": "只显示中文"
+  },
+  "openDocumentFirst": "请先新建或打开文档",
+  "askAi": "问 AI",
+  "tagLanguageCurrent": "tag 显示语言：{{language}}",
+  "displayLanguage": "显示语言",
+  "tagLanguage": "tag 显示语言",
+  "switchLight": "切换到浅色",
+  "switchDark": "切换到深色"
+}

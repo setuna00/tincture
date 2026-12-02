@@ -3,7 +3,7 @@ import { allSections, createDocStore, normalizeDoc } from '@/store/doc'
 import { sampleDoc } from '@/store/sample'
 import type { Doc, Section } from '@/types'
 import {
-  AI_ANALYSIS_ASK,
+  aiAnalysisAsk,
   AI_DOC_SCHEMA,
   AI_DOC_SCHEMA_ID,
   aiAgentText,
@@ -17,19 +17,29 @@ import {
   autoTagsRule,
   diagnoseReply,
   findAiJson,
-  markedChips,
   pickedSummary,
   planReply,
   planTitle,
   randomSectionsText,
+  rejectedCounts,
+  rejectLines,
+  tagChanges,
+  nothingLeft,
   toAiDoc,
   type AiChange,
 } from './ai-doc'
 import { parseTagItem, toChip } from './nai'
+import { defaultModelParams } from './nai-models'
 import { defaultRule, newRandomSection } from './random-block'
 import { sectionText } from './section-text'
 
 const doc = () => sampleDoc()
+const fullV45Doc = () => {
+  const d = doc()
+  d.settings.model = 'v45-full'
+  d.characters = Array.from({ length: 6 }, (_, i) => ({ ...d.characters[0], id: `ch_${i}`, name: `A${i}`, prompt: [], uc: [] }))
+  return d
+}
 const sec = (d: Doc, name: string, nth = 0): Section => {
   const all = [...d.base.prompt, ...d.base.uc, ...d.characters.flatMap((c) => [...c.prompt, ...c.uc])].filter((s) => s.name === name)
   return all[nth]
@@ -165,7 +175,48 @@ describe('改动清单', () => {
     expect(c.line).toBe('场景：添加 sunset、orange sky，移除 blue sky、day，cherry blossoms 1.2 → 1.3')
     expect(texts(c.after)).toContain('!cloud')
     expect(c.after.chips.find((x) => x.text === 'outdoors')!.id).toBe(scene.chips.find((x) => x.text === 'outdoors')!.id)
-    expect([...markedChips(c.diff)].map((id) => c.after.chips.find((x) => x.id === id)!.text)).toEqual(['sunset', 'orange sky', 'cherry blossoms'])
+    expect(tagChanges(c).map((t) => (t.mark ? `${t.mark}:${t.chip.text}` : t.chip.text))).toEqual(['outdoors', 'w:cherry blossoms', 'petals', 'rm:blue sky', 'cloud', 'rm:day', 'depth of field', 'light particles', 'add:sunset', 'add:orange sky'])
+  })
+  it('逐个拒绝：拒掉的新加不加、移除的放回原位、权重改回；行头的数和给 AI 的清单', () => {
+    const d = doc()
+    const scene = sec(d, '场景')
+    const p = planReply(d, reply({ prompt: [{ id: scene.id, text: 'outdoors, 1.3::cherry blossoms::, 1.2::petals::, depth of field, 0.8::light particles::, sunset, orange sky, ' }] }))
+    const [c] = only(p, 'section')
+    const ts = tagChanges(c)
+    const key = (m: string) => ts.find((t) => `${t.mark}:${t.chip.text}` === m)!.key
+    const rejected = new Map([
+      [key('add:orange sky'), ''],
+      [key('rm:day'), '要白天'],
+      [key('w:cherry blossoms'), ''],
+    ])
+    const next = sec(applyPlan(d, p, allOn(p), rejected), '场景')
+    expect(texts(next)).toEqual(['outdoors', '1.2:cherry blossoms', '1.2:petals', '!cloud', 'day', 'depth of field', '0.8:light particles', 'sunset'])
+    expect(next.chips.find((x) => x.text === 'day')!.id).toBe(scene.chips.find((x) => x.text === 'day')!.id)
+    expect(rejectedCounts(c, rejected)).toBe('添加 1 · 移除 1 · 已拒绝 3')
+    expect(rejectedCounts(c, new Map())).toBe(c.counts)
+    expect(rejectLines(p, allOn(p), rejected)).toEqual(['场景: "cherry blossoms" weight 1.2 → 1.3 (kept 1.2)', '场景: removing "day" (kept) (reason: 要白天)', '场景: adding "orange sky"'])
+    expect(rejectLines(p, new Set(), new Map([[c.key, '不改场景']]))).toEqual([`${c.line} (reason: 不改场景)`])
+    expect(nothingLeft(c, rejected)).toBe(false)
+    expect(nothingLeft(c, new Map(ts.filter((t) => t.mark).map((t) => [t.key, ''])))).toBe(true)
+    expect(texts(sec(applyPlan(d, p, allOn(p), new Map(ts.filter((t) => t.mark).map((t) => [t.key, '']))), '场景'))).toEqual(texts(scene))
+  })
+  it('逐个拒绝：开关改回；新区块里拒掉的 tag 不加，全拒 = 没有可应用的', () => {
+    const d = doc()
+    const scene = sec(d, '场景')
+    const p = planReply(d, reply({ prompt: [{ id: scene.id, tags: ['outdoors', '1.2::cherry blossoms::', '1.2::petals::', 'blue sky', 'cloud', 'day', 'depth of field', '0.8::light particles::'], disabled: ['day'] }, { name: '背景', after: scene.id, tags: ['rooftop', 'railing'] }] }))
+    const [c] = only(p, 'section')
+    const marks = tagChanges(c).filter((t) => t.mark)
+    expect(marks.map((t) => `${t.mark}:${t.chip.text}`)).toEqual(['on:cloud', 'off:day'])
+    const rej = new Map(marks.map((t) => [t.key, '']))
+    expect(texts(sec(applyPlan(d, p, allOn(p), rej), '场景'))).toEqual(texts(scene))
+    expect(rejectLines(p, allOn(p), rej)).toEqual(['场景: switching on "cloud"', '场景: switching off "day"'])
+    const [n] = only(p, 'newSection')
+    const nt = tagChanges(n)
+    const one = new Map([[nt[1].key, '']])
+    expect(texts(sec(applyPlan(d, p, allOn(p), one), '背景'))).toEqual(['rooftop'])
+    expect(rejectLines(p, allOn(p), one)).toEqual(['new section "背景": adding "railing"'])
+    expect(nothingLeft(n, one)).toBe(false)
+    expect(nothingLeft(n, new Map(nt.map((t) => [t.key, ''])))).toBe(true)
   })
   it('关掉 / 打开 tag：在 text 和 disabled 之间挪', () => {
     const d = doc()
@@ -197,6 +248,54 @@ describe('改动清单', () => {
     expect(cs[0].line).toBe('场景：重命名「场景」→「背景和天气」，停用此区块')
     expect(cs[0].after.chips).toBe(scene.chips)
     expect(cs[1].counts).toBe('调整顺序')
+  })
+  it('预览只改名时保留期间新增的 tag、颜色和停用状态', () => {
+    const d = doc()
+    const scene = sec(d, '场景')
+    const plan = planReply(d, reply({ prompt: [{ id: scene.id, name: '夜景' }] }))
+    const live = structuredClone(d)
+    const edited = sec(live, '场景')
+    edited.chips.push(toChip(parseTagItem('moon')[0]))
+    edited.color = 'amber'
+    edited.ownColor = true
+    edited.muted = true
+
+    const after = sec(applyPlan(live, plan, allOn(plan)), '夜景')
+    expect(after).toEqual({ ...edited, name: '夜景' })
+    expect(after.chips).toBe(edited.chips)
+  })
+  it('整组替换合并期间新增的 tag，保留同期编辑和逐项拒绝', () => {
+    const d = doc()
+    const scene = sec(d, '场景')
+    const plan = planReply(d, reply({ prompt: [{ id: scene.id, tags: ['outdoors', 'night', 'starry sky'], disabled: [] }] }))
+    const [change] = only(plan, 'section')
+    const rejected = new Set(tagChanges(change).filter((t) => t.chip.text === 'starry sky').map((t) => t.key))
+    const live = structuredClone(d)
+    const edited = sec(live, '场景')
+    edited.chips = edited.chips.filter((chip) => chip.text !== 'outdoors')
+    edited.chips.find((chip) => chip.text === 'day')!.weight = 1.5
+    const added = toChip(parseTagItem('moon')[0])
+    edited.chips.push(added)
+
+    const after = sec(applyPlan(live, plan, allOn(plan), rejected), '场景')
+    expect(texts(after)).toEqual(['night', '1.5:day', 'moon'])
+    expect(after.chips.at(-1)).toEqual(added)
+  })
+  it('同名 chip 一启用一禁用时，按原 ID 保留期间改过的权重', () => {
+    const d = doc()
+    const scene = sec(d, '场景')
+    const tag = parseTagItem('day')[0]
+    const on = toChip(tag)
+    const off = { ...toChip(tag), disabled: true }
+    scene.chips = [on, off]
+    const plan = planReply(d, reply({ prompt: [{ id: scene.id, tags: ['day'], disabled: ['day', 'day'] }] }))
+    const live = structuredClone(d)
+    sec(live, '场景').chips[1].weight = 1.5
+
+    expect(sec(applyPlan(live, plan, allOn(plan)), '场景').chips).toEqual([
+      { ...on, disabled: true },
+      { ...off, weight: 1.5 },
+    ])
   })
   it('新区块放在 after 后面；没有 id 的默认勾，回答里的 id 一个都没对上（像贴错 tab）默认不勾', () => {
     const d = doc()
@@ -277,6 +376,31 @@ describe('改动清单', () => {
     expect(next.characters[2].prompt[0].chips.map((x) => x.text)).toEqual(['himmel', 'blue hair'])
     expect(pickedSummary(p, allOn(p))).toBe('4 个角色')
   })
+  it('满员时先删再加；取消勾选删除就保留原班角色', () => {
+    const d = fullV45Doc()
+    const [a, ...rest] = d.characters
+    const p = planReply(d, reply({ characters: [{ name: 'B' }, { id: a.id, delete: true }] }))
+    expect(p.skipped).toEqual([])
+    expect(applyPlan(d, p, allOn(p)).characters.map((c) => c.name)).toEqual([...rest.map((c) => c.name), 'B'])
+    const addOnly = new Set(only(p, 'newChar').map((c) => c.key))
+    expect(applyPlan(d, p, addOnly).characters).toEqual(d.characters)
+  })
+  it('满员时同时切换 V5：勾选模型才增加第七个角色', () => {
+    const d = fullV45Doc()
+    const p = planReply(d, reply({ settings: { model: 'v5-full' }, characters: [{ name: 'B' }] }))
+    expect(applyPlan(d, p, allOn(p)).characters.map((c) => c.name)).toEqual([...d.characters.map((c) => c.name), 'B'])
+    const addOnly = new Set(only(p, 'newChar').map((c) => c.key))
+    expect(applyPlan(d, p, addOnly).characters).toEqual(d.characters)
+  })
+  it('切到 V4.5 时超限的新增默认不勾；保留 V5 时仍可单独选中', () => {
+    const d = fullV45Doc()
+    d.settings.model = 'v5-full'
+    const p = planReply(d, reply({ settings: { model: 'v45-full' }, characters: [{ name: 'B' }] }))
+    const [add] = only(p, 'newChar')
+    expect(add.defaultOn).toBe(false)
+    expect(applyPlan(d, p, new Set([...allOn(p), add.key])).characters).toEqual(d.characters)
+    expect(applyPlan(d, p, new Set([add.key])).characters.map((c) => c.name)).toEqual([...d.characters.map((c) => c.name), 'B'])
+  })
   it('AI 抄错 id：同一个框里差 1–2 个字符的认成原区块（complete 也不再列删除）；after 抄错也认', () => {
     const d = doc()
     const [p0, p1] = d.base.prompt
@@ -326,6 +450,19 @@ describe('改动清单', () => {
     expect(planReply(d, reply({ settings: { width: 1000, height: 1500 } })).skipped[0]).toMatch(/^尺寸 1000 × 1500 不符合 NAI 要求/)
     const next = applyPlan(d, p, allOn(p))
     expect(next.settings).toMatchObject({ ucPreset: 'light', gen: { width: 1216, height: 832, seed: 42, scale: 7, steps: 23 } })
+  })
+  it('切模型时按目标模型保存的参数比较，只覆盖回复里指定的值', () => {
+    const d = doc()
+    const target = defaultModelParams('v45-full')
+    target.gen = { ...target.gen, steps: 40, width: 1024, height: 1024, seed: 123 }
+    d.settings = { ...d.settings, gen: { ...d.settings.gen, steps: 28 }, perModel: { 'v45-full': target } }
+    const p = planReply(d, reply({ settings: { model: 'v45-full', steps: 28, width: 832 } }))
+    expect(only(p, 'setting').map((c) => c.line)).toContain('步数：40 → 28')
+    expect(applyPlan(d, p, allOn(p)).settings).toMatchObject({
+      model: 'v45-full', gen: { steps: 28, width: 832, height: 1024, seed: 123 },
+    })
+    const withoutModel = only(p, 'setting').filter((change) => !change.patch.model)
+    expect(applyPlan(d, p, new Set(withoutModel.map((change) => change.key))).settings.gen.height).toBe(d.settings.gen.height)
   })
   it('NSFW 开关：「显示 NSFW 内容」开着时发给 AI、AI 能改；关着时不发，AI 改了进「没改」', () => {
     const d = doc()
@@ -398,7 +535,7 @@ describe('区块颜色', () => {
     const [c] = only(p, 'section')
     expect(c.line).toBe('场景：颜色 青 → 红')
     expect(c.counts).toBe('颜色 青 → 红')
-    expect(markedChips(c.diff).size).toBe(0)
+    expect(tagChanges(c).some((t) => t.mark)).toBe(false)
     expect(sec(applyPlan(d, p, allOn(p)), '场景').color).toBe('rose')
     expect(planReply(d, reply({ prompt: [{ id: scene.id, color: 'teal' }] })).changes).toEqual([])
   })
@@ -505,6 +642,13 @@ describe('格式 v2：tags 数组 + comment', () => {
     expect(t).toContain('Sections just group tags; the user decides how (by content, by priority, …)')
     expect(AI_DOC_SCHEMA.properties.comment.type).toBe('string')
   })
+  it('规则：角色本身和只属于这张图的 tag 分区块，怎么分交给 AI；改已有角色时不动角色本身的区块（三条路共用）', () => {
+    const d = doc()
+    const line = "Keep who the character is (identity, fixed looks) and what is only for this image in different sections (the character's own sections may be saved as a reusable template); group them as you see fit. When editing an existing character, put tags only for this image outside the sections about who they are; change those only when the request changes how the character looks or a tag there conflicts with the request."
+    expect(aiRules(d)).toContain(line)
+    expect(aiAgentText(d)).toContain(line)
+    expect(aiPromptText(d)).toContain(line)
+  })
   it('AI 代理读到的规则：传对象给 edit_document，没有「只回一个代码块」「不要反问」；其余一样', () => {
     const d = doc()
     const t = aiAgentText(d)
@@ -512,7 +656,9 @@ describe('格式 v2：tags 数组 + comment', () => {
     expect(t).toContain('\n- If unsure, go with the most reasonable reading and make the edit.\n')
     expect(t).not.toContain("don't ask questions")
     expect(t).not.toContain('code block with')
-    expect(t).toContain('Write tag names exactly as search_tags / lookup_tags return them.')
+    expect(t).toContain('Prefer library tags, written exactly as search_tags / lookup_tags return them.')
+    expect(t).toContain('not found is not wrong')
+    expect(t).toContain('Say in comment what you wrote that the library lacks')
     const strip = (s: string) => s.split('\n').filter((l) => !/^- (Pass the JSON|Exactly one|If unsure)/.test(l)).join('\n')
     expect(strip(aiRules(d, {}, 'agent'))).toBe(strip(aiRules(d)))
   })
@@ -534,14 +680,14 @@ describe('格式 v2：tags 数组 + comment', () => {
     const t = randomSectionsText(d)
     expect(t.split('\n')).toEqual([
       '## Random sections',
-      "Tincture draws these sections' tags from a range the user chose; reroll_random draws a section again (locked tags stay).",
-      `- ${art.id} "${art.name}" in prompt: draws 3 artists; locked: artist:wlop`,
-      `- ${empty.id} "随机区块" in uc: draws 1 tag; no range chosen yet (the user chooses it in Tincture; reroll_random cannot draw)`,
-      `- ${role.id} "角色" in character ${ch.id} prompt: draws 1 character (with its work tag); the whole section is locked (reroll_random changes nothing)`,
+      "Tincture draws these sections' tags from the range in their rule; reroll_random draws a section again, edit_random changes its rule (locked tags stay). A rule has the shape insert_random and edit_random take.",
+      `- ${art.id} "${art.name}" in prompt: draws 3 artists; locked: artist:wlop; rule {"kind":"artist","count":3,"popularity":0,"sources":[{"kind":"artists","by":"rep","top":1000}],"weight":"none"}`,
+      `- ${empty.id} "随机区块" in uc: draws 1 tag; no range chosen yet (reroll_random cannot draw; edit_random can set one); rule {"kind":"tag","count":1,"popularity":0.5,"sources":[]}`,
+      `- ${role.id} "角色" in character ${ch.id} prompt: draws 1 character (with its work tag); the whole section is locked (reroll_random changes nothing); rule {"kind":"character","count":1,"popularity":0.75,"genders":["canon"]}`,
     ])
     expect(aiAgentText(d).endsWith(`\n\n${t}`)).toBe(true)
     for (const s of [JSON.stringify(toAiDoc(d)), aiPromptText(d), aiAskMessages(d, {}, { rules: [], request: 'x', analysis: false }).user]) {
-      expect(s).not.toMatch(/Random sections|reroll_random|"random"/)
+      expect(s).not.toMatch(/Random sections|reroll_random|edit_random|"random"/)
     }
     expect(Object.keys(toAiDoc(d).prompt![0]).sort()).toEqual(Object.keys(JSON.parse(before.json).prompt[0]).sort())
     expect(before.copy).not.toContain('Random sections')
@@ -556,7 +702,7 @@ describe('问 AI：发出去的内容、回答认不出时为什么', () => {
     expect(system).toContain('\n\n## JSON Schema\n```json\n')
     expect(system).not.toContain('## Current document')
     expect(user.startsWith('## Current document\n```json\n')).toBe(true)
-    expect(user.endsWith(`\n\n## Request\n背景改成太空\n\n${AI_ANALYSIS_ASK}`)).toBe(true)
+    expect(user.endsWith(`\n\n## Request\n背景改成太空\n\n${aiAnalysisAsk()}`)).toBe(true)
     expect(findAiJson(user)?.title).toBe(d.meta.title)
     const plain = aiAskMessages(d, {}, { rules: [], request: '更害羞', analysis: false })
     expect(plain.system.startsWith('Task:')).toBe(true)

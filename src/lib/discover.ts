@@ -1,4 +1,6 @@
 // List files use # depth for headings, commas for items, @atom for atom membership, and // for comments.
+import { t as tr } from '@/i18n'
+import { freeName } from './names'
 import type { TagEntry } from '@/types'
 
 export interface TreeFile {
@@ -116,6 +118,8 @@ export function occurrences(root: ListNode, tagAtoms: string[]): string[] {
   walk(root)
   return tagAtoms.flatMap((a) => byAtom.get(a) ?? [])
 }
+
+export const HOLDING_ATOM = '拿着'
 
 export interface Catalog {
   atomInfo: Map<string, { domain: string; note: string }>
@@ -247,8 +251,4 @@ export function groupHolding(items: Item[], holdingAtom: Map<string, string>): {
     .sort((a, b) => (a.atom === '' ? 1 : b.atom === '' ? -1 : b.items.reduce((n, i) => n + itemSize(i), 0) - a.items.reduce((n, i) => n + itemSize(i), 0)))
 }
 
-export function untitledName(taken: Iterable<string>, base = '未命名'): string {
-  const set = new Set(taken)
-  if (!set.has(base)) return base
-  for (let i = 2; ; i++) if (!set.has(`${base} ${i}`)) return `${base} ${i}`
-}
+export const untitledName = (taken: Iterable<string>, base = tr('discover.discover.untitled')): string => freeName(base, taken)

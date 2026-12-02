@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { readImageMeta } from './nai-image'
 
 const TEXT_KEYS = ['Title', 'Description', 'Software', 'Source', 'Generation time', 'Comment']
@@ -113,7 +114,7 @@ async function decodeRgba(blob: Blob): Promise<{ data: Uint8Array | Uint8Clamped
     }
     const c2 = new OffscreenCanvas(width, height)
     const g = c2.getContext('2d', { willReadFrequently: true })
-    if (!g) throw new Error('canvas 2d 不可用')
+    if (!g) throw new Error(tr('gen.image.canvasUnavailable'))
     g.drawImage(bmp, 0, 0)
     return { data: g.getImageData(0, 0, width, height).data, width, height }
   } finally {

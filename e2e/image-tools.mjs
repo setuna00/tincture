@@ -1,5 +1,5 @@
 // Keep the network abort even with a fake fetch: a mock miss must never reach paid NovelAI endpoints.
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { E2E_URL, isolate, resetStore } from './store.mjs'
 
@@ -68,13 +68,46 @@ await page.waitForSelector('[data-testid=export-panel]', { timeout: 60000 })
 await page.waitForSelector('[data-testid=account-status][data-state=ok]')
 await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
 
+const status = tid('export-panel').getByRole('status')
 await tid('gen-button').click()
+if (only === 'a11y') await expect(status).toHaveText('生成中')
 await page.waitForSelector('[data-testid=gen-image]', { timeout: 30000 }).catch(async (e) => {
   console.log('errors:', errors, await page.evaluate(() => JSON.stringify(window.__naiRequests?.map((r) => r.url))))
   throw e
 })
 await idle()
 const first = (await historyIds())[0]
+if (!only || only === 'a11y') {
+  await expect(status).toHaveText('已生成 1 张')
+  const img = tid('gen-image')
+  const label = await tid('history-item').first().getAttribute('aria-label')
+  await expect(img).toHaveAttribute('alt', /^.+$/)
+  await expect(img).toHaveAttribute('alt', label)
+  await expect(img).toHaveAccessibleName(`看大图 ${label}`)
+  await expect(img).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(page.getByRole('button', { name: /^变体 [\d,]+ Anlas$/ })).toBeVisible()
+  await img.focus()
+  for (const key of ['Enter', 'Space']) {
+    await expect(page.locator('html')).not.toHaveAttribute('data-dim')
+    await page.keyboard.press(key)
+    await expect(tid('gen-lightbox')).toHaveRole('dialog')
+    await expect(tid('gen-lightbox')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-dim', '')
+    await page.keyboard.press('Escape')
+    await expect(tid('gen-lightbox')).toBeHidden()
+    await expect(img).toBeFocused()
+  }
+  if (only === 'a11y') {
+    await tid('tool-variations').click()
+    await tid('tool-run').click()
+    await expect(status).toHaveText('生成变体中…')
+    await expect(status).toHaveText('已生成 3 张', { timeout: 30000 })
+    await browser.close()
+    expect(errors).toEqual([])
+    console.log('Passed generation and image action accessibility checks')
+    process.exit(0)
+  }
+}
 if (only === 'base') {
   await page.mouse.move(2, height - 40)
   await clip(tid('export-panel'), 'panel', 0)
@@ -124,6 +157,7 @@ await tid('history-head').click()
 for (const id of ['img-sec-prompt', 'img-sec-params', 'img-sec-props']) {
   const section = tid(id)
   await section.locator('button').first().click()
+  await section.locator(':scope > div').waitFor({ state: 'detached' })
   check((await section.getAttribute('data-collapsed')) === '' && (await section.locator(':scope > div').count()) === 0, `${id} 图片生成详情可收起`)
   await section.locator('button').first().click()
   check((await section.getAttribute('data-collapsed')) === null, `${id} 图片生成详情可展开`)
@@ -131,7 +165,7 @@ for (const id of ['img-sec-prompt', 'img-sec-params', 'img-sec-props']) {
 await tid('history-head').click()
 const btns = await tid('image-tools')
   .locator('button[data-testid^=tool-]')
-  .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
+  .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label').replace(/ [\d,]+ Anlas$/, '')))
 check(JSON.stringify(btns) === JSON.stringify(['放大', 'Enhance', '变体', '重绘', '更多']), `第二行：放大 · Enhance · 变体 · 重绘 · 更多（${JSON.stringify(btns)}）`)
 const price = (id) => tid(`tool-${id}-price`).innerText()
 check(
@@ -276,23 +310,27 @@ const emReq = (await requests()).filter((r) => r.url === 'ai/augment-image').at(
 check(emReq?.req_type === 'emotion' && emReq.prompt === 'happy;;' && emReq.defry === 0, `改表情请求体（${JSON.stringify(emReq)}）`)
 
 const augmentRequests = async () => (await requests()).filter((r) => r.url === 'ai/augment-image')
-const priorAugments = (await augmentRequests()).length
+const priorRequests = (await requests()).length
 await tid('tool-more').click()
 await tid('tool-colorize').click()
 const prompt = tid('tool-colorize-prompt')
 await prompt.press('Enter')
-check(await prompt.isVisible() && (await augmentRequests()).length === priorAugments, '刚打开上色框时按 ↵：没有请求')
+check(await prompt.isVisible() && (await requests()).length === priorRequests, '刚打开上色框时按 ↵：没有请求')
 await prompt.fill('粉色天空')
 await page.waitForTimeout(400)
 for (const event of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
   await prompt.dispatchEvent('keydown', { key: 'Enter', ...event })
-  check(await prompt.isVisible() && (await augmentRequests()).length === priorAugments, `上色输入框忽略 ↵（${Object.keys(event)[0]}）`)
+  check(await prompt.evaluate((el) => el === document.activeElement) && (await requests()).length === priorRequests, `上色输入框忽略 ↵（${Object.keys(event)[0]}）`)
 }
 await prompt.press('Enter')
+await expect(prompt).not.toBeFocused()
+await expect(tid('tool-confirm')).toBeVisible()
+check((await requests()).length === priorRequests, '上色输入完成后按 ↵ 不发请求')
+await tid('tool-run').click()
 await page.waitForFunction(() => window.__naiRequests.some((r) => r.url === 'ai/augment-image' && r.req.req_type === 'colorize'))
 await idle()
 const colorize = await augmentRequests()
-check(colorize.length === priorAugments + 1 && colorize.at(-1).req.prompt === '粉色天空', '确认后按 ↵：只发一次上色请求，带输入的 prompt')
+check((await requests()).length === priorRequests + 1 && colorize.at(-1).req.prompt === '粉色天空', '点执行只发一次上色请求，带输入的 prompt')
 
 await page.locator('[data-testid=gen-image]').click()
 await page.waitForSelector('[data-testid=gen-lightbox]')

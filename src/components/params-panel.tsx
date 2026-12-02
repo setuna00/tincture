@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useRef, useState, type ReactNode } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { ArrowUp01Icon } from '@hugeicons/core-free-icons'
@@ -15,6 +17,7 @@ import { useParamsPanel } from '@/store/right-panel'
 const setOpen = (open: boolean) => useParamsPanel.setState({ open })
 
 export function ParamsRoot({ children }: { children: ReactNode }) {
+  useTranslation()
   const open = useParamsPanel((s) => s.open)
   return (
     <DialogPrimitive.Root open={open} onOpenChange={setOpen} modal={false}>
@@ -26,16 +29,17 @@ export function ParamsRoot({ children }: { children: ReactNode }) {
 type Cell = { key: string; label: string; value: string; muted?: boolean; optional?: boolean; grow?: boolean }
 
 export function ParamsCard() {
+  useTranslation()
   const open = useParamsPanel((s) => s.open)
   const settings = useDoc((s) => s.doc.settings)
   const g = effectiveSettings(settings).gen
   const cells: Cell[] = [
-    { key: 'size', label: '尺寸', value: `${g.width} × ${g.height}` },
-    { key: 'steps', label: '步数', value: String(g.steps) },
-    { key: 'scale', label: '引导', value: String(g.scale), optional: true },
-    { key: 'seed', label: 'Seed', value: g.seed == null ? '随机' : String(g.seed), muted: g.seed == null, optional: true },
+    { key: 'size', label: tr('parameters.size'), value: `${g.width} × ${g.height}` },
+    { key: 'steps', label: tr('parameters.steps'), value: String(g.steps) },
+    { key: 'scale', label: tr('parameters.guidance'), value: String(g.scale), optional: true },
+    { key: 'seed', label: 'Seed', value: g.seed == null ? tr('parameters.random') : String(g.seed), muted: g.seed == null, optional: true },
     ...(g.cfgRescale ? [{ key: 'rescale', label: 'Rescale', value: String(g.cfgRescale) }] : []),
-    { key: 'sampler', label: '采样', value: SAMPLER_NAMES[g.sampler] ?? g.sampler, grow: true },
+    { key: 'sampler', label: tr('parameters.sampler'), value: SAMPLER_NAMES[g.sampler] ?? g.sampler, grow: true },
   ]
   const ref = useRef<HTMLDivElement>(null)
   const [cut, setCut] = useState(false)
@@ -49,14 +53,15 @@ export function ParamsCard() {
   return (
     // Nest the tooltip inside the trigger so its data-state cannot replace the dialog open/closed state.
     <DialogPrimitive.Trigger asChild>
-      <Tip label={cut ? paramsSummary(settings) : '参数'}>
+      <Tip label={cut ? paramsSummary(settings) : tr('editor.paramsPanel.parameters')}>
         <button
           type="button"
           className="@container flex w-full min-w-0 items-center gap-2 rounded-lg border border-line-strong bg-work py-2 pr-2.5 pl-3 text-left outline-none transition-colors duration-150 hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-(--accent-text) aria-pressed:bg-line aria-pressed:hover:bg-line"
           onPointerEnter={measure}
           onFocus={measure}
           aria-pressed={open}
-          aria-label="参数"
+          aria-label={tr('editor.paramsPanel.parameters')}
+          data-params-button=""
           data-testid="params-button"
         >
           <div ref={ref} className="flex min-w-0 flex-1 gap-4 @max-[400px]:gap-3" data-testid="gen-summary">
@@ -82,9 +87,10 @@ export function ParamsCard() {
   )
 }
 
-const focusInParams = () => !!document.activeElement?.closest('[data-testid=params-panel], [data-testid=params-button]')
+const focusInParams = () => !!document.activeElement?.closest('[data-params-panel], [data-params-button]')
 
 export function ParamsLayer() {
+  useTranslation()
   return (
     <DialogPrimitive.Content
       className="absolute inset-0 z-20 flex flex-col bg-shell outline-none duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2 motion-reduce:animate-none"
@@ -94,9 +100,10 @@ export function ParamsLayer() {
         if (!focusInParams()) e.preventDefault()
       }}
       aria-describedby={undefined}
+      data-params-panel=""
       data-testid="params-panel"
     >
-      <DialogPrimitive.Title className="sr-only">参数</DialogPrimitive.Title>
+      <DialogPrimitive.Title className="sr-only">{tr('editor.paramsPanel.parameters')}</DialogPrimitive.Title>
       <ScrollArea className="x-scroll min-h-0 flex-1">
         <SettingsPanel />
       </ScrollArea>

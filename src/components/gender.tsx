@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { ArrowDown01Icon, FemaleSymbolIcon, MaleSymbolIcon, UserIcon } from '@hugeicons/core-free-icons'
 import { cn } from 'cn'
 import { Icon } from '@/components/icon'
@@ -10,7 +12,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { defTags, GENDER_LABEL, genderLabel, GENDERS, menuDefs, sameGender, valueOfDef, type GenderValue } from '@/lib/gender'
+import { defTags, GENDER_LABEL, genderExtraLabel, genderLabel, GENDERS, menuDefs, sameGender, valueOfDef, type GenderValue } from '@/lib/gender'
 import { useGenderOptions } from '@/lib/use-gender-options'
 import type { Gender, GenderExtra } from '@/types'
 import { GENDER_TAG } from '@/types'
@@ -18,8 +20,9 @@ import { GENDER_TAG } from '@/types'
 const ICON = { female: FemaleSymbolIcon, male: MaleSymbolIcon, other: UserIcon } as const
 
 export function GenderIcon({ gender, extra, size = 14, className }: { gender: Gender; extra?: GenderExtra; size?: number; className?: string }) {
+  useTranslation()
   return (
-    <Tip label={extra?.name}>
+    <Tip label={extra ? genderExtraLabel(extra) : undefined}>
       <span className={cn('gender-icon', className)} data-g={gender} aria-hidden>
         <Icon icon={ICON[gender]} size={size} />
       </span>
@@ -28,15 +31,17 @@ export function GenderIcon({ gender, extra, size = 14, className }: { gender: Ge
 }
 
 export function GenderName({ value, className }: { value: GenderValue; className?: string }) {
+  useTranslation()
   if (!value.genderExtra) return null
   return (
     <span className={cn('gender-name', className)} data-g={value.gender} data-testid="gender-name">
-      {value.genderExtra.name}
+      {genderExtraLabel(value.genderExtra)}
     </span>
   )
 }
 
 export function GenderRadioItems({ value, onChange, kit: K = DROPDOWN_KIT }: { value: GenderValue; onChange: (v: GenderValue) => void; kit?: MenuKit }) {
+  useTranslation()
   const defs = menuDefs(useGenderOptions(), value)
   const keyOf = (v: GenderValue) => {
     if (!v.genderExtra) return v.gender
@@ -55,14 +60,14 @@ export function GenderRadioItems({ value, onChange, kit: K = DROPDOWN_KIT }: { v
         <K.RadioItem key={g} value={g} data-testid={`gender-${g}`}>
           <GenderIcon gender={g} size={14} />
           {GENDER_LABEL[g]}
-          <span className="ml-auto pl-3 text-[11px] text-ink-2">{GENDER_TAG[g] ?? '不添加'}</span>
+          <span className="ml-auto pl-3 text-[11px] text-ink-2">{GENDER_TAG[g] ?? tr('editor.gender.noneAdded')}</span>
         </K.RadioItem>
       ))}
       {defs.length > 0 && <K.Separator />}
       {defs.map((d, i) => (
         <K.RadioItem key={`x${i}`} value={`x${i}`} data-testid={`gender-ext-${d.name}`}>
           <GenderIcon gender={d.gender} size={14} />
-          <span className="shrink-0 whitespace-nowrap">{d.name}</span>
+          <span className="shrink-0 whitespace-nowrap">{genderExtraLabel(d)}</span>
           <span className="ml-auto min-w-0 truncate pl-3 text-[11px] text-ink-2">{defTags(d)}</span>
         </K.RadioItem>
       ))}
@@ -71,6 +76,7 @@ export function GenderRadioItems({ value, onChange, kit: K = DROPDOWN_KIT }: { v
 }
 
 export function GenderSelect({ value, onChange, testId, variant = 'button' }: { value: GenderValue; onChange: (v: GenderValue) => void; testId: string; variant?: 'button' | 'field' }) {
+  useTranslation()
   const exts = useGenderOptions()
   const field = variant === 'field'
   return (
@@ -92,7 +98,7 @@ export function GenderSelect({ value, onChange, testId, variant = 'button' }: { 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className={exts.length || value.genderExtra ? 'w-76' : 'w-44'}>
-        <DropdownMenuLabel className="font-normal text-ink-3">性别</DropdownMenuLabel>
+        <DropdownMenuLabel className="font-normal text-ink-3">{tr('editor.gender.gender')}</DropdownMenuLabel>
         <GenderRadioItems value={value} onChange={onChange} />
       </DropdownMenuContent>
     </DropdownMenu>

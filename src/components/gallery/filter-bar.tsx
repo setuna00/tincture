@@ -1,3 +1,5 @@
+import { t as tr, effectiveChipLang } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown01Icon, Cancel01Icon, Search01Icon, SquaresIntersectIcon, SquaresUniteIcon } from '@hugeicons/core-free-icons'
@@ -16,9 +18,10 @@ import { useGalleryUi } from '@/store/gallery'
 import type { GenImage } from '@/store/gen'
 import { FACET_KEYS, facetValues, passFilters } from './data'
 
-const LABEL: Record<FacetKey, string> = { model: '模型', artist: '画师', character: '角色', tag: 'tag' }
+const LABEL: Record<FacetKey, string> = { get model() { return tr('gallery.filterBar.model') }, get artist() { return tr('gallery.filterBar.artist') }, get character() { return tr('gallery.filterBar.character') }, get tag() { return tr('gallery.filterBar.tag') } }
 
 export function FilterPills({ searched }: { searched: GenImage[] }) {
+  useTranslation()
   const filters = useGalleryUi((s) => s.filters)
   const any = FACET_KEYS.some((k) => facetActive(filters[k]))
   return (
@@ -32,9 +35,7 @@ export function FilterPills({ searched }: { searched: GenImage[] }) {
           className="h-7 rounded-md px-2 text-[12px] text-ink-2 transition-colors duration-(--dur-fast) hover:bg-surface-2 hover:text-ink-1"
           onClick={() => useGalleryUi.getState().set({ filters: emptyFilters() })}
           data-testid="gallery-filters-clear"
-        >
-          清空
-        </button>
+        >{tr('gallery.filterBar.clear')}</button>
       )}
     </div>
   )
@@ -46,6 +47,7 @@ const setFacet = (k: FacetKey, f: Facet) => {
 }
 
 function Pill({ k, facet, searched }: { k: FacetKey; facet: Facet; searched: GenImage[] }) {
+  useTranslation()
   const [open, setOpen] = useState(false)
   const active = facetActive(facet)
   const n = facet.on.length + facet.off.length
@@ -72,7 +74,7 @@ function Pill({ k, facet, searched }: { k: FacetKey; facet: Facet; searched: Gen
           </button>
         </PopoverTrigger>
         {active && (
-          <button type="button" className="mr-0.5 grid size-5 place-items-center rounded-[4px] text-ink-2 hover:bg-[color-mix(in_srgb,var(--accent)_30%,var(--work))] hover:text-ink-1" onClick={() => setFacet(k, emptyFacet())} aria-label={`清除${LABEL[k]}筛选`} data-testid={`gallery-pill-${k}-clear`}>
+          <button type="button" className="mr-0.5 grid size-5 place-items-center rounded-[4px] text-ink-2 hover:bg-[color-mix(in_srgb,var(--accent)_30%,var(--work))] hover:text-ink-1" onClick={() => setFacet(k, emptyFacet())} aria-label={tr('gallery.filterBar.clearFilter', { v0: LABEL[k] })} data-testid={`gallery-pill-${k}-clear`}>
             <Icon icon={Cancel01Icon} size={14} />
           </button>
         )}
@@ -85,12 +87,13 @@ function Pill({ k, facet, searched }: { k: FacetKey; facet: Facet; searched: Gen
 }
 
 const zhOf = (k: FacetKey, v: string) => {
-  if (k === 'model') return undefined
+  if (k === 'model' || effectiveChipLang('zh') === 'en') return undefined
   const p = parsePrompt(k === 'artist' ? `artist:${v}` : v)[0]
   return p ? chipZh(toChip(p)) : undefined
 }
 
 function FacetPanel({ k, facet, searched }: { k: FacetKey; facet: Facet; searched: GenImage[] }) {
+  const { i18n } = useTranslation()
   const [q, setQ] = useState('')
   const filters = useGalleryUi((s) => s.filters)
   const all = useMemo(
@@ -104,7 +107,7 @@ function FacetPanel({ k, facet, searched }: { k: FacetKey; facet: Facet; searche
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase()
     return t ? all.filter(([v]) => v.includes(t) || zhOf(k, v)?.includes(t)) : all
-  }, [all, q, k])
+  }, [all, q, k, i18n.language])
   const scroller = useRef<HTMLDivElement>(null)
   const v = useVirtualizer({ count: shown.length, getScrollElement: () => scroller.current, estimateSize: () => 28, overscan: 8 })
   return (
@@ -112,17 +115,17 @@ function FacetPanel({ k, facet, searched }: { k: FacetKey; facet: Facet; searche
       <div className="flex items-center gap-2 border-b border-line p-2">
         <div className="relative min-w-0 flex-1">
           <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-          <Input className="pl-8" placeholder={`搜索${LABEL[k]}`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus data-testid="gallery-facet-search" />
+          <Input className="pl-8" placeholder={tr('gallery.filterBar.search', { v0: LABEL[k] })} value={q} onChange={(e) => setQ(e.target.value)} autoFocus data-testid="gallery-facet-search" />
         </div>
         {k !== 'model' && (
           <ToggleGroup type="single" value={facet.any ? 'any' : 'all'} onValueChange={(x) => x && setFacet(k, { ...facet, any: x === 'any' })} spacing={0.5} data-testid="gallery-facet-rule">
-            <Tip label="包含全部选中项">
-              <ToggleGroupItem value="all" size="sm" className="size-7 min-w-0 p-0 text-ink-2 aria-checked:bg-[color-mix(in_srgb,var(--accent)_24%,var(--work))] aria-checked:text-ink-1" aria-label="包含全部选中项" data-testid="gallery-facet-all">
+            <Tip label={tr('gallery.filterBar.includeAllSelectedItems')}>
+              <ToggleGroupItem value="all" size="sm" className="size-7 min-w-0 p-0 text-ink-2 aria-checked:bg-[color-mix(in_srgb,var(--accent)_24%,var(--work))] aria-checked:text-ink-1" aria-label={tr('gallery.filterBar.includeAllSelectedItems')} data-testid="gallery-facet-all">
                 <Icon icon={SquaresIntersectIcon} size={16} />
               </ToggleGroupItem>
             </Tip>
-            <Tip label="包含任一选中项">
-              <ToggleGroupItem value="any" size="sm" className="size-7 min-w-0 p-0 text-ink-2 aria-checked:bg-[color-mix(in_srgb,var(--accent)_24%,var(--work))] aria-checked:text-ink-1" aria-label="包含任一选中项" data-testid="gallery-facet-any">
+            <Tip label={tr('gallery.filterBar.includeAnySelectedItem')}>
+              <ToggleGroupItem value="any" size="sm" className="size-7 min-w-0 p-0 text-ink-2 aria-checked:bg-[color-mix(in_srgb,var(--accent)_24%,var(--work))] aria-checked:text-ink-1" aria-label={tr('gallery.filterBar.includeAnySelectedItem')} data-testid="gallery-facet-any">
                 <Icon icon={SquaresUniteIcon} size={16} />
               </ToggleGroupItem>
             </Tip>
@@ -163,12 +166,12 @@ function FacetPanel({ k, facet, searched }: { k: FacetKey; facet: Facet; searche
           </div>
         </div>
       ) : (
-        <p className="px-3 py-6 text-center text-[12px] text-ink-2">{q.trim() ? `未找到匹配「${q.trim()}」的${LABEL[k]}` : `暂无${LABEL[k]}`}</p>
+        <p className="px-3 py-6 text-center text-[12px] text-ink-2">{q.trim() ? tr('gallery.filterBar.noMatching', { v0: q.trim(), v1: LABEL[k] }) : tr('gallery.filterBar.no', { v0: LABEL[k] })}</p>
       )}
       <div className="flex items-center gap-3 border-t border-line px-3 py-1.5 text-[11px] text-ink-2">
-        <span>单击 选中</span>
-        <span>右键 排除</span>
-        <span className="ml-auto">Esc 关闭</span>
+        <span>{tr('gallery.filterBar.clickSelect')}</span>
+        <span>{tr('gallery.filterBar.rightClickExclude')}</span>
+        <span className="ml-auto">{tr('gallery.filterBar.escClose')}</span>
       </div>
     </div>
   )

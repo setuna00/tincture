@@ -1,13 +1,16 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import type { GachaTemplate } from '@/lib/gacha-templates'
 import { cn } from '@/lib/utils'
 import { SEL_BG } from '@/components/library/tree'
 import { clearSelection, useGacha } from '@/store/gacha'
 
 export function TemplateList({ templates, activeId }: { templates: readonly GachaTemplate[]; activeId: string }) {
+  useTranslation()
   return (
     <aside className="flex w-[220px] shrink-0 flex-col border-r border-line bg-shell" data-testid="gacha-templates">
       <header className="app-drag flex h-9 shrink-0 items-center gap-1.5 border-b border-line px-3">
-        <span className="pane-title">抽卡</span>
+        <span className="pane-title">{tr('gacha.templateList.gacha')}</span>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-2">
         {templates.map((t) => {

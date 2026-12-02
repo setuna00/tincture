@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -29,7 +30,45 @@ export interface Config {
   appDir: string
   defaultLibraryDir: string
   test: boolean
+  testRoot?: string
   staticDir?: string
+  /** Require the stored agent key on /mcp; test servers leave it off unless PE_AGENT_AUTH=1. */
+  agentAuth?: boolean
+  /** Per-launch secret the desktop shell puts in an HttpOnly cookie; when set, every /api request must carry it. */
+  sessionKey?: string
+}
+
+export const SESSION_COOKIE = 'pe-session'
+const AGENT_KEY_FILE = 'agent-key'
+const KEY_RE = /^tc_[A-Za-z0-9_-]{43}$/
+
+export const newAgentKey = () => `tc_${randomBytes(32).toString('base64url')}`
+
+/** The agent key lives in the app folder so configured MCP clients keep working across launches. */
+export function readAgentKey(appDir: string): string {
+  try {
+    const key = readFileSync(path.join(appDir, AGENT_KEY_FILE), 'utf8').trim()
+    if (KEY_RE.test(key)) return key
+  } catch {
+  }
+  return writeAgentKey(appDir, newAgentKey())
+}
+
+export function writeAgentKey(appDir: string, key: string): string {
+  writeAtomic(path.join(appDir, AGENT_KEY_FILE), `${key}\n`)
+  return key
+}
+
+function writeAtomic(file: string, text: string) {
+  mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmp, text, { flag: 'wx' })
+    renameSync(tmp, file)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
 }
 
 /** Windows may redirect Documents to OneDrive; resolve its system location instead of assuming ~/Documents. */
@@ -72,6 +111,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appDir: path.resolve(appDir),
     defaultLibraryDir: path.resolve(libraryDir),
     test,
+    testRoot: test && env.PE_TEST_ROOT ? path.resolve(env.PE_TEST_ROOT) : undefined,
+    agentAuth: !test || env.PE_AGENT_AUTH === '1',
   }
 }
 
@@ -90,8 +131,7 @@ export function readSettings(appDir: string): Settings {
 }
 
 export function writeSettings(appDir: string, s: Settings) {
-  mkdirSync(appDir, { recursive: true })
-  writeFileSync(settingsFile(appDir), `${JSON.stringify(s, null, 2)}\n`)
+  writeAtomic(settingsFile(appDir), `${JSON.stringify(s, null, 2)}\n`)
 }
 
 export const dirExists = (dir: string) => existsSync(dir)

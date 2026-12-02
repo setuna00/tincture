@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 // Bind toast undo to its exact history entry and recheck on click; otherwise later edits or Ctrl+Z could undo unrelated data.
 import { toast, type ExternalToast } from 'sonner'
 import type { DocStore } from '@/store/doc'
@@ -9,7 +10,7 @@ export function docUndoToast(store: DocStore, message: string, opts: ExternalToa
   const id = toast(message, {
     ...opts,
     action: {
-      label: '撤销',
+      label: tr('common.undo'),
       onClick: () => {
         if (t.getState().pastStates.at(-1) === mark) t.getState().undo()
       },

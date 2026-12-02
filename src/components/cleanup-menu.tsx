@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { Alert02Icon } from '@hugeicons/core-free-icons'
@@ -14,9 +16,10 @@ const listed = (xs: string[], n = 6) =>
   xs
     .slice(0, n)
     .map((x) => x.replace(/ /g, ' '))
-    .join('、') + (xs.length > n ? ` 等 ${xs.length} 个` : '')
+    .join('、') + (xs.length > n ? tr('editor.cleanupMenu.andInTotal', { v0: xs.length }) : '')
 
 export function CleanupMenu() {
+  useTranslation()
   const doc = useDoc((s) => s.doc)
   const actions = useActions()
   const variants = useLibrary((s) => s.variants)
@@ -25,13 +28,13 @@ export function CleanupMenu() {
   const total = fixes.length + dups.length
   const fixAliases = () => {
     actions.updateChips(fixes.map((f) => ({ id: f.id, patch: { text: f.to, type: f.type } })))
-    toast.success(`已将 ${fixes.length} 个别名替换为正式写法`, { description: `${listed(fixes.map((f) => `${f.from} → ${f.to}`), 3)} · Ctrl+Z 撤销` })
+    toast.success(tr('editor.cleanupMenu.replacedAliasesWithOfficialTags', { count: fixes.length }), { description: tr('editor.cleanupMenu.ctrlZToUndo', { v0: listed(fixes.map((f) => `${f.from} → ${f.to}`), 3) }) })
   }
   const removeDups = () => {
     actions.removeChips(dups.map((c) => c.id))
-    toast.success(`已移除 ${dups.length} 个与 NAI 重复的 tag`, { description: `${listed(dups.map((c) => c.text), 4)} · Ctrl+Z 撤销` })
+    toast.success(tr('editor.cleanupMenu.removedTagsDuplicatedByNai', { count: dups.length }), { description: tr('editor.cleanupMenu.ctrlZToUndo', { v0: listed(dups.map((c) => c.text), 4) }) })
   }
-  const summary = [dups.length && `与 NAI 重复 ${dups.length}`, fixes.length && `别名 ${fixes.length}`].filter(Boolean).join(' · ')
+  const summary = [dups.length && tr('editor.cleanupMenu.duplicatedByNai', { v0: dups.length }), fixes.length && tr('editor.cleanupMenu.aliases', { count: fixes.length })].filter(Boolean).join(' · ')
   return (
     <div
       className={cn(
@@ -44,24 +47,22 @@ export function CleanupMenu() {
       <div className="min-w-0 overflow-hidden">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Tip label={`可整理：${summary}`}>
-              <Button variant="ghost" size="sm" className="gap-1 text-warn hover:text-warn aria-expanded:text-warn" aria-label="整理" data-testid="cleanup-button">
+            <Tip label={tr('editor.cleanupMenu.cleanupAvailable', { v0: summary })}>
+              <Button variant="ghost" size="sm" className="gap-1 text-warn hover:text-warn aria-expanded:text-warn" aria-label={tr('editor.cleanupMenu.cleanUp')} data-testid="cleanup-button">
                 <Icon icon={Alert02Icon} size={14} />
                 <span className="tabular-nums">{total}</span>
               </Button>
             </Tip>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52" data-testid="cleanup-menu">
-            <Tip side="left" label={dups.length ? `移除 NAI 出图时会自动添加的 tag：${listed(dups.map((c) => c.text))}。带权重的 tag 不移除` : undefined}>
+            <Tip side="left" label={dups.length ? tr('editor.cleanupMenu.removeTagsAddedAutomaticallyByNaiDuring', { v0: listed(dups.map((c) => c.text)) }) : undefined}>
               <DropdownMenuItem disabled={!dups.length} onSelect={removeDups} data-testid="remove-nai-dups">
-                NAI 去重
-                <DropdownMenuShortcut className="tabular-nums">{dups.length}</DropdownMenuShortcut>
+                {tr('editor.cleanupMenu.deduplicateNaiTags')}<DropdownMenuShortcut className="tabular-nums">{dups.length}</DropdownMenuShortcut>
               </DropdownMenuItem>
             </Tip>
-            <Tip side="left" label={fixes.length ? `权重不变：${listed(fixes.map((f) => `${f.from} → ${f.to}`))}` : undefined}>
+            <Tip side="left" label={fixes.length ? tr('editor.cleanupMenu.weightUnchanged', { v0: listed(fixes.map((f) => `${f.from} → ${f.to}`)) }) : undefined}>
               <DropdownMenuItem disabled={!fixes.length} onSelect={fixAliases} data-testid="fix-aliases">
-                别名替换为正式写法
-                <DropdownMenuShortcut className="tabular-nums">{fixes.length}</DropdownMenuShortcut>
+                {tr('editor.cleanupMenu.replaceAliasesWithOfficialTags')}<DropdownMenuShortcut className="tabular-nums">{fixes.length}</DropdownMenuShortcut>
               </DropdownMenuItem>
             </Tip>
           </DropdownMenuContent>

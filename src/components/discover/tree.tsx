@@ -1,3 +1,6 @@
+import { treeLabel } from '@/lib/tree-label'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { memo, useEffect, useMemo, useRef, type CSSProperties, type ReactElement } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { AnimatePresence, motion } from 'motion/react'
@@ -10,18 +13,18 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tip } from '@/components/tip'
+import { SEL_BG } from '@/components/tree-style'
 import { nodeCount, type Catalog, type ListNode } from '@/lib/discover'
 import { allTags, countNodes, findListNode, type UserList } from '@/lib/lists'
 import { openSettings } from '@/lib/settings-nav'
 import { cn } from '@/lib/utils'
 import { confirmDelete } from '@/store/confirm'
 import { NODE_DRAG, NODE_DROP, useDiscover } from '@/store/discover'
-import { useLists } from '@/store/lists'
-import { usePrefs } from '@/store/prefs'
+import { captureListUndo, useLists } from '@/store/lists'
+import { NSFW_MAX_LEVEL, usePrefs } from '@/store/prefs'
 import { LISTS } from './data'
 import { DiscoverSearch } from './search'
 
-export const SEL_BG: CSSProperties = { background: 'color-mix(in srgb, var(--accent) 13%, var(--shell))' }
 const INDENT = 14
 
 function customCount(n: ListNode): number {
@@ -36,6 +39,7 @@ function customCount(n: ListNode): number {
 
 export function DiscoverTree({
   catalog,
+  failed,
   tree,
   list,
   custom,
@@ -46,6 +50,7 @@ export function DiscoverTree({
   onLocate,
 }: {
   catalog: Catalog | null
+  failed: boolean
   tree: ListNode
   list: string
   custom: UserList | null
@@ -55,8 +60,9 @@ export function DiscoverTree({
   onToggle: (path: string) => void
   onLocate: (name: string) => void
 }) {
+  useTranslation()
   const nsfw = usePrefs((s) => s.nsfw)
-  const maxLevel = nsfw === 'off' ? 1 : nsfw === 'r18' ? 2 : 3
+  const maxLevel = NSFW_MAX_LEVEL[nsfw]
   const counts = useMemo(() => {
     const m = new Map<string, number>()
     if (!catalog && !custom) return m
@@ -84,7 +90,7 @@ export function DiscoverTree({
   return (
     <aside className="flex w-(--lib-tree-w) shrink-0 flex-col border-r border-line bg-shell" data-testid="discover-tree">
       <div className="app-drag flex h-9 shrink-0 items-center gap-1 border-b border-line pr-1.5 pl-3">
-        <span className="pane-title">百科</span>
+        <span className="pane-title">{tr('discover.tree.title')}</span>
         <ListSwitch list={list} custom={custom} />
         {custom && <ListMenu custom={custom} />}
       </div>
@@ -97,7 +103,7 @@ export function DiscoverTree({
           {catalog || custom ? (
             <Branch node={tree} counts={counts} nodePath={nodePath} marks={marks} isOpen={isOpen} onSelect={onSelect} onToggle={onToggle} custom={custom} />
           ) : (
-            <p className="px-2 py-6 text-center text-[12px] text-ink-3">加载中…</p>
+            <p className="px-2 py-6 text-center text-[12px] text-ink-3">{tr(failed ? 'discover.discoverPage.loadFailed' : 'discover.tree.loading')}</p>
           )}
           {custom && (
             <button
@@ -107,18 +113,18 @@ export function DiscoverTree({
               data-testid="discover-node-add"
             >
               <Icon icon={Add01Icon} size={14} />
-              新建节点
+              {tr('discover.tree.newNode')}
             </button>
           )}
         </div>
       </ScrollArea>
       {custom ? (
         <p className="border-t border-line px-3 py-2 text-[11px] leading-relaxed text-ink-2" data-testid="discover-tree-hint">
-          双击 / F2 重命名 · 右键新建子节点、删除 · 拖动节点调整位置或移入其他节点 · 将行拖动到节点上 = 移动
+          {tr('discover.tree.treeHint')}
         </p>
       ) : (
         <p className="border-t border-line px-3 py-2 text-[11px] leading-relaxed text-ink-2" data-testid="discover-nsfw">
-          NSFW {nsfw === 'off' ? '关闭 · 不显示 R18 分类' : nsfw === 'r18' ? '开启（R18）' : '开启（R18 + R18G）'} ·{' '}
+          NSFW {nsfw === 'off' ? tr('discover.tree.nsfwOff') : nsfw === 'r18' ? tr('discover.tree.nsfwR18') : tr('discover.tree.nsfwAll')} ·{' '}
           <a
             href="#/settings"
             onClick={(e) => {
@@ -128,7 +134,7 @@ export function DiscoverTree({
             className="whitespace-nowrap underline-offset-2 hover:text-ink-1 hover:underline"
             data-testid="discover-to-settings"
           >
-            在设置中修改
+            {tr('discover.tree.settings')}
           </a>
         </p>
       )}
@@ -137,6 +143,7 @@ export function DiscoverTree({
 }
 
 function ListSwitch({ list, custom }: { list: string; custom: UserList | null }) {
+  useTranslation()
   const set = usePrefs((s) => s.set)
   const lists = useLists((s) => s.lists)
   const renaming = useDiscover((s) => (custom ? s.renaming === `list:${custom.id}` || s.renaming === `list-new:${custom.id}` : false))
@@ -151,18 +158,18 @@ function ListSwitch({ list, custom }: { list: string; custom: UserList | null })
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className={cn('h-7 min-w-0 gap-1 px-2 text-[12px] font-normal text-ink-2', !custom && 'ml-auto')} style={custom ? { marginLeft: 'auto' } : undefined} data-testid="discover-list">
-          <span className="truncate">{custom ? custom.name : `${builtin!.id.toUpperCase()} · ${builtin!.name}`}</span>
+          <span className="truncate">{custom ? custom.name : `${builtin!.id.toUpperCase()} · ${treeLabel(builtin!.name)}`}</span>
           <Icon icon={ArrowDown01Icon} size={14} className="shrink-0 text-ink-2" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72" onCloseAutoFocus={menu.onCloseAutoFocus}>
-        <DropdownMenuLabel className="text-ink-3">内置（同一批小类的三种排列，只读）</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-ink-3">{tr('discover.tree.builtins')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={list} onValueChange={pick}>
           {LISTS.map((l) => (
             <DropdownMenuRadioItem key={l.id} value={l.id} className="items-start py-1.5" data-testid={`discover-list-${l.id}`}>
               <span className="flex flex-col gap-0.5">
                 <span className="text-[13px] text-ink-1">
-                  {l.id.toUpperCase()} · {l.name}
+                  {l.id.toUpperCase()} · {treeLabel(l.name)}
                 </span>
                 <span className="text-[11px] leading-snug text-ink-2">{l.hint}</span>
               </span>
@@ -171,13 +178,13 @@ function ListSwitch({ list, custom }: { list: string; custom: UserList | null })
           {lists.length > 0 && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-ink-3">我的 list</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-ink-3">{tr('discover.tree.myLists')}</DropdownMenuLabel>
               {lists.map((l) => (
                 <DropdownMenuRadioItem key={l.id} value={l.id} className="items-start py-1.5" data-testid="discover-list-item" data-id={l.id} data-name={l.name}>
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate text-[13px] text-ink-1">{l.name}</span>
                     <span className="text-[11px] text-ink-2">
-                      {countNodes(l.nodes)} 个节点 · {new Set(l.nodes.flatMap(allTags).map((t) => t.toLowerCase())).size} 个 tag
+                      {tr('discover.tree.nodeCount', { count: countNodes(l.nodes) })} · {tr('discover.common.tags', { count: new Set(l.nodes.flatMap(allTags).map((t) => t.toLowerCase())).size })}
                     </span>
                   </span>
                 </DropdownMenuRadioItem>
@@ -196,7 +203,7 @@ function ListSwitch({ list, custom }: { list: string; custom: UserList | null })
           data-testid="discover-list-new"
         >
           <Icon size={14} icon={Add01Icon} className="text-ink-2" />
-          新建 list
+          {tr('discover.tree.newList')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -204,6 +211,7 @@ function ListSwitch({ list, custom }: { list: string; custom: UserList | null })
 }
 
 function ListRename({ custom }: { custom: UserList }) {
+  useTranslation()
   const fresh = useDiscover((s) => s.renaming === `list-new:${custom.id}`)
   const done = useRef(false)
   const finish = (value: string | null) => {
@@ -212,9 +220,9 @@ function ListRename({ custom }: { custom: UserList }) {
     useDiscover.getState().set({ renaming: null })
     const v = value?.trim()
     if (!v || v === custom.name) return
-    if (!useLists.getState().renameList(custom.id, v)) return void toast.error(`已存在名为「${v}」的 list`)
+    if (!useLists.getState().renameList(custom.id, v)) return void toast.error(tr('discover.tree.nameTaken', { v0: v }))
     if (fresh) return
-    toast(`已重命名为「${v}」`, { action: { label: '撤销', onClick: () => useLists.getState().undo() } })
+    toast(tr('discover.tree.renamed', { v0: v }), { action: { label: tr('discover.tree.undo'), onClick: captureListUndo() } })
   }
   return (
     <input
@@ -228,46 +236,44 @@ function ListRename({ custom }: { custom: UserList }) {
         else if (e.key === 'Escape') finish(null)
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      aria-label={`重命名 list「${custom.name}」`}
+      aria-label={tr('discover.tree.renameList', { v0: custom.name })}
       data-testid="discover-list-rename-input"
     />
   )
 }
 
 function ListMenu({ custom }: { custom: UserList }) {
+  useTranslation()
   const menu = useAfterMenu()
   const remove = async () => {
     const tags = new Set(custom.nodes.flatMap(allTags).map((t) => t.toLowerCase())).size
     const n = countNodes(custom.nodes)
-    if (n && !(await confirmDelete({ title: `删除 list「${custom.name}」？`, body: `将同时删除其中的 ${n} 个节点、${tags} 个 tag。`, action: '删除 list' }))) return
+    if (n && !(await confirmDelete({ title: tr('discover.tree.deleteListConfirm', { v0: custom.name }), body: tr('discover.tree.deleteListBody', { v0: n, v1: tags }), action: tr('discover.tree.deleteList') }))) return
     useLists.getState().deleteList(custom.id)
     usePrefs.getState().set({ discoverList: 'b' })
-    toast(`已删除 list「${custom.name}」`, {
+    toast(tr('discover.tree.deletedList', { v0: custom.name }), {
       action: {
-        label: '撤销',
-        onClick: () => {
-          useLists.getState().undo()
-          usePrefs.getState().set({ discoverList: custom.id })
-        },
+        label: tr('discover.tree.undo'),
+        onClick: captureListUndo(() => usePrefs.getState().set({ discoverList: custom.id })),
       },
     })
   }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-7 shrink-0 text-ink-2" aria-label="这份 list 的操作" data-testid="discover-list-menu">
+        <Button variant="ghost" size="icon" className="size-7 shrink-0 text-ink-2" aria-label={tr('discover.tree.listActions')} data-testid="discover-list-menu">
           <Icon icon={MoreHorizontalIcon} size={16} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40" onCloseAutoFocus={menu.onCloseAutoFocus}>
         <DropdownMenuItem className="text-[13px]" onSelect={() => menu.later(() => useDiscover.getState().set({ renaming: `list:${custom.id}` }))} data-testid="discover-list-rename">
           <Icon size={14} icon={PencilEdit02Icon} className="text-ink-2" />
-          重命名
+          {tr('discover.tree.rename')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" className="text-[13px]" onSelect={() => void remove()} data-testid="discover-list-delete">
           <Icon size={14} icon={Delete02Icon} />
-          删除 list…
+          {tr('discover.tree.deleteListMenu')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -275,6 +281,7 @@ function ListMenu({ custom }: { custom: UserList }) {
 }
 
 function LocateBar({ onSelect }: { onSelect: (path: string) => void }) {
+  useTranslation()
   const located = useDiscover((s) => s.located)
   const go = (d: number) => {
     const l = useDiscover.getState().located
@@ -298,22 +305,22 @@ function LocateBar({ onSelect }: { onSelect: (path: string) => void }) {
         >
           <div className="mt-1.5 flex h-7 items-center gap-1 rounded-md pr-1 pl-2 text-[12px]" style={SEL_BG} data-testid="discover-locate">
             <span className="min-w-0 flex-1 truncate text-ink-2">
-              <b className="font-medium text-ink-1">{located.name}</b> {n === 1 ? '在 1 处' : `在 ${n} 处`}
+              <b className="font-medium text-ink-1">{located.name}</b> {n === 1 ? tr('discover.tree.oneLocation') : tr('discover.tree.locations', { v0: n })}
             </span>
             {n > 1 && (
               <>
-                <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2" onClick={() => go(-1)} aria-label="上一处" data-testid="discover-locate-prev">
+                <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2" onClick={() => go(-1)} aria-label={tr('discover.tree.previous')} data-testid="discover-locate-prev">
                   <Icon icon={ArrowLeft01Icon} size={16} />
                 </button>
                 <span className="text-[11px] text-ink-2 tabular-nums" data-testid="discover-locate-pos">
                   {located.i + 1}/{n}
                 </span>
-                <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2" onClick={() => go(1)} aria-label="下一处" data-testid="discover-locate-next">
+                <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2" onClick={() => go(1)} aria-label={tr('discover.tree.next')} data-testid="discover-locate-next">
                   <Icon icon={ArrowRight01Icon} size={16} />
                 </button>
               </>
             )}
-            <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2 hover:text-ink-1" onClick={() => useDiscover.getState().setLocated(null)} aria-label="清除定位" data-testid="discover-locate-clear">
+            <button type="button" className="grid size-5 place-items-center rounded text-ink-2 hover:bg-surface-2 hover:text-ink-1" onClick={() => useDiscover.getState().setLocated(null)} aria-label={tr('discover.tree.clearLocation')} data-testid="discover-locate-clear">
               <Icon icon={Cancel01Icon} size={14} />
             </button>
           </div>
@@ -347,6 +354,7 @@ const Branch = memo(function Branch({ node, ...p }: BranchProps) {
 })
 
 function TreeNode({ node, ...p }: BranchProps) {
+  useTranslation()
   const branch = node.children.length > 0
   const open = branch && p.isOpen(node.path)
   const selected = node.path === p.nodePath
@@ -414,9 +422,9 @@ function TreeNode({ node, ...p }: BranchProps) {
       {renaming ? (
         <NodeRename custom={p.custom!} id={node.id!} initial={node.title} />
       ) : (
-        <span className={cn('min-w-0 flex-1 truncate text-[13px]', node.atom && !branch ? 'text-ink-2' : 'text-ink-1', selected && 'font-medium text-ink-1')}>{node.title}</span>
+        <span className={cn('min-w-0 flex-1 truncate text-[13px]', node.atom && !branch ? 'text-ink-2' : 'text-ink-1', selected && 'font-medium text-ink-1')}>{p.custom ? node.title : treeLabel(node.title)}</span>
       )}
-      <Tip label={marked ? '搜索结果所在位置' : undefined}>
+      <Tip label={marked ? tr('discover.tree.searchLocation') : undefined}>
         <span
           className="size-1.5 shrink-0 rounded-full transition-opacity duration-(--dur)"
           style={{ background: 'var(--accent-text)', opacity: marked ? 1 : 0 }}
@@ -441,6 +449,7 @@ function TreeNode({ node, ...p }: BranchProps) {
 }
 
 function NodeMenu({ custom, node, nodePath, onSelect, children }: { custom: UserList; node: ListNode; nodePath: string; onSelect: (path: string) => void; children: ReactElement }) {
+  useTranslation()
   const menu = useAfterMenu()
   const addChild = () => {
     const n = useLists.getState().addNode(custom.id, node.id!)
@@ -455,10 +464,10 @@ function NodeMenu({ custom, node, nodePath, onSelect, children }: { custom: User
     if (!data) return
     const tags = allTags(data).length
     const kids = countNodes(data.children)
-    if ((tags || kids) && !(await confirmDelete({ title: `删除节点「${node.title}」？`, body: `将同时删除其中的 ${tags} 个 tag${kids ? `、${kids} 个子节点` : ''}。`, action: '删除节点' }))) return
+    if ((tags || kids) && !(await confirmDelete({ title: tr('discover.tree.deleteNodeConfirm', { v0: node.title }), body: tr('discover.tree.deleteNodeBody', { v0: tags, v1: kids ? tr('discover.tree.childCount', { count: kids, v0: kids }) : '' }), action: tr('discover.tree.deleteNode') }))) return
     useLists.getState().deleteNode(custom.id, node.id!)
     if (nodePath === node.path || nodePath.startsWith(`${node.path}/`)) onSelect(node.path.split('/').slice(0, -1).join('/'))
-    toast(`已删除节点「${node.title}」`, { action: { label: '撤销', onClick: () => useLists.getState().undo() } })
+    toast(tr('discover.tree.deletedNode', { v0: node.title }), { action: { label: tr('discover.tree.undo'), onClick: captureListUndo() } })
   }
   return (
     <ContextMenu>
@@ -466,17 +475,17 @@ function NodeMenu({ custom, node, nodePath, onSelect, children }: { custom: User
       <ContextMenuContent className="w-44" onCloseAutoFocus={menu.onCloseAutoFocus} data-testid="discover-node-menu">
         <ContextMenuItem onSelect={addChild} data-testid="discover-node-add-child">
           <Icon size={14} icon={FolderAddIcon} />
-          新建子节点
+          {tr('discover.tree.newChild')}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => menu.later(() => useDiscover.getState().set({ renaming: node.id! }))} data-testid="discover-node-rename">
           <Icon size={14} icon={PencilEdit02Icon} />
-          重命名
+          {tr('discover.tree.rename')}
           <ContextMenuShortcut>F2</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={() => void remove()} data-testid="discover-node-delete">
           <Icon size={14} icon={Delete02Icon} />
-          删除节点…
+          {tr('discover.tree.deleteNodeMenu')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -484,6 +493,7 @@ function NodeMenu({ custom, node, nodePath, onSelect, children }: { custom: User
 }
 
 function NodeRename({ custom, id, initial }: { custom: UserList; id: string; initial: string }) {
+  useTranslation()
   const done = useRef(false)
   const finish = (value: string | null) => {
     if (done.current) return
@@ -506,7 +516,7 @@ function NodeRename({ custom, id, initial }: { custom: UserList; id: string; ini
         else if (e.key === 'Escape') finish(null)
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      aria-label={`重命名「${initial}」`}
+      aria-label={tr('discover.tree.renameNode', { v0: initial })}
       data-testid="discover-node-rename-input"
     />
   )

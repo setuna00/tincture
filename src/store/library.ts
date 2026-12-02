@@ -1,5 +1,8 @@
+import { t as tr } from '@/i18n'
+import { freeName } from '@/lib/names'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { sameDocContent } from '@/lib/doc-equal'
 import { remapFavorites, revertFavorites } from '@/lib/library-ops'
 import { newId, parsePrompt } from '@/lib/nai'
 import type { Chip, Doc, Gender, GenderExtra, Section, SectionColor } from '@/types'
@@ -41,12 +44,49 @@ export interface SavedDoc {
   savedAt: number
 }
 
-export interface RecentDoc {
+/** A closed tab with unsaved changes: its own copy of the doc, linked to the saved one it came from (if any). */
+export interface RecentCopy {
   id: string
   title: string
   doc: Doc
   closedAt: number
   savedId?: string
+}
+
+/** A closed tab that matched its saved doc: only points at it; title and content come from the saved doc. */
+export interface RecentLink {
+  id: string
+  closedAt: number
+  savedId: string
+  doc?: undefined
+}
+
+export type RecentDoc = RecentCopy | RecentLink
+
+export const isRecentLink = (r: RecentDoc): r is RecentLink => !r.doc
+
+/** A 最近关闭 entry as shown: a link takes its title and content from the saved doc it points at. */
+export interface RecentView {
+  r: RecentDoc
+  title: string
+  doc: Doc
+  saved?: SavedDoc
+  unsaved: boolean
+}
+
+export function recentViews(recent: RecentDoc[], docs: SavedDoc[]): RecentView[] {
+  return recent.flatMap((r): RecentView[] => {
+    const saved = r.savedId ? docs.find((d) => d.id === r.savedId) : undefined
+    if (isRecentLink(r)) return saved ? [{ r, title: saved.title, doc: saved.doc, saved, unsaved: false }] : []
+    return [{ r, title: r.title, doc: r.doc, saved, unsaved: !!saved && !sameDocContent(r.doc, saved.doc) }]
+  })
+}
+
+const RECENT_MAX = 20
+
+/** Put an entry first. A link replaces links to the same saved doc; a copy replaces links but never other copies (each holds the only edits). Over the cap the oldest entries go, link or copy; the new entry always stays. */
+function addRecent(list: RecentDoc[], entry: RecentDoc): RecentDoc[] {
+  return [entry, ...list.filter((r) => !(entry.savedId && isRecentLink(r) && r.savedId === entry.savedId))].slice(0, RECENT_MAX)
 }
 
 export interface ArtistMeta {
@@ -70,13 +110,7 @@ export const FAV_COLLECTION = 'fav'
 export const isFavArtist = (s: { artistCollections: ArtistCollection[] }, name: string) =>
   !!s.artistCollections.find((c) => c.id === FAV_COLLECTION)?.items.some((x) => x.name === name)
 
-export function nextCollectionTitle(list: ArtistCollection[]) {
-  const titles = new Set(list.map((c) => c.title))
-  if (!titles.has('新合集')) return '新合集'
-  let i = 2
-  while (titles.has(`新合集 ${i}`)) i++
-  return `新合集 ${i}`
-}
+export const nextCollectionTitle = (list: ArtistCollection[]) => freeName(tr('artists.artistsPage.newCollection'), list.map((c) => c.title))
 const LEGACY_RENAMES: Record<string, string> = { askzy: 'ask (askzy)', 'sho (sho lwlw)': 'todoroki masaru' }
 
 const favCollection = (items: ArtistCollection['items'] = []): ArtistCollection => ({ id: FAV_COLLECTION, title: '收藏', items, createdAt: 0 })
@@ -135,8 +169,9 @@ interface LibraryState {
   removeDoc(id: string): void
   renameDoc(id: string, title: string): void
   restoreDoc(d: SavedDoc, index: number): void
-  pushRecent(title: string, doc: Doc, savedId?: string): RecentDoc[]
-  restoreRecent(doc: RecentDoc): void
+  pushRecent(title: string, doc: Doc, savedId?: string): void
+  linkRecent(savedId: string): void
+  unlinkRecent(savedId: string): void
   removeRecent(id: string): void
   updateArtist(name: string, patch: Partial<ArtistMeta>): void
   renameArtist(from: string, to: string): void
@@ -176,7 +211,8 @@ export const useLibrary = create<LibraryState>()(
           return { variants: { ...s.variants, [base]: list } }
         }),
       saveSectionTemplate: (t) => {
-        const tpl: SectionTemplate = { folder: '', ...t, id: newId('st'), createdAt: Date.now() }
+        // Names are unique per kind; an automatic save that clashes is numbered ("外观 2").
+        const tpl: SectionTemplate = { folder: '', ...t, name: freeName(t.name, get().sectionTemplates.map((x) => x.name)), id: newId('st'), createdAt: Date.now() }
         set((s) => ({ sectionTemplates: [tpl, ...s.sectionTemplates] }))
         return tpl
       },
@@ -200,7 +236,7 @@ export const useLibrary = create<LibraryState>()(
           return { sectionTemplates: list, favorites: favs }
         }),
       saveCharacterTemplate: (t) => {
-        const tpl: CharacterTemplate = { ...structuredClone(t), id: newId('ct'), createdAt: Date.now() }
+        const tpl: CharacterTemplate = { ...structuredClone(t), name: freeName(t.name, get().characterTemplates.map((x) => x.name)), id: newId('ct'), createdAt: Date.now() }
         set((s) => ({ characterTemplates: [tpl, ...s.characterTemplates] }))
         return tpl
       },
@@ -327,12 +363,12 @@ export const useLibrary = create<LibraryState>()(
           list.splice(Math.min(index, list.length), 0, d)
           return { docs: list }
         }),
-      pushRecent: (title, doc, savedId) => {
-        const recent = [{ id: newId('r'), title, doc: structuredClone(doc), closedAt: Date.now(), ...(savedId ? { savedId } : {}) }, ...get().recent]
-        set({ recent: recent.slice(0, 20) })
-        return recent.slice(20)
+      pushRecent: (title, doc, savedId) =>
+        set((s) => ({ recent: addRecent(s.recent, { id: newId('r'), title, doc: structuredClone(doc), closedAt: Date.now(), ...(savedId ? { savedId } : {}) }) })),
+      unlinkRecent: (savedId) => {
+        if (get().recent.some((r) => isRecentLink(r) && r.savedId === savedId)) set((s) => ({ recent: s.recent.filter((r) => !(isRecentLink(r) && r.savedId === savedId)) }))
       },
-      restoreRecent: (doc) => set((s) => ({ recent: [...s.recent.filter((r) => r.id !== doc.id), doc] })),
+      linkRecent: (savedId) => set((s) => ({ recent: addRecent(s.recent, { id: newId('r'), savedId, closedAt: Date.now() }) })),
       removeRecent: (id) => set((s) => ({ recent: s.recent.filter((r) => r.id !== id) })),
       updateArtist: (name, patch) => set((s) => ({ artists: { ...s.artists, [name]: { ...s.artists[name], ...patch } } })),
       renameArtist: (from, to) => set((s) => renamedArtist(s, from, to)),
@@ -422,13 +458,13 @@ export const useLibrary = create<LibraryState>()(
         }
         if (version < 12) {
           s.docs = s.docs?.map((d) => ({ ...d, doc: tidyDoc(d.doc) }))
-          s.recent = s.recent?.map((r) => ({ ...r, doc: tidyDoc(r.doc) }))
+          s.recent = s.recent?.map((r) => (r.doc ? { ...r, doc: tidyDoc(r.doc) } : r))
         }
         if (version < 13) {
           const tabOf = linkedTabs()
           const withId = (doc: Doc, docId: string): Doc => (doc.meta.docId ? doc : { ...doc, meta: { ...doc.meta, docId } })
           s.docs = s.docs?.map((d) => ({ ...d, doc: tidyDoc(withId(d.doc, tabOf.get(d.id) ?? newId('d'))) }))
-          s.recent = s.recent?.map((r) => ({ ...r, doc: tidyDoc(withId(r.doc, newId('d'))) }))
+          s.recent = s.recent?.map((r) => (r.doc ? { ...r, doc: tidyDoc(withId(r.doc, newId('d'))) } : r))
         }
         delete s.favoriteTemplates
         return s as LibraryState

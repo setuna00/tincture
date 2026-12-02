@@ -10,12 +10,14 @@ import {
   dispatchEvent,
   frameReader,
   generationPrice,
+  generationPriceParts,
   hasOpus,
-  imageIsOpusFree,
   maxSamplesForSize,
   naiModelId,
+  opusFreeMisses,
   parseSubscription,
   PRICE_TOO_LONG,
+  streamProgress,
   usageImages,
   usageIsLow,
   usagePercent,
@@ -24,6 +26,21 @@ import {
   type StreamHandlers,
 } from './nai-api'
 import { naiComment } from './nai-write'
+
+describe('streamProgress', () => {
+  it.each([['k_dpmpp_sde', 30], ['k_dpmpp_2s_ancestral', 30], ['k_euler', 15]] as const)('按每张图的有效步数计算 %s 的批次进度', (sampler, steps) => {
+    const g = { sampler, steps }
+    expect(streamProgress(g, 5, [0, 0, 0], [true, false, false])).toBe(1 / 3)
+    expect(streamProgress(g, 5, [100, 10, 3], [false, false, false])).toBe(0.5)
+    expect(streamProgress(g, 5, [0, 10, 3], [true, false, false])).toBe(0.5)
+    expect(streamProgress(g, 5, [0, 10, 3], [true, true, true])).toBe(1)
+  })
+  it.each([1, 10])('没有可显示的中间步时按已完成张数计算（%i 步）', (steps) => {
+    const g = { sampler: 'k_dpmpp_sde', steps }
+    expect(streamProgress(g, 5, [10, 10], [false, false])).toBe(0)
+    expect(streamProgress(g, 5, [10, 10], [false, true])).toBe(0.5)
+  })
+})
 
 const settings = (p: Partial<DocSettings> = {}, gen: Partial<DocSettings['gen']> = {}): DocSettings => {
   const d = defaultSettings()
@@ -84,8 +101,16 @@ describe('价格（照 NAI 的 checkStableDiffusionPrice，未登录实测的数
     expect(generationPrice(settings(), 1, opus({ active: false }))).toBe(26)
   })
   it('免费条件、张数上限', () => {
-    expect(imageIsOpusFree({ width: 1024, height: 1024, steps: 28 })).toBe(true)
-    expect(imageIsOpusFree({ width: 1024, height: 1088, steps: 28 })).toBe(false)
+    const img = { width: 1024, height: 1024, steps: 28, v5: true, account: opus() }
+    expect(opusFreeMisses(img)).toEqual([])
+    expect(opusFreeMisses({ ...img, height: 1088, steps: 29, noOpusFree: true })).toEqual(['size', 'steps', 'precise_reference'])
+    expect(opusFreeMisses({ ...img, account: null })).toEqual(['account_unknown'])
+    expect(opusFreeMisses({ ...img, account: opus({ tier: 2 }) })).toEqual(['no_opus'])
+    const spent = opus({ usage: { percent: 0, purchasedPercent: 0, timeUntilNextPercent: 0, isNegative: true } })
+    expect(opusFreeMisses({ ...img, account: spent })).toEqual(['opus_usage'])
+    expect(opusFreeMisses({ ...img, v5: false, account: spent })).toEqual([])
+    expect(generationPriceParts(settings({}, { steps: 29 }), 1, opus()).misses).toEqual(['steps'])
+    expect(generationPriceParts(settings(), 2, opus())).toMatchObject({ gen: 26, misses: [] })
     expect(maxSamplesForSize(832, 1216)).toBe(4)
     expect(maxSamplesForSize(512, 768)).toBe(6)
     expect(maxSamplesForSize(640, 640)).toBe(6)

@@ -1,3 +1,6 @@
+import { treeLabel } from '@/lib/tree-label'
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { ArrowDataTransferHorizontalIcon, Refresh01Icon, SparklesIcon } from '@hugeicons/core-free-icons'
@@ -12,10 +15,12 @@ import { useActions, useDocStore } from '@/store/context'
 import { findChip, findSection } from '@/store/doc'
 import { useLibrary, variantBase } from '@/store/library'
 import { useLists } from '@/store/lists'
+import { NSFW_MAX_LEVEL, usePrefs } from '@/store/prefs'
 import { siblingIndex } from '@/lib/lists'
 import { useUi } from '@/store/ui'
 import type { Chip, Doc } from '@/types'
 import { ChipFace, chipAttrs } from './chip-face'
+import { recInsertionIndex } from './rec-insertion'
 
 const COMMON = 15
 const FRESH = 15
@@ -67,6 +72,7 @@ function remember(key: string, list: Recommendation[]) {
   cache.delete(key)
   cache.set(key, list)
   if (cache.size > 60) cache.delete(cache.keys().next().value!)
+  return list
 }
 
 type Swap = { chipId: string; from: string; to: string }
@@ -83,7 +89,7 @@ interface RecContext {
 const isOfficial = (t: string) => !!lookupTag(t)
 const seedable = (c: Chip) => !c.disabled && c.weight > 0 && c.type !== 'text' && c.type !== 'textrender' && c.type !== 'year'
 
-function recContext(doc: Doc, sectionId: string, chipId: string | null, variants: Record<string, string[]>): RecContext | null {
+function recContext(doc: Doc, sectionId: string, chipId: string | null, variants: Record<string, string[]>, maxLevel: number): RecContext | null {
   const f = findSection(doc, sectionId)
   if (!f) return null
   const base = (t: string) => variantBase(t, variants, isOfficial) ?? aliasOf(t) ?? t
@@ -93,7 +99,7 @@ function recContext(doc: Doc, sectionId: string, chipId: string | null, variants
   const owner = box.kind === 'char' && box.field === 'prompt' ? doc.characters.find((c) => c.id === box.charId) : undefined
   const auto = owner ? genderTags(owner) : []
   for (const t of auto) exclude.add(t)
-  const opts: RecommendOptions = { negative: f.box.field === 'uc', character: f.box.kind === 'char', ...(auto.length ? { context: auto } : {}) }
+  const opts: RecommendOptions = { maxLevel, negative: f.box.field === 'uc', character: f.box.kind === 'char', ...(auto.length ? { context: auto } : {}) }
   const all = f.section.chips.filter(seedable).map((c) => ({ name: base(c.text), weight: Math.min(2, c.weight) }))
   const chip = chipId ? f.section.chips.find((c) => c.id === chipId) : undefined
   const to = chip && (chip.type === 'tag' || chip.type === 'interaction') && !variantBase(chip.text, variants, isOfficial) ? aliasOf(chip.text) : undefined
@@ -112,7 +118,15 @@ function recContext(doc: Doc, sectionId: string, chipId: string | null, variants
   return { seeds: all, exclude: [...exclude], opts, chipId: null, label: f.section.name, swap }
 }
 
-export function SectionRecs({ sectionId, closing = false }: { sectionId: string; closing?: boolean }) {
+type SectionRecsProps = { sectionId: string; closing?: boolean }
+
+export function SectionRecs(props: SectionRecsProps) {
+  const maxLevel = NSFW_MAX_LEVEL[usePrefs((s) => s.nsfw)]
+  return <RecommendationGroups key={maxLevel} maxLevel={maxLevel} {...props} />
+}
+
+function RecommendationGroups({ sectionId, closing = false, maxLevel }: SectionRecsProps & { maxLevel: number }) {
+  useTranslation()
   const store = useDocStore()
   const actions = useActions()
   const variants = useLibrary((s) => s.variants)
@@ -121,7 +135,7 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
   if (!closing && frozen !== live) setFrozen(live)
   const selectedChip = closing ? frozen : live
   const [opened, setOpened] = useState(false)
-  const baseKey = useStore(store, (s) => JSON.stringify(recContext(s.doc, sectionId, selectedChip, variants)))
+  const baseKey = useStore(store, (s) => JSON.stringify(recContext(s.doc, sectionId, selectedChip, variants, maxLevel)))
   const lists = useLists((s) => s.lists)
   const siblings = useMemo(() => siblingIndex(lists, listOfficial), [lists])
   const base = useMemo(() => JSON.parse(baseKey) as RecContext | null, [baseKey])
@@ -147,12 +161,14 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
     let alive = true
     const timer = setTimeout(
       () =>
-        recommendTags(ctx.seeds, ctx.exclude, COMMON, ctx.opts).then((list) => {
-          remember(key, list)
-          if (!alive) return
-          setRecs({ key, list })
-          warm.current = true
-        }),
+        recommendTags(ctx.seeds, ctx.exclude, COMMON, ctx.opts)
+          .then((list) => remember(key, list))
+          .catch(() => [])
+          .then((list) => {
+            if (!alive) return
+            setRecs({ key, list })
+            warm.current = true
+          }),
       warm.current ? 60 : 0,
     )
     return () => {
@@ -173,9 +189,9 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
     const timer = setTimeout(
       () =>
         recommendTags(base.seeds, base.exclude, FRESH_ASK, { ...base.opts, fresh: true })
+          .then((list) => remember(freshKey, list))
           .catch(() => [])
           .then((list) => {
-            remember(freshKey, list)
             if (alive) done(list)
           }),
       freshWarm.current ? 60 : 0,
@@ -203,10 +219,14 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
   const settled = batch ? cur?.key === curKey : recs?.key === key && fresh?.key === freshKey
   const nextPrev = useMemo(() => (settled ? [...(batch?.prev ?? []), ...shown.map((i) => i.rec.name)] : null), [settled, batch, shown])
   const nextKey = nextPrev && groupKey(nextPrev)
-  const noNext = !!nextKey && next?.key === nextKey && !next.items.length
+  const noNext = !!nextKey && (nextKey === curKey || (next?.key === nextKey && !next.items.length))
 
   useEffect(() => {
-    if (!batch || !curKey || !base?.seeds.length || cur?.key === curKey) return
+    if (!batch || !curKey || !base?.seeds.length) return
+    if (cur?.key === curKey) {
+      if (cur.round !== batch.round) setCur({ ...cur, round: batch.round })
+      return
+    }
     let alive = true
     const round = batch.round
     const timer = setTimeout(() => void loadGroup(base, batch.prev).then((items) => alive && setCur({ key: curKey, round, items })), cur?.round === round ? 60 : 0)
@@ -214,7 +234,7 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
       alive = false
       clearTimeout(timer)
     }
-  }, [curKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [curKey, batch?.round]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!nextKey || !nextPrev || !base?.seeds.length || next?.key === nextKey) return
@@ -228,6 +248,10 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
   const ready = !batch || cur?.round === batch.round
   useEffect(() => {
     if (!anim || (anim !== 'in' && !ready)) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setAnim(null)
+      return
+    }
     const t = setTimeout(() => setAnim(anim === 'in' ? null : 'in'), anim === 'in' ? IN_MS : OUT_MS)
     return () => clearTimeout(t)
   }, [anim, ready])
@@ -264,9 +288,8 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
     let index: number | undefined
     if (ctx.chipId) {
       const chips = findSection(store.getState().doc, sectionId)?.section.chips ?? []
-      const prev = lastAdded.current?.anchor === ctx.chipId ? lastAdded.current.id : ctx.chipId
-      const at = chips.findIndex((c) => c.id === prev)
-      index = at >= 0 ? at + 1 : undefined
+      const remembered = lastAdded.current?.anchor === ctx.chipId ? lastAdded.current.id : undefined
+      index = recInsertionIndex(chips, ctx.chipId, remembered)
       lastAdded.current = { anchor: ctx.chipId, id: chip.id }
     }
     actions.addChips(sectionId, [chip], index)
@@ -302,19 +325,18 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
         <Icon icon={SparklesIcon} size={14} className="section-recs-icon" />
         {byTag ? (
           <span className="min-w-0 truncate" data-testid="section-recs-title">
-            与 <b>{ctx.label}</b> 搭配
-          </span>
+            {tr('editor.sectionRecs.duplicateOf')}<b>{ctx.label}</b>{tr('editor.sectionRecs.pairings')}</span>
         ) : (
           <span className="min-w-0 truncate" data-testid="section-recs-title">
-            补充推荐<span className="text-ink-2"> · 基于本区块{seeds ? ` ${seeds} 个 tag` : ''}</span>
+            {tr('editor.sectionRecs.recommendations')}<span className="text-ink-2">{tr('editor.sectionRecs.basedOnThisBlock')}{seeds ? tr('editor.sectionRecs.tags', { count: seeds }) : ''}</span>
           </span>
         )}
         {seeds > 0 && !!recs?.list.length && <NextGroup disabled={noNext} onClick={nextGroup} />}
       </div>
       {!seeds ? (
-        <p className="section-recs-empty">区块中添加 tag 后显示推荐</p>
+        <p className="section-recs-empty">{tr('editor.sectionRecs.addTagsToThisBlockToSee')}</p>
       ) : recs && !recs.list.length ? (
-        <p className="section-recs-empty">暂无推荐</p>
+        <p className="section-recs-empty">{tr('editor.sectionRecs.noRecommendations')}</p>
       ) : (
         <div className="recs-list" style={boxH == null ? undefined : { height: boxH }} data-swapping={swapping ? '' : undefined} data-leaving={leaving ? '' : undefined}>
           <div ref={listRef} className="flex flex-wrap items-center gap-x-(--chip-gap-x) gap-y-(--chip-gap-y)">
@@ -327,6 +349,7 @@ export function SectionRecs({ sectionId, closing = false }: { sectionId: string;
 }
 
 function SwapRow({ swap, onSwap }: { swap: Swap | null; onSwap: (s: Swap) => void }) {
+  useTranslation()
   const [last, setLast] = useState(swap)
   if (swap && (swap.chipId !== last?.chipId || swap.to !== last.to || swap.from !== last.from)) setLast(swap)
   if (!last) return null
@@ -337,12 +360,11 @@ function SwapRow({ swap, onSwap }: { swap: Swap | null; onSwap: (s: Swap) => voi
         <div className="section-recs-head">
           <Icon icon={ArrowDataTransferHorizontalIcon} size={14} className="section-recs-icon" />
           <span className="min-w-0 truncate">
-            <b>{last.from}</b> 的正式写法
-          </span>
-          <span className="ml-auto shrink-0 text-ink-2">点击替换，权重不变</span>
+            <b>{last.from}</b>{tr('editor.sectionRecs.officialTag')}</span>
+          <span className="ml-auto shrink-0 text-ink-2">{tr('editor.sectionRecs.clickToReplaceWeightUnchanged')}</span>
         </div>
         <div className="flex">
-          <Tip label={`Danbooru 别名：${last.from} → ${last.to}`}>
+          <Tip label={tr('editor.sectionRecs.danbooruAlias', { v0: last.from, v1: last.to })}>
             <button
               type="button"
               className="chip rec-chip"
@@ -364,11 +386,11 @@ function SwapRow({ swap, onSwap }: { swap: Swap | null; onSwap: (s: Swap) => voi
 }
 
 function NextGroup({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  useTranslation()
   return (
-    <Tip label={disabled ? '暂无更多推荐' : undefined}>
+    <Tip label={disabled ? tr('editor.sectionRecs.noMoreRecommendations') : undefined}>
       <button type="button" className="recs-next" aria-disabled={disabled || undefined} onClick={onClick} data-testid="section-recs-next">
-        换一组
-        <Icon icon={Refresh01Icon} size={14} />
+        {tr('editor.sectionRecs.showAnotherSet')}<Icon icon={Refresh01Icon} size={14} />
       </button>
     </Tip>
   )
@@ -379,13 +401,14 @@ const NONE: RecItem[] = []
 const NO_FADE = Infinity
 
 const RecList = memo(function RecList({ items, onAdd, fadeFrom }: { items: RecItem[]; onAdd: (name: string) => void; fadeFrom: number }) {
+  useTranslation()
   return (
     <>
       {items.map(({ rec: r, fresh }, i) => {
         const tag = lookupTag(r.name)
         const chip: Chip = { id: r.name, text: r.name, type: tag?.category === 'artist' ? 'artist' : 'tag', weight: 1, disabled: false }
         return (
-          <Tip key={r.name} label={r.because.startsWith('同组') ? r.because : `推荐依据：${r.because}`}>
+          <Tip key={r.name} label={r.because.startsWith('同组') ? tr('editor.sectionRecs.sameGroupReason', { group: treeLabel(r.because.slice(3)) }) : tr('editor.sectionRecs.recommendedBasedOn', { v0: r.because })}>
             <button
               type="button"
               className="chip rec-chip"

@@ -1,7 +1,8 @@
 // Clipboard handling strips PNG text chunks; alpha metadata also avoids Latin-1 corruption of non-Latin text.
+import { t as tr } from '@/i18n'
 import { basePrompt, characterPrompt, exportString } from './nai'
 import { TEXT_START, TRANSPARENT, hintNumber } from './nai-image'
-import { effectiveNoise, mapQuality, mapUcPreset, modelCenter, modelInfo, qualityText, sourceString, ucText, varietySigma } from './nai-models'
+import { isV5FullMedium, effectiveNoise, mapQuality, mapUcPreset, modelCenter, modelInfo, qualityText, sourceString, ucText, varietySigma } from './nai-models'
 import type { Doc, DocSettings, GenParams } from '@/types'
 
 export const MEDIUM_FIXED = { steps: 14, sampler: 'k_euler_ancestral', ucPreset: 'heavy' } as const
@@ -9,7 +10,7 @@ export const MEDIUM_FIXED = { steps: 14, sampler: 'k_euler_ancestral', ucPreset:
 /** NovelAI Medium applies only to V5 Full and fixes steps/sampler/UC while disabling rescale. */
 export function effectiveSettings(s: DocSettings): DocSettings {
   const info = modelInfo(s.model)
-  const medium = s.model === 'v5-full' && s.effort === 'medium'
+  const medium = isV5FullMedium(s)
   const effort = s.model === 'v5-full' ? s.effort : 'high'
   const qualityTags = mapQuality(s.qualityTags, s.model)
   const ucPreset = medium ? MEDIUM_FIXED.ucPreset : mapUcPreset(s.ucPreset, s.model)
@@ -24,8 +25,8 @@ export function effectiveSettings(s: DocSettings): DocSettings {
   return { ...s, effort, qualityTags, ucPreset, transparent, gen }
 }
 
-/** NovelAI appends transparency then quality before Text:, and adds the Furry prefix last; settings must be effective. */
-export function composePrompt(prompt: string, s: DocSettings): string {
+/** NovelAI inserts transparency and quality before Text:. Pass effective settings. */
+export function promptWithQuality(prompt: string, s: DocSettings): string {
   const q = qualityText(s.model, s.qualityTags)
   const suffix = s.transparent ? (q ? `${TRANSPARENT}, ${q}` : TRANSPARENT) : q
   let out = prompt
@@ -35,7 +36,12 @@ export function composePrompt(prompt: string, s: DocSettings): string {
     const tail = m ? out.slice(m.index) : ''
     out = (head ? `${head}, ${suffix}` : suffix) + tail
   }
-  if (s.mode === 'furry' && !out.startsWith('fur dataset') && !out.startsWith('background dataset')) out = `fur dataset, ${out}`
+  return out
+}
+
+export function composePrompt(prompt: string, s: DocSettings): string {
+  const out = promptWithQuality(prompt, s)
+  if (s.mode === 'furry' && !out.startsWith('fur dataset') && !out.startsWith('background dataset')) return `fur dataset, ${out}`
   return out
 }
 
@@ -54,8 +60,9 @@ export function naiComment(doc: Doc) {
   const s = effectiveSettings(doc.settings)
   const info = modelInfo(s.model)
   const g: GenParams = s.gen
-  const withQuality = composePrompt(basePrompt(doc), { ...s, mode: 'anime' })
-  const prompt = composePrompt(basePrompt(doc), s)
+  const base = basePrompt(doc)
+  const withQuality = promptWithQuality(base, s)
+  const prompt = composePrompt(base, s)
   const uc = composeUc(exportString(doc.base.uc), s, withQuality)
   const chars = doc.characters.filter((c) => c.enabled)
   const centers = (c: Doc['characters'][number]) => [modelCenter(s.model, c.center)]
@@ -168,7 +175,7 @@ function drawCard(g: CanvasRenderingContext2D, w: number, h: number, doc: Doc) {
   g.fillStyle = INK
   g.font = `600 ${30 * u}px ${FONT}`
   g.textBaseline = 'top'
-  let title = doc.meta.title.trim() || '未命名'
+  let title = doc.meta.title.trim() || tr('common.untitled')
   while (title.length > 1 && g.measureText(title).width > w - pad * 2) title = title.slice(0, -2) + '…'
   g.fillText(title, pad, pad)
 
@@ -195,7 +202,7 @@ function drawCard(g: CanvasRenderingContext2D, w: number, h: number, doc: Doc) {
   }
   const sampler = s.gen.sampler === 'k_euler_ancestral' ? 'Euler a' : s.gen.sampler.replace(/^k_/, '')
   const lines = [`${s.gen.width}×${s.gen.height} · ${s.gen.steps} steps · ${sampler}`]
-  if (chars.length) lines.unshift(`${chars.length} 个角色 · ${s.useCoords ? 'Custom' : "AI's Choice"}`)
+  if (chars.length) lines.unshift(tr('gen.image.characterCount', { count: chars.length, v0: chars.length, v1: s.useCoords ? 'Custom' : "AI's Choice" }))
   g.fillStyle = INK_2
   g.textBaseline = 'alphabetic'
   lines.forEach((line, i) => {
@@ -211,11 +218,11 @@ export async function naiImageBlob(doc: Doc): Promise<Blob> {
   canvas.width = width
   canvas.height = height
   const g = canvas.getContext('2d', { willReadFrequently: true })
-  if (!g) throw new Error('canvas 2d 不可用')
+  if (!g) throw new Error(tr('gen.image.canvasUnavailable'))
   await document.fonts?.ready
   drawCard(g, width, height, doc)
   const img = g.getImageData(0, 0, width, height)
   writeStealthAlpha(img.data, width, height, payload)
   g.putImageData(img, 0, 0)
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob 失败'))), 'image/png'))
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tr('gen.image.blobFailed')))), 'image/png'))
 }

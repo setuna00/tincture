@@ -112,6 +112,7 @@ export async function seedStacks(page) {
         await imageStore.put(rec, blob)
         ids[key] = rec.id
       }
+      const latest = new Map()
       for (const d of [...DOCS].reverse()) {
         for (const [n, count, text] of d.versions) {
           t += 9 * 60_000
@@ -123,6 +124,7 @@ export async function seedStacks(page) {
           doc.base.prompt[0].chips = chips(text)
           if (d.tpl) doc.base.prompt.push({ ...doc.base.prompt[0], id: `s_tpl_${n}`, name: '画风', chips: chips(d.tpl.chips), ...(d.tpl.id ? { templateId: d.tpl.id } : {}), ...(d.tpl.edited ? { templateEdited: true } : {}) })
           doc.base.uc[0].chips = chips('lowres, bad anatomy, blurry')
+          latest.set(d.tab, doc)
           const batch = `b_${d.tab}_${n}`
           for (let k = 0; k < count; k++) {
             const id = `img_${String(++seq).padStart(4, '0')}`
@@ -147,6 +149,8 @@ export async function seedStacks(page) {
         const blob = await draw(832, 1216, 40 + k * 60, '导入', 500 + k)
         await put({ key: `imported:${p}:${k}`, id: `img_${String(++seq).padStart(4, '0')}`, tabId: 'imported', batch: `b_imp_${k}`, index: 0, createdAt: t, seed: 0, width: 832, height: 1216, model: 'nai-diffusion-4-5-full', mime: blob.type, size: blob.size, doc }, blob)
       }
+      // 按文档 lists only documents that still exist: keep each seeded document in 我的文档 (its newest version, same docId).
+      for (const [docId, doc] of latest) useLibrary.getState().saveDoc({ ...doc, meta: { ...doc.meta, docId } })
       await settleWrites()
       await fetch('/api/test/reopen', { method: 'POST' })
       const { useMarks } = await window.__peImport('/src/store/gallery-marks.ts')

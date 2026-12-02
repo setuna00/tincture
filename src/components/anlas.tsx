@@ -13,9 +13,11 @@ export function AnlasIcon({ className }: { className?: string }) {
 
 const fmtAnlas = (n: number) => n.toLocaleString('en-US')
 
+export const anlasLabel = (n: number) => `${fmtAnlas(n)} Anlas`
+
 export function Anlas({ n, className, testId }: { n: number; className?: string; testId?: string }) {
   return (
-    <span className={cn('inline-flex h-4 items-center gap-[3px] text-[12px] leading-4 font-medium tracking-normal whitespace-nowrap tabular-nums', className)} aria-label={`${fmtAnlas(n)} Anlas`} data-testid={testId}>
+    <span className={cn('inline-flex h-4 items-center gap-[3px] text-[12px] leading-4 font-medium tracking-normal whitespace-nowrap tabular-nums', className)} aria-label={anlasLabel(n)} data-testid={testId}>
       <span aria-hidden>{fmtAnlas(n)}</span>
       <AnlasIcon />
     </span>

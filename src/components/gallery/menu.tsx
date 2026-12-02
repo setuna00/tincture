@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import { ArrowUpRight01Icon, Copy01Icon, Delete02Icon, Download04Icon, FolderAddIcon, FolderRemoveIcon, Layers01Icon, LayoutTwoColumnIcon, PencilEdit02Icon, RestoreBinIcon, StarIcon } from '@hugeicons/core-free-icons'
 import { useAfterMenu, type AfterMenu } from '@/components/after-menu'
@@ -17,7 +19,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { copyImage, downloadImage, SAVE_LABEL } from '@/components/gen/image-io'
+import { copyImage, downloadImage, saveLabel } from '@/components/gen/image-io'
 import { SORT_DEFAULT_DIR, type Entry, type SortBy, type SortDir } from '@/lib/gallery-stacks'
 import { openImage, purgeImages, removeFromDir, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks } from '@/store/gallery'
 import type { GenImage } from '@/store/gen'
@@ -28,6 +30,7 @@ import { DIR_LABEL, enterStack, openSide, selectedStack, SORT_LABEL, useGalleryN
 const T = 'text-[13px]'
 
 export function GalleryMenu({ all, entries, children }: { all: GenImage[]; entries: Entry[]; children: ReactNode }) {
+  useTranslation()
   const menu = useAfterMenu()
   return (
     <ContextMenu>
@@ -45,6 +48,7 @@ export function GalleryMenu({ all, entries, children }: { all: GenImage[]; entri
 }
 
 function Items({ all, entries, later }: { all: GenImage[]; entries: Entry[]; later: AfterMenu['later'] }) {
+  useTranslation()
   const menu = useGalleryUi((s) => s.menu)
   const selected = useGalleryUi((s) => s.selected)
   const fav = useMarks((s) => s.fav)
@@ -60,95 +64,77 @@ function Items({ all, entries, later }: { all: GenImage[]; entries: Entry[]; lat
   if (ids.every((id) => id in trash))
     return (
       <>
-        {n > 1 && <ContextMenuLabel>{n} 张</ContextMenuLabel>}
+        {n > 1 && <ContextMenuLabel>{tr('gallery.menu.images', { v0: n, count: n })}</ContextMenuLabel>}
         <ContextMenuItem className={T} onSelect={() => restoreImages(ids)} data-testid="gallery-menu-restore">
-          <Icon icon={RestoreBinIcon} size={14} />
-          恢复
-        </ContextMenuItem>
+          <Icon icon={RestoreBinIcon} size={14} />{tr('gallery.menu.restore')}</ContextMenuItem>
         <ContextMenuItem className={T} variant="destructive" onSelect={() => void purgeImages(ids)} data-testid="gallery-menu-purge">
-          <Icon icon={Delete02Icon} size={14} />
-          永久删除
-          <ContextMenuShortcut>Del</ContextMenuShortcut>
+          <Icon icon={Delete02Icon} size={14} />{tr('gallery.menu.permanentlyDelete')}<ContextMenuShortcut>Del</ContextMenuShortcut>
         </ContextMenuItem>
       </>
     )
   const stack = selectedStack(entries, ids)
   const allFav = ids.every((id) => fav[id])
   const dir = scope.startsWith('dir:') ? dirs.find((d) => d.id === scope.slice(4)) : undefined
-  const head = stack ? `${namer.stack(stack.items, stack.cover)} · ${n} 张` : n > 1 ? `${n} 张` : null
+  const head = stack ? tr('gallery.menu.images2', { v0: namer.stack(stack.items, stack.cover), v1: n, count: n }) : n > 1 ? tr('gallery.menu.images', { v0: n, count: n }) : null
   return (
     <>
       {head && <ContextMenuLabel data-testid="gallery-menu-head">{head}</ContextMenuLabel>}
       {stack && (
         <ContextMenuItem className={T} onSelect={() => enterStack(stack.key)} data-testid="gallery-menu-enter">
-          <Icon icon={Layers01Icon} size={14} />
-          查看全部 {n} 张
-          <ContextMenuShortcut>↵</ContextMenuShortcut>
+          <Icon icon={Layers01Icon} size={14} />{tr('gallery.menu.viewAllImages', { v0: n, count: n })}<ContextMenuShortcut>↵</ContextMenuShortcut>
         </ContextMenuItem>
       )}
       {(stack || one) && (
         <ContextMenuItem className={T} onSelect={() => void openImage(stack ? stack.cover : one!)} data-testid="gallery-menu-open">
-          <Icon icon={ArrowUpRight01Icon} size={14} />
-          打开
-        </ContextMenuItem>
+          <Icon icon={ArrowUpRight01Icon} size={14} />{tr('gallery.menu.open')}</ContextMenuItem>
       )}
       <ContextMenuItem className={T} onSelect={() => toggleFav(ids)} data-testid="gallery-menu-fav">
         <Icon icon={StarIcon} size={14} className={allFav ? 'fav-on' : undefined} />
-        {allFav ? '取消收藏' : '收藏'}
+        {allFav ? tr('gallery.menu.removeFromFavorites') : tr('gallery.menu.favorite')}
         <ContextMenuShortcut>F</ContextMenuShortcut>
       </ContextMenuItem>
       {(stack || one) && (
         <ContextMenuItem className={T} onSelect={() => later(() => useGalleryUi.getState().set({ renamingName: true }))} data-testid="gallery-menu-rename">
-          <Icon icon={PencilEdit02Icon} size={14} />
-          重命名
-          <ContextMenuShortcut>F2</ContextMenuShortcut>
+          <Icon icon={PencilEdit02Icon} size={14} />{tr('gallery.menu.rename')}<ContextMenuShortcut>F2</ContextMenuShortcut>
         </ContextMenuItem>
       )}
       {one && (
         <>
           <ContextMenuItem className={T} disabled={one.missing} onSelect={() => void copyImage(one)} data-testid="gallery-menu-copy">
-            <Icon icon={Copy01Icon} size={14} />
-            复制图片
-          </ContextMenuItem>
+            <Icon icon={Copy01Icon} size={14} />{tr('gallery.menu.copyImage')}</ContextMenuItem>
           <ContextMenuItem className={T} disabled={one.missing} onSelect={() => void downloadImage(one)} data-testid="gallery-menu-download">
             <Icon icon={Download04Icon} size={14} />
-            {SAVE_LABEL}
+            {saveLabel()}
           </ContextMenuItem>
         </>
       )}
       {!stack && n > 1 && (
         <ContextMenuItem className={T} onSelect={() => openSide(ids)} data-testid="gallery-menu-side">
-          <Icon icon={LayoutTwoColumnIcon} size={14} />
-          并排看
-          <ContextMenuShortcut>Shift+空格</ContextMenuShortcut>
+          <Icon icon={LayoutTwoColumnIcon} size={14} />{tr('gallery.menu.viewSideBySide')}<ContextMenuShortcut>{tr('gallery.menu.shiftSpace')}</ContextMenuShortcut>
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
       <ContextMenuSub>
         <ContextMenuSubTrigger className={T} data-testid="gallery-menu-dirs">
-          <Icon icon={FolderAddIcon} size={14} />
-          加入合集
-        </ContextMenuSubTrigger>
+          <Icon icon={FolderAddIcon} size={14} />{tr('gallery.menu.addToCollection')}</ContextMenuSubTrigger>
         <ContextMenuSubContent className="max-h-80 w-48 overflow-y-auto" data-testid="gallery-menu-dirs-sub">
           <DirChoices ids={ids} Item={ContextMenuItem} Check={ContextMenuCheckboxItem} Separator={ContextMenuSeparator} later={later} />
         </ContextMenuSubContent>
       </ContextMenuSub>
       {dir && (
         <ContextMenuItem className={T} onSelect={() => removeFromDir(dir.id, ids)} data-testid="gallery-menu-dir-remove">
-          <Icon icon={FolderRemoveIcon} size={14} />从「{dir.name}」中移除
-        </ContextMenuItem>
+          <Icon icon={FolderRemoveIcon} size={14} />{tr('gallery.menu.removeFrom', { v0: dir.name })}</ContextMenuItem>
       )}
       <ContextMenuSeparator />
       <ContextMenuItem className={T} variant="destructive" onSelect={() => void trashImages(ids)} data-testid="gallery-menu-trash">
-        <Icon icon={Delete02Icon} size={14} />
-        移至回收站
-        <ContextMenuShortcut>Del</ContextMenuShortcut>
+        <Icon icon={Delete02Icon} size={14} />{tr('gallery.menu.moveToTrash')}<ContextMenuShortcut>Del</ContextMenuShortcut>
       </ContextMenuItem>
     </>
   )
 }
 
 function BlankItems({ entries }: { entries: Entry[] }) {
+  useTranslation()
   const stack = usePrefs((s) => s.galleryStack)
   const near = usePrefs((s) => s.galleryNear)
   const by = usePrefs((s) => s.gallerySortBy)
@@ -156,17 +142,11 @@ function BlankItems({ entries }: { entries: Entry[] }) {
   const set = usePrefs((s) => s.set)
   return (
     <>
-      <ContextMenuCheckboxItem className={T} checked={stack} onCheckedChange={(v) => set({ galleryStack: !!v })} onSelect={(e) => e.preventDefault()} data-testid="gallery-menu-stack">
-        叠放图片
-      </ContextMenuCheckboxItem>
-      <ContextMenuCheckboxItem className={T} checked={stack && near} disabled={!stack} onCheckedChange={(v) => set({ galleryNear: !!v })} onSelect={(e) => e.preventDefault()} data-testid="gallery-menu-near">
-        包含相近版本
-      </ContextMenuCheckboxItem>
+      <ContextMenuCheckboxItem className={T} checked={stack} onCheckedChange={(v) => set({ galleryStack: !!v })} onSelect={(e) => e.preventDefault()} data-testid="gallery-menu-stack">{tr('gallery.menu.stackImages')}</ContextMenuCheckboxItem>
+      <ContextMenuCheckboxItem className={T} checked={stack && near} disabled={!stack} onCheckedChange={(v) => set({ galleryNear: !!v })} onSelect={(e) => e.preventDefault()} data-testid="gallery-menu-near">{tr('gallery.menu.includeSimilarVersions')}</ContextMenuCheckboxItem>
       <ContextMenuSeparator />
       <ContextMenuSub>
-        <ContextMenuSubTrigger className={T} data-testid="gallery-menu-sort">
-          排序
-        </ContextMenuSubTrigger>
+        <ContextMenuSubTrigger className={T} data-testid="gallery-menu-sort">{tr('gallery.menu.sort')}</ContextMenuSubTrigger>
         <ContextMenuSubContent className="w-36" data-testid="gallery-menu-sort-sub">
           <ContextMenuRadioGroup value={by} onValueChange={(v) => set({ gallerySortBy: v as SortBy, gallerySortDir: SORT_DEFAULT_DIR[v as SortBy] })}>
             {(['time', 'name', 'tags'] as const).map((k) => (
@@ -191,9 +171,7 @@ function BlankItems({ entries }: { entries: Entry[] }) {
         disabled={!entries.length}
         onSelect={() => useGalleryUi.getState().set({ selected: entries.flatMap((e) => (e.kind === 'one' ? [e.img.id] : e.stack.items.map((x) => x.id))) })}
         data-testid="gallery-menu-all"
-      >
-        全选
-        <ContextMenuShortcut>Ctrl+A</ContextMenuShortcut>
+      >{tr('gallery.menu.selectAll')}<ContextMenuShortcut>Ctrl+A</ContextMenuShortcut>
       </ContextMenuItem>
     </>
   )

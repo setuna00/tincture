@@ -1,8 +1,11 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { createContext, useContext, useDeferredValue, useMemo } from 'react'
+import { OVERLAY_SELECTOR } from '@/lib/overlay'
 import { emptyQuery, facetActive, matchQuery, parseQuery, passFacet, type FacetKey, type Filters, type GalleryMarks } from '@/lib/gallery'
 import { adoptSource, buildEntries, chipsSig, dirImages, seriesOf, sortEntries, templatesUsed, type Entry, type GalleryDir, type SortBy, type SortDir, type StackMode } from '@/lib/gallery-stacks'
-import { factsFor, IMPORTED, useGallery, useGalleryUi, useMarks, type Scope } from '@/store/gallery'
-import { makeNamer, useDocTitles, type Namer } from '@/store/gallery-names'
+import { emptyGallerySelection, factsFor, IMPORTED, useGallery, useGalleryUi, useMarks, type Scope } from '@/store/gallery'
+import { makeNamer, useDocTitles, useLiveDocIds, type Namer } from '@/store/gallery-names'
 import type { GenImage } from '@/store/gen'
 import { useLibrary } from '@/store/library'
 import { usePrefs } from '@/store/prefs'
@@ -21,17 +24,17 @@ export function docGroups(images: readonly GenImage[], trash: GalleryMarks['tras
   for (const img of images) {
     if (img.id in trash) continue
     const g = by.get(img.tabId)
-    if (!g) by.set(img.tabId, { tabId: img.tabId, title: img.doc.meta.title.trim() || '未命名', count: 1, latest: img.createdAt })
+    if (!g) by.set(img.tabId, { tabId: img.tabId, title: img.doc.meta.title.trim() || tr('gallery.data.untitled'), count: 1, latest: img.createdAt })
     else {
       g.count++
       if (img.createdAt > g.latest) {
         g.latest = img.createdAt
-        g.title = img.doc.meta.title.trim() || '未命名'
+        g.title = img.doc.meta.title.trim() || tr('gallery.data.untitled')
       }
     }
   }
   const imp = by.get(IMPORTED)
-  if (imp) imp.title = '导入的图'
+  if (imp) imp.title = tr('gallery.data.importedImages')
   return [...by.values()].sort((a, b) => (a.tabId === IMPORTED ? 1 : b.tabId === IMPORTED ? -1 : b.latest - a.latest))
 }
 
@@ -49,10 +52,9 @@ export function useTemplateUse(images: readonly GenImage[] | null) {
     const sigs = new Map<string, string>()
     for (const t of sections) if (t.chips.length) sigs.set(chipsSig(t.chips), t.id)
     const sIds = new Set(sections.map((t) => t.id))
-    const cIds = new Set(chars.map((t) => t.id))
     const use = new Map<string, string[]>()
     for (const img of images ?? []) {
-      const ids = templatesUsed(img.doc, sigs, sIds, cIds)
+      const ids = templatesUsed(img.doc, sigs, sIds, chars)
       if (ids.length) use.set(img.id, ids)
     }
     const names = new Map<string, { name: string; kind: TplGroup['kind'] }>([
@@ -93,13 +95,13 @@ export function inScope(img: GenImage, scope: Scope, m: GalleryMarks, ctx: Scope
   return img.tabId === scope.slice(4)
 }
 
-export const SCOPE_LABEL = { all: '全部', fav: '收藏', trash: '回收站' } as const
+export const SCOPE_LABEL = { get all() { return tr('gallery.data.all') }, get fav() { return tr('gallery.data.favorites') }, get trash() { return tr('gallery.data.trash') } } as const
 
 export function scopeLabel(scope: Scope, groups: DocGroup[], dirs: readonly GalleryDir[], tpls: TplGroup[]): string {
   if (scope === 'all' || scope === 'fav' || scope === 'trash') return SCOPE_LABEL[scope]
   if (scope.startsWith('dir:')) return dirs.find((d) => d.id === scope.slice(4))?.name ?? ''
   if (scope.startsWith('tpl:')) return tpls.find((t) => t.id === scope.slice(4))?.name ?? ''
-  return groups.find((g) => g.tabId === scope.slice(4))?.title ?? '未命名'
+  return groups.find((g) => g.tabId === scope.slice(4))?.title ?? tr('gallery.data.untitled')
 }
 
 const filtersActive = (f: Filters) => facetActive(f.model) || facetActive(f.artist) || facetActive(f.character) || facetActive(f.tag)
@@ -115,20 +117,20 @@ export function passFilters(img: GenImage, filters: Filters, except?: FacetKey):
   return FACET_KEYS.every((k) => k === except || passFacet(facetValues(img, k), k === 'model' ? { ...filters.model, any: true } : filters[k]))
 }
 
-export const SORT_LABEL: Record<SortBy, string> = { time: '生成时间', name: '名称', tags: 'tag 数' }
+export const SORT_LABEL: Record<SortBy, string> = { get time() { return tr('gallery.data.generationTime') }, get name() { return tr('gallery.data.name') }, get tags() { return tr('gallery.data.tagCount') } }
 export const DIR_LABEL: Record<SortBy, [SortDir, string][]> = {
-  time: [
-    ['desc', '最新的在前'],
-    ['asc', '最早的在前'],
-  ],
-  name: [
+  get time(): [SortDir, string][] { return [
+    ['desc', tr('gallery.data.newestFirst')],
+    ['asc', tr('gallery.data.oldestFirst')],
+  ] },
+  get name(): [SortDir, string][] { return [
     ['asc', 'A → Z'],
     ['desc', 'Z → A'],
-  ],
-  tags: [
-    ['desc', 'tag 多的在前'],
-    ['asc', 'tag 少的在前'],
-  ],
+  ] },
+  get tags(): [SortDir, string][] { return [
+    ['desc', tr('gallery.data.mostTagsFirst')],
+    ['asc', tr('gallery.data.fewestTagsFirst')],
+  ] },
 }
 export const dirLabel = (by: SortBy, dir: SortDir) => DIR_LABEL[by].find(([d]) => d === dir)![1]
 
@@ -148,6 +150,7 @@ export function stackMode(stack: boolean, near: boolean): StackMode {
 }
 
 export function useGalleryView() {
+  const { i18n } = useTranslation()
   const raw = useGallery((s) => s.images)
   const images = useMemo(() => (raw ? adoptSource(raw) : raw), [raw])
   const fav = useMarks((s) => s.fav)
@@ -160,6 +163,7 @@ export function useGalleryView() {
   const sortBy = usePrefs((s) => s.gallerySortBy)
   const sortDir = usePrefs((s) => s.gallerySortDir)
   const titles = useDocTitles()
+  const live = useLiveDocIds()
   const stackNames = useMarks((s) => s.stackNames)
   const imageNames = useMarks((s) => s.imageNames)
   const namer = useMemo(() => makeNamer(titles, stackNames, imageNames), [titles, stackNames, imageNames])
@@ -183,15 +187,19 @@ export function useGalleryView() {
   const series = useMemo(() => seriesOf((images ?? []).filter((x) => !(x.id in trash)), IMPORTED), [images, trash])
   const order = useMemo(() => (list: readonly Entry[]) => sortEntries(list, sortBy, sortDir, (e) => entryName(namer, e), entryTags), [sortBy, sortDir, namer])
   const entries: Entry[] = useMemo(() => order(buildEntries(visible, mode, fav, series, IMPORTED, covers)), [visible, mode, fav, series, order, covers])
-  const groups = useMemo(() => docGroups(images ?? [], trash).map((g) => (g.tabId !== IMPORTED && titles.has(g.tabId) ? { ...g, title: titles.get(g.tabId)! } : g)), [images, trash, titles])
+  // 按文档 lists only documents that still exist; images of one closed without saving stay under 全部.
+  const groups = useMemo(
+    () => docGroups(images ?? [], trash).flatMap((g) => (g.tabId === IMPORTED ? [g] : live.has(g.tabId) ? [titles.has(g.tabId) ? { ...g, title: titles.get(g.tabId)! } : g] : [])),
+    [images, trash, titles, live, i18n.language],
+  )
   const tpls = useMemo(() => tplGroups(images ?? [], tplUse, names, trash), [images, tplUse, names, trash])
-  return { loaded: images !== null, all: images ?? [], scoped, searched, visible, entries, mode, groups, tpls, dirs, tplUse, namer, order, narrowed: !emptyQuery(parseQuery(query)) || filtersActive(filters) }
+  return { loaded: images !== null, all: images ?? [], scoped, searched, visible, entries, mode, groups, live, tpls, dirs, tplUse, namer, order, narrowed: !emptyQuery(parseQuery(query)) || filtersActive(filters) }
 }
 
 export const ROW_MIN = 120
 export const ROW_MAX = 360
 
-export const overlayOpen = () => !!document.querySelector('[role=dialog], [role=menu], [role=alertdialog], [data-slot=popover-content]')
+export const overlayOpen = () => !!document.querySelector(`${OVERLAY_SELECTOR}, [data-slot=popover-content]`)
 
 export function selectOne(id: string) {
   useGalleryUi.getState().set({ selected: [id], anchor: id, cursor: id })
@@ -202,7 +210,7 @@ export function selectIds(ids: readonly string[]) {
 }
 
 export function enterStack(key: string) {
-  useGalleryUi.getState().set({ inStack: key, selected: [], anchor: null, cursor: null })
+  useGalleryUi.getState().set({ inStack: key, ...emptyGallerySelection(), cursor: null })
 }
 
 export function openSide(ids: readonly string[]) {

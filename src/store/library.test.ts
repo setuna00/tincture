@@ -1,10 +1,42 @@
 import { describe, expect, it } from 'vitest'
 import { parsePrompt, toChip } from '@/lib/nai'
 import type { Doc } from '@/types'
+import { createDocStore } from './doc'
 import { useLibrary } from './library'
-import { blankDoc } from './sample'
+import { blankDoc, sampleDoc } from './sample'
 import { safeStorage } from './storage'
-import { isTabUnsaved, useTabs } from './tabs'
+import { getDocStore, isTabUnsaved, useTabs } from './tabs'
+
+describe('文档格式迁移：角色名', () => {
+  it('新文档手动命名为「角色 42」，保存并重开后保留', () => {
+    const store = createDocStore(blankDoc())
+    const character = store.getState().addCharacter('other')!
+    store.getState().updateCharacter(character, { name: '角色 42' })
+    const saved = useLibrary.getState().saveDoc(store.getState().doc)
+    const tabs = useTabs.getState()
+    const tab = tabs.newTab()
+    tabs.openInTab(tab, saved.doc, saved.id)
+    expect(getDocStore(tab).getState().doc.characters[0].name).toBe('角色 42')
+    expect(isTabUnsaved(tab)).toBe(false)
+  })
+
+  it('旧存档里没有性别字段的「角色 N」打开时清掉，再次命名后重开能保留', () => {
+    const old = sampleDoc()
+    old.characters[0].name = '角色 42'
+    delete (old.characters[0] as Partial<Doc['characters'][number]>).gender
+    old.characters[1].name = '角色 7'
+    const tabs = useTabs.getState()
+    const first = tabs.newTab()
+    tabs.openInTab(first, old)
+    const store = getDocStore(first)
+    expect(store.getState().doc.characters.map((c) => c.name)).toEqual(['', '角色 7', old.characters[2].name])
+    store.getState().updateCharacter(old.characters[0].id, { name: '角色 42' })
+    const saved = useLibrary.getState().saveDoc(store.getState().doc)
+    const tab = tabs.newTab()
+    tabs.openInTab(tab, saved.doc, saved.id)
+    expect(getDocStore(tab).getState().doc.characters[0].name).toBe('角色 42')
+  })
+})
 
 describe('library v10 → v11：我的文档、最近关闭补默认值', () => {
   it('老的「我的文档」缺后来加的设置（settings.nsfw）：打开不算未保存', async () => {
@@ -20,7 +52,7 @@ describe('library v10 → v11：我的文档、最近关闭补默认值', () => 
 
     const lib = useLibrary.getState()
     expect(lib.docs[0].doc.settings.nsfw).toBe(false)
-    expect(lib.recent[0].doc.settings.nsfw).toBe(false)
+    expect(lib.recent[0].doc!.settings.nsfw).toBe(false)
 
     const tabs = useTabs.getState()
     const tab = tabs.newTab()
@@ -47,7 +79,7 @@ describe('library v12 → v13：文档 id', () => {
     const lib = useLibrary.getState()
     expect(lib.docs[0].doc.meta.docId).toBe('t_open')
     expect(lib.docs[1].doc.meta.docId).toMatch(/^d_/)
-    expect(lib.recent[0].doc.meta.docId).toMatch(/^d_/)
-    expect(lib.recent[0].doc.meta.docId).not.toBe(lib.docs[1].doc.meta.docId)
+    expect(lib.recent[0].doc!.meta.docId).toMatch(/^d_/)
+    expect(lib.recent[0].doc!.meta.docId).not.toBe(lib.docs[1].doc.meta.docId)
   })
 })

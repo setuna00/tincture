@@ -248,19 +248,18 @@ function Kanban<T>(props: KanbanProps<T>) {
     [getItemValueProp],
   );
 
+  const columnOfItem = React.useMemo(() => {
+    const index = new Map<UniqueIdentifier, string>();
+    for (const [columnId, items] of Object.entries(value)) {
+      for (const item of items) index.set(getItemValue(item), columnId);
+    }
+    return index;
+  }, [value, getItemValue]);
+
   const getColumn = React.useCallback(
-    (targetId: UniqueIdentifier) => {
-      if (targetId in value) return targetId;
-
-      for (const [columnId, columnItems] of Object.entries(value)) {
-        if (columnItems.some((item) => getItemValue(item) === targetId)) {
-          return columnId;
-        }
-      }
-
-      return null;
-    },
-    [value, getItemValue],
+    (targetId: UniqueIdentifier) =>
+      targetId in value ? targetId : columnOfItem.get(targetId) ?? null,
+    [value, columnOfItem],
   );
 
   const collisionDetection: CollisionDetection = React.useCallback(
@@ -302,14 +301,13 @@ function Kanban<T>(props: KanbanProps<T>) {
       if (overId in value) {
         const containerItems = value[overId];
         if (containerItems && containerItems.length > 0) {
+          const columnId = String(overId);
           const closestItem = closestCenter({
             ...args,
             droppableContainers: args.droppableContainers.filter(
               (container) =>
                 container.id !== overId &&
-                containerItems.some(
-                  (item) => getItemValue(item) === container.id,
-                ),
+                columnOfItem.get(container.id) === columnId,
             ),
           });
 
@@ -322,7 +320,7 @@ function Kanban<T>(props: KanbanProps<T>) {
       lastOverIdRef.current = overId;
       return [{ id: overId }];
     },
-    [activeId, value, getItemValue, canDropColumn, isExtraSortable],
+    [activeId, value, columnOfItem, canDropColumn, isExtraSortable],
   );
 
   const onDragStart = React.useCallback(

@@ -1,10 +1,12 @@
-export type SettingsPageId = 'account' | 'gen' | 'defaults' | 'content' | 'ai' | 'library' | 'about'
+import { goToPage } from '@/lib/route'
+
+export type SettingsPageId = 'general' | 'account' | 'gen' | 'defaults' | 'content' | 'ai' | 'library' | 'advanced' | 'about'
 
 let pending: { page: SettingsPageId; target: string } | null = null
 
 export function openSettings(page: SettingsPageId, target = '') {
   pending = { page, target }
-  location.hash = '/settings'
+  goToPage('settings')
 }
 
 /** React StrictMode calls state initializers twice; consume the target in an effect, not during initialization. */

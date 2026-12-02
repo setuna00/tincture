@@ -1,12 +1,15 @@
+import { t as tr } from '@/i18n'
 import { characterLabel } from '@/lib/character-label'
 import type { BoxRef, Doc, QualityPreset, SectionColor, UcPreset } from '@/types'
 import { SECTION_COLORS } from '@/types'
 
+export const colorLabel = (color: SectionColor) => tr(`editor.colors.${color}`)
+
 export function boxLabel(doc: Doc, box: BoxRef): string {
-  const field = box.field === 'prompt' ? '正面' : '负面'
-  if (box.kind === 'base') return box.field === 'prompt' ? '正面 Prompt' : '负面 UC'
+  const field = box.field === 'prompt' ? tr('editor.labels.positive') : tr('storage.negative')
+  if (box.kind === 'base') return box.field === 'prompt' ? tr('editor.labels.positivePrompt') : tr('editor.labels.negativeUc')
   const c = doc.characters.find((c) => c.id === box.charId)
-  return `${c ? characterLabel(doc, c) : '角色'} · ${field}`
+  return `${c ? characterLabel(doc, c) : tr('settings.characters')} · ${field}`
 }
 
 export function sectionVars(color: SectionColor) {

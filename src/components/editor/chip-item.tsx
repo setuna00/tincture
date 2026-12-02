@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -16,6 +18,7 @@ import {
   ViewOffSlashIcon,
 } from '@hugeicons/core-free-icons'
 import { useSelectedLock } from './random-ops'
+import { MENU_WEIGHT_PRESETS } from '@/components/assistant/weight'
 import { useAfterMenu } from '@/components/after-menu'
 import { Icon } from '@/components/icon'
 import {
@@ -34,10 +37,10 @@ import {
 } from '@/components/ui/context-menu'
 import { KanbanItem } from '@/components/ui/kanban'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { chipLiteral, exportString, parsePrompt, toChip, WEIGHT_STEP, WEIGHT_STEP_COARSE } from '@/lib/nai'
+import { chipLiteral, exportString, WEIGHT_STEP, WEIGHT_STEP_COARSE } from '@/lib/nai'
 import { dupIndex } from '@/lib/nai-length'
 import { lookupTag, relatedTags } from '@/lib/tagdb'
-import { allBoxes, boxKey, findChip, findSection, sectionList, type DocActions } from '@/store/doc'
+import { allBoxes, boxKey, findChip, findSection, sectionList } from '@/store/doc'
 import { useActions, useDoc, useDocStore } from '@/store/context'
 import { useDnd } from '@/store/dnd'
 import { useUi } from '@/store/ui'
@@ -47,10 +50,10 @@ import { ChipFace, WeightSeg, chipAttrs, tagStatus } from './chip-face'
 import { targetsOf, useGroupOps, weighable } from './group-ops'
 import { AltChip, useGuesses } from './guesses'
 import { TagSuggest, useTagSuggest } from './tag-suggest'
-
-const WEIGHT_PRESETS = [1.5, 1.2, 1.1, 0.9, 0.8, 0.5, -1]
+import { replaceChipText } from './replace-chip'
 
 function DupMark({ places }: { places?: string }) {
+  useTranslation()
   const icon = <Icon icon={AlertCircleIcon} size={14} />
   return (
     <span className="chip-dup" data-on={places ? '' : undefined} aria-hidden={!places} data-testid="chip-dup">
@@ -60,8 +63,7 @@ function DupMark({ places }: { places?: string }) {
             <span className="grid place-items-center">{icon}</span>
           </TooltipTrigger>
           <TooltipContent side="top" data-testid="chip-dup-tip">
-            与 {places} 重复
-          </TooltipContent>
+            {tr('editor.chipItem.duplicateOf', { places })}</TooltipContent>
         </Tooltip>
       ) : (
         icon
@@ -71,6 +73,7 @@ function DupMark({ places }: { places?: string }) {
 }
 
 export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { chip: Chip; sectionId: string; locked?: boolean }) {
+  useTranslation()
   const actions = useActions()
   const [editW, setEditW] = useState<number | null>(null)
   const editing = editW !== null
@@ -109,9 +112,9 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
     const text = exportString([{ id: '', name: '', color: 'slate', muted: false, chips: [{ ...chip, disabled: false }] }])
     try {
       await navigator.clipboard.writeText(text)
-      toast.success(`已复制 ${text}`)
+      toast.success(tr('editor.chipItem.copied', { v0: text }))
     } catch {
-      toast.error('复制失败：无剪贴板权限')
+      toast.error(tr('common.clipboardDenied'))
     }
   }
 
@@ -132,6 +135,7 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
           data-ghost={ghost ? '' : undefined}
           data-dup={dup ? '' : undefined}
           data-locked={locked ? '' : undefined}
+          data-tag-chip=""
           data-testid="chip"
           style={editing ? { minWidth: editW } : undefined}
           onClick={(e) => {
@@ -172,15 +176,15 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
             ) : (
               <ChipFace chip={chip} />
             )}
-            {locked && (
-              <span className="chip-pin" aria-label="已锁定" data-testid="chip-pin">
-                <Icon icon={PinIcon} size={14} />
+            {locked !== undefined && (
+              <span className="chip-pin" data-on={locked ? '' : undefined} aria-label={locked ? tr('editor.chipItem.locked') : undefined} aria-hidden={!locked} data-testid={locked ? 'chip-pin' : undefined}>
+                <Icon icon={PinIcon} size={10} />
               </span>
             )}
             <button
               type="button"
               className="chip-x"
-              aria-label="删除"
+              aria-label={tr('common.delete')}
               tabIndex={-1}
               onMouseDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
@@ -208,41 +212,38 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
         <ContextMenuLabel className="truncate text-ink-3">{literal}</ContextMenuLabel>
         <ContextMenuItem onSelect={() => menu.later(startEdit)}>
           <Icon size={14} icon={PencilEdit02Icon} />
-          编辑
-          <ContextMenuShortcut>双击</ContextMenuShortcut>
+          {tr('editor.chipItem.edit')}<ContextMenuShortcut>{tr('editor.chipItem.doubleClick')}</ContextMenuShortcut>
         </ContextMenuItem>
         {!textBlock && (
           <ContextMenuSub>
             <ContextMenuSubTrigger>
               <Icon size={14} icon={ArrowUpDownIcon} />
-              权重
-              <span className="ml-auto font-mono text-[11px] text-ink-2">{chip.weight}</span>
+              {tr('editor.chipItem.weight')}<span className="ml-auto font-mono text-[11px] text-ink-2">{chip.weight}</span>
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="w-36">
               <ContextMenuItem onSelect={() => actions.setWeight([chip.id], 1)}>
-                重置为 1<ContextMenuShortcut>双击数字</ContextMenuShortcut>
+                {tr('editor.chipItem.resetTo1')}<ContextMenuShortcut>{tr('editor.chipItem.doubleClickTheNumber')}</ContextMenuShortcut>
               </ContextMenuItem>
               <ContextMenuSeparator />
-              {WEIGHT_PRESETS.map((w) => (
+              {MENU_WEIGHT_PRESETS.map((w) => (
                 <ContextMenuItem key={w} onSelect={() => actions.setWeight([chip.id], w)} className="font-mono">
                   {w}
                 </ContextMenuItem>
               ))}
               <ContextMenuSeparator />
-              <ContextMenuLabel className="font-normal text-ink-3">选中后滚轮 ±0.05 · Shift ±0.25</ContextMenuLabel>
+              <ContextMenuLabel className="font-normal text-ink-3">{tr('editor.chipItem.scrollWhenSelected005Shift0')}</ContextMenuLabel>
             </ContextMenuSubContent>
           </ContextMenuSub>
         )}
         <ContextMenuItem onSelect={() => actions.toggleDisabled([chip.id])}>
           <Icon size={14} icon={chip.disabled ? ViewIcon : ViewOffSlashIcon} />
-          {chip.disabled ? '启用' : '禁用（不导出）'}
+          {chip.disabled ? tr('editor.chipItem.enable') : tr('editor.chipItem.disableExcludeFromExport')}
         </ContextMenuItem>
         <LockMenu ids={[chip.id]} />
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <Icon size={14} icon={FolderExportIcon} />
-            移至
-          </ContextMenuSubTrigger>
+            {tr('editor.chipItem.moveTo')}</ContextMenuSubTrigger>
           <ContextMenuSubContent className="max-h-80 w-56 overflow-y-auto">
             <MoveTargets ids={[chip.id]} />
           </ContextMenuSubContent>
@@ -251,8 +252,7 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
           <ContextMenuSub>
             <ContextMenuSubTrigger>
               <Icon size={14} icon={HashtagIcon} />
-              互动前缀
-            </ContextMenuSubTrigger>
+              {tr('editor.chipItem.interactionPrefix')}</ContextMenuSubTrigger>
             <ContextMenuSubContent className="w-40">
               <ContextMenuRadioGroup
                 value={chip.type === 'interaction' ? (chip.interaction ?? 'mutual') : 'none'}
@@ -262,16 +262,13 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
                     : actions.updateChip(chip.id, { type: 'interaction', interaction: v as Interaction })
                 }
               >
-                <ContextMenuRadioItem value="none">无</ContextMenuRadioItem>
+                <ContextMenuRadioItem value="none">{tr('settings.none')}</ContextMenuRadioItem>
                 <ContextMenuRadioItem value="source">
-                  <span className="font-mono">source#</span> 主动
-                </ContextMenuRadioItem>
+                  <span className="font-mono">source#</span>{tr('editor.chipItem.active')}</ContextMenuRadioItem>
                 <ContextMenuRadioItem value="target">
-                  <span className="font-mono">target#</span> 被动
-                </ContextMenuRadioItem>
+                  <span className="font-mono">target#</span>{tr('editor.chipItem.passive')}</ContextMenuRadioItem>
                 <ContextMenuRadioItem value="mutual">
-                  <span className="font-mono">mutual#</span> 相互
-                </ContextMenuRadioItem>
+                  <span className="font-mono">mutual#</span>{tr('editor.chipItem.mutual')}</ContextMenuRadioItem>
               </ContextMenuRadioGroup>
             </ContextMenuSubContent>
           </ContextMenuSub>
@@ -279,8 +276,7 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={copy}>
           <Icon size={14} icon={Copy01Icon} />
-          复制
-        </ContextMenuItem>
+          {tr('common.copy')}</ContextMenuItem>
         {(chip.type === 'tag' || chip.type === 'artist' || chip.type === 'interaction') && (
           <ContextMenuItem
             onSelect={() =>
@@ -288,14 +284,12 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
             }
           >
             <Icon size={14} icon={LinkSquare02Icon} />
-            查看 wiki
-          </ContextMenuItem>
+            {tr('editor.chipItem.viewWiki')}</ContextMenuItem>
         )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={() => ops.remove([chip.id])}>
           <Icon size={14} icon={Delete02Icon} />
-          删除
-          <ContextMenuShortcut>Del</ContextMenuShortcut>
+          {tr('common.delete')}<ContextMenuShortcut>Del</ContextMenuShortcut>
         </ContextMenuItem>
         </ChipMenuBody>
       </ContextMenuContent>
@@ -304,11 +298,13 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
 })
 
 function ChipMenuBody({ chipId, children }: { chipId: string; children: React.ReactNode }) {
+  useTranslation()
   const group = useUi((s) => (s.selectedChipIds.length > 1 && s.selectedChipIds.includes(chipId) ? s.selectedChipIds : null))
   return group ? <GroupMenu ids={group} /> : children
 }
 
 function GroupMenu({ ids }: { ids: string[] }) {
+  useTranslation()
   const actions = useActions()
   const store = useDocStore()
   const ops = useGroupOps()
@@ -317,54 +313,50 @@ function GroupMenu({ ids }: { ids: string[] }) {
   return (
     <>
       <ContextMenuLabel className="text-ink-3" data-testid="chip-menu-group">
-        {ids.length} 个 tag
-      </ContextMenuLabel>
+        {ids.length}{tr('editor.chipItem.tags')}</ContextMenuLabel>
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <Icon size={14} icon={ArrowUpDownIcon} />
-          权重
-        </ContextMenuSubTrigger>
+          {tr('editor.chipItem.weight')}</ContextMenuSubTrigger>
         <ContextMenuSubContent className="w-40">
-          <ContextMenuItem onSelect={() => actions.setWeight(weights(), 1)}>全部重置为 1</ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.setWeight(weights(), 1)}>{tr('editor.chipItem.resetAllTo1')}</ContextMenuItem>
           <ContextMenuSeparator />
-          {WEIGHT_PRESETS.map((w) => (
+          {MENU_WEIGHT_PRESETS.map((w) => (
             <ContextMenuItem key={w} onSelect={() => actions.setWeight(weights(), w)} className="font-mono">
               {w}
             </ContextMenuItem>
           ))}
           <ContextMenuSeparator />
-          <ContextMenuLabel className="font-normal text-ink-3">滚轮 各自 ±0.05 · Shift ±0.25</ContextMenuLabel>
+          <ContextMenuLabel className="font-normal text-ink-3">{tr('editor.chipItem.scroll005EachShift025')}</ContextMenuLabel>
         </ContextMenuSubContent>
       </ContextMenuSub>
       <ContextMenuItem onSelect={() => actions.toggleDisabled(ids)}>
         <Icon size={14} icon={allOff ? ViewIcon : ViewOffSlashIcon} />
-        {allOff ? '启用' : '禁用（不导出）'}
+        {allOff ? tr('editor.chipItem.enable') : tr('editor.chipItem.disableExcludeFromExport')}
       </ContextMenuItem>
       <LockMenu ids={ids} />
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <Icon size={14} icon={FolderExportIcon} />
-          移至
-        </ContextMenuSubTrigger>
+          {tr('editor.chipItem.moveTo')}</ContextMenuSubTrigger>
         <ContextMenuSubContent className="max-h-80 w-56 overflow-y-auto">
           <MoveTargets ids={ids} />
         </ContextMenuSubContent>
       </ContextMenuSub>
       <ContextMenuItem onSelect={() => ops.extract(ids)} data-testid="chip-menu-extract">
         <Icon size={14} icon={AddSquareIcon} />
-        提取为新区块
-      </ContextMenuItem>
+        {tr('editor.chipItem.extractToNewBlock')}</ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem variant="destructive" onSelect={() => ops.remove(ids)}>
         <Icon size={14} icon={Delete02Icon} />
-        删除 {ids.length} 个
-        <ContextMenuShortcut>Del</ContextMenuShortcut>
+        {tr('editor.chipItem.delete')}{ids.length}{tr('editor.chipItem.items')}<ContextMenuShortcut>Del</ContextMenuShortcut>
       </ContextMenuItem>
     </>
   )
 }
 
 function MoveTargets({ ids }: { ids: string[] }) {
+  useTranslation()
   const doc = useDoc((s) => s.doc)
   const actions = useActions()
   return (
@@ -388,21 +380,8 @@ function MoveTargets({ ids }: { ids: string[] }) {
   )
 }
 
-function commitEdit(actions: DocActions, chip: Chip, value: string) {
-  const parsed = parsePrompt(value)
-  if (!parsed.length) actions.removeChips([chip.id])
-  else if (parsed.length === 1) {
-    const p = parsed[0]
-    actions.updateChip(chip.id, {
-      text: p.text,
-      type: p.type,
-      interaction: p.interaction,
-      weight: p.type === 'textrender' ? 1 : p.weight !== 1 ? p.weight : chip.weight,
-    })
-  } else actions.replaceChip(chip.id, parsed.map(toChip))
-}
-
 function TextBlockEditor({ chip, onDone }: { chip: Chip; onDone: () => void }) {
+  useTranslation()
   const actions = useActions()
   const [value, setValue] = useState(() => chipLiteral(chip))
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -417,7 +396,7 @@ function TextBlockEditor({ chip, onDone }: { chip: Chip; onDone: () => void }) {
   const commit = () => {
     if (done.current) return
     done.current = true
-    commitEdit(actions, chip, value)
+    replaceChipText(actions, chip, value, 'editor')
     onDone()
   }
 
@@ -450,6 +429,7 @@ function TextBlockEditor({ chip, onDone }: { chip: Chip; onDone: () => void }) {
 }
 
 function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string; onDone: () => void }) {
+  useTranslation()
   const actions = useActions()
   const initial = chipLiteral(chip)
   const [value, setValue] = useState(initial)
@@ -479,7 +459,7 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
   const commit = () => {
     if (done.current) return
     done.current = true
-    commitEdit(actions, chip, value)
+    replaceChipText(actions, chip, value, 'editor')
     onDone()
   }
 
@@ -491,15 +471,14 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
   }
 
   const idleTitle =
-    status === 'unknown' ? '不在 tag 库中 · 可能是（点击替换）'
-    : status === 'variant' ? `「${base}」的自定义写法 · 替换为官方写法或同档`
-    : status === 'alias' ? `Danbooru 别名，正式写法为「${base}」· 替换为正式写法或同档`
-    : '替换为 · 同档在前'
+    status === 'unknown' ? tr('editor.chipItem.notInTheTagLibraryPossibleMatches')
+    : status === 'variant' ? tr('editor.chipItem.customVariantOfReplaceWithTheOfficial', { v0: base })
+    : status === 'alias' ? tr('editor.chipItem.danbooruAliasForReplaceWithTheOfficial', { v0: base })
+    : tr('editor.chipItem.replaceWithSimilarLevelsFirst')
   const idle = alts.length ? (
       <div className="flex flex-col gap-1.5 px-1.5 pt-1 pb-1.5">
         <span className="text-[11px] text-ink-2" data-testid="edit-alt-title">
-          {idleTitle}，权重不变
-        </span>
+          {idleTitle}{tr('editor.chipItem.weightUnchanged')}</span>
         <div className="flex flex-wrap gap-1" style={sectionColor && sectionVars(sectionColor)}>
           {alts.map((t) => (
             <AltChip key={t.name} tag={t} onPick={replaceWith} testId="edit-alt" />
@@ -519,9 +498,9 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
       idle={idle}
       hints={
         <>
-          <span>Tab / ↓ 选择候选</span>
-          <span>↵ 补全英文，否则保留原文</span>
-          <span>Esc 取消</span>
+          <span>{tr('settings.selectSuggestion')}</span>
+          <span>{tr('settings.completeEnglish')}</span>
+          <span>{tr('editor.chipItem.escCancel')}</span>
         </>
       }
     >
@@ -536,7 +515,7 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
         onBlur={commit}
         onCompositionStart={() => (composing.current = true)}
         onCompositionEnd={() => (composing.current = false)}
-        onKeyDown={(e) => {
+        onKeyDown={async (e) => {
           if (composing.current || e.nativeEvent.isComposing) return
           if (e.key === 'Enter') {
             e.preventDefault()
@@ -549,7 +528,8 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
             }
           } else if (e.key === 'Tab' && suggesting) {
             e.preventDefault()
-            const tag = s.pick()
+            const result = s.pickLatest()
+            const tag = result instanceof Promise ? await result : result
             if (tag) replaceWith(tag)
           } else if (e.key === 'Escape') {
             done.current = true
@@ -562,12 +542,13 @@ function ChipEditor({ chip, sectionId, onDone }: { chip: Chip; sectionId: string
 }
 
 function LockMenu({ ids }: { ids: string[] }) {
+  useTranslation()
   const lock = useSelectedLock(ids)
   if (!lock.visible) return null
   return (
     <ContextMenuItem onSelect={lock.toggle} data-testid="chip-menu-lock">
       <Icon icon={lock.locked ? PinOffIcon : PinIcon} size={14} />
-      {lock.locked ? '解锁' : '锁定'}
+      {lock.locked ? tr('editor.chipItem.unlock') : tr('editor.chipItem.lock')}
       <ContextMenuShortcut>L</ContextMenuShortcut>
     </ContextMenuItem>
   )

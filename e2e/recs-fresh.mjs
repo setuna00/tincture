@@ -279,6 +279,14 @@ if (stage === 'after') {
     return t.right <= b.left && b.right <= r.right - 4
   })
   check(fit, '窄窗口标题行放得下')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const startRound = await round()
+  await next.evaluate(async (button) => {
+    button.click()
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    button.click()
+  })
+  check(await round() === startRound + 2, 'Reduced motion allows the next group again after paint')
 }
 
 check(errors.length === 0, `console 没有报错${errors.length ? '：' + errors.join(' | ') : ''}`)

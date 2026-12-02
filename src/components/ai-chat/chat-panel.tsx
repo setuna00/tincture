@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useRef, useState } from 'react'
 import {
   Add01Icon,
@@ -29,7 +31,8 @@ import { openSettings } from '@/lib/settings-nav'
 import { cn } from '@/lib/utils'
 import { currentService, serviceName, useAi, type AiServiceConf } from '@/store/ai'
 import { copyAiPrompt, importAiPicked, pasteAiReply, saveAiPrompt } from '@/store/ai-import'
-import { closeChat, currentConv, docIdOf, loadChats, newConv, openChat, pickedRules, selectConv, sendChat, stopChat, toggleRule, useChat } from '@/store/chat'
+import { closeChat, currentConv, loadChats, newConv, openChat, pickedRules, selectConv, sendChat, setChatDraft, stopChat, toggleRule, useChat } from '@/store/chat'
+import { docIdOf } from '@/store/doc'
 import { useLibrary } from '@/store/library'
 import { usePrefs } from '@/store/prefs'
 import { getDocStore, useTabs } from '@/store/tabs'
@@ -39,12 +42,11 @@ import { grow, isSendKey } from './compose'
 import { ProviderIcon } from './provider-icon'
 
 function useActiveDocId(): string | null {
-  const activeId = useTabs((s) => s.activeId)
-  const isStart = useTabs((s) => s.starts.includes(s.activeId))
-  return isStart ? null : docIdOf(getDocStore(activeId).getState().doc, activeId)
+  return useTabs((s) => s.starts.includes(s.activeId) ? null : docIdOf(getDocStore(s.activeId).getState().doc, s.activeId))
 }
 
 export function ChatPanel({ shown }: { shown: boolean }) {
+  useTranslation()
   const entry = usePrefs((s) => s.chatEntry)
   const docId = useActiveDocId()
   useEffect(() => {
@@ -55,7 +57,8 @@ export function ChatPanel({ shown }: { shown: boolean }) {
       className="absolute inset-0 flex flex-col bg-shell transition-opacity duration-150 data-[hidden]:pointer-events-none data-[hidden]:invisible data-[hidden]:opacity-0"
       data-hidden={shown ? undefined : ''}
       inert={!shown}
-      aria-label="问 AI"
+      aria-label={tr('rail.askAi')}
+      data-ai-chat=""
       data-testid="ai-chat"
     >
       {entry === 'tab' && <AssistTabs active="ai" />}
@@ -68,6 +71,7 @@ export function ChatPanel({ shown }: { shown: boolean }) {
 }
 
 export function AssistTabs({ active }: { active: 'library' | 'ai' }) {
+  useTranslation()
   const n = useLibrary((s) => s.sectionTemplates.length + s.characterTemplates.length)
   return (
     <header className="app-drag flex h-9 shrink-0 items-stretch gap-1 border-b border-line pr-1.5 pl-1" data-testid="assist-tabs">
@@ -78,12 +82,12 @@ export function AssistTabs({ active }: { active: 'library' | 'ai' }) {
         onClick={() => active === 'ai' && closeChat({ restore: false })}
         data-testid="assist-tab-library"
       >
-        模板库
+        {tr('editor.templatePanel.templateLibrary')}
         <span className="text-[11px] font-normal text-ink-2 tabular-nums">{n}</span>
       </button>
       <button type="button" className="page-tab gap-1.5 px-2" data-active={active === 'ai' ? '' : undefined} onClick={() => active === 'library' && openChat()} data-testid="assist-tab-ai">
         <Icon icon={AiChat02Icon} size={15} />
-        问 AI
+        {tr('rail.askAi')}
       </button>
       <div className="ml-auto flex items-center">
         <AssistCollapse />
@@ -95,24 +99,25 @@ export function AssistTabs({ active }: { active: 'library' | 'ai' }) {
 const HB = 'size-7 rounded-md text-ink-2 hover:bg-(--chat-hover) hover:text-ink-1 aria-expanded:bg-(--chat-hover) aria-expanded:text-ink-1'
 
 function ChatHead({ docId, entry }: { docId: string | null; entry: 'rail' | 'tab' }) {
+  useTranslation()
   const pinned = usePrefs((s) => s.chatPinned)
   return (
     <header className={cn('chat-head', entry === 'rail' && 'app-drag')} data-testid="ai-chat-head">
       <ModelMenu />
       {docId && <HistoryMenu docId={docId} />}
-      <Tip label="新对话">
-        <Button variant="ghost" size="icon" className={HB} disabled={!docId} onClick={newConv} aria-label="新对话" data-testid="ai-chat-new">
+      <Tip label={tr('ai.newConversation')}>
+        <Button variant="ghost" size="icon" className={HB} disabled={!docId} onClick={newConv} aria-label={tr('ai.newConversation')} data-testid="ai-chat-new">
           <Icon icon={Add01Icon} size={16} />
         </Button>
       </Tip>
-      <Tip label={pinned ? '取消固定' : '固定：选中 tag、区块或角色时不切换面板'}>
+      <Tip label={pinned ? tr('ai.unpin') : tr('ai.pinKeepThisPanelWhenSelectingTags')}>
         <Button
           variant="ghost"
           size="icon"
           className={cn(HB, 'aria-pressed:text-lamp-text')}
           aria-pressed={pinned}
           onClick={() => usePrefs.getState().set({ chatPinned: !pinned })}
-          aria-label={pinned ? '取消固定' : '固定'}
+          aria-label={pinned ? tr('ai.unpin') : tr('ai.pin')}
           data-testid="ai-chat-pin"
         >
           <Icon icon={pinned ? PinOffIcon : PinIcon} size={16} />
@@ -120,8 +125,8 @@ function ChatHead({ docId, entry }: { docId: string | null; entry: 'rail' | 'tab
       </Tip>
       <MoreMenu disabled={!docId} />
       {entry === 'rail' && (
-        <Tip label="关闭">
-          <Button variant="ghost" size="icon" className={HB} onClick={() => closeChat()} aria-label="关闭" data-testid="ai-chat-close">
+        <Tip label={tr('artists.artistMedia.close')}>
+          <Button variant="ghost" size="icon" className={HB} onClick={() => closeChat()} aria-label={tr('artists.artistMedia.close')} data-testid="ai-chat-close">
             <Icon icon={Cancel01Icon} size={16} />
           </Button>
         </Tip>
@@ -131,12 +136,13 @@ function ChatHead({ docId, entry }: { docId: string | null; entry: 'rail' | 'tab
 }
 
 function ModelMenu() {
+  useTranslation()
   const services = useAi((s) => s.services)
   const cur = useAi((s) => currentService(s))
   const conn = useAi((s) => s.conn)
   const groups: [string, AiServiceConf[]][] = (
     [
-      ['NAI 令牌', services.filter((x) => x.preset === 'novelai')],
+      [tr('common.naiToken'), services.filter((x) => x.preset === 'novelai')],
       ['API Key', services.filter((x) => x.preset !== 'novelai')],
     ] as [string, AiServiceConf[]][]
   ).filter(([, l]) => l.length)
@@ -152,10 +158,10 @@ function ModelMenu() {
   return (
     <DropdownMenu onOpenChange={onOpen}>
       <DropdownMenuTrigger asChild>
-        <Tip label={cur ? `${serviceName(cur)} · ${cur.model.trim() || '未选择模型'}` : undefined}>
+        <Tip label={cur ? `${serviceName(cur)} · ${cur.model.trim() || tr('settings.noModelSelected')}` : undefined}>
           <button type="button" className="chat-model" data-testid="ai-chat-model">
             <ProviderIcon preset={cur?.preset} size={20} />
-            <span className="truncate">{cur ? cur.model.trim() || '未选择模型' : '未设置 AI 服务'}</span>
+            <span className="truncate">{cur ? cur.model.trim() || tr('settings.noModelSelected') : tr('ai.noAiServiceConfigured')}</span>
             <Icon icon={ArrowDown01Icon} size={14} className="shrink-0 text-ink-3" />
           </button>
         </Tip>
@@ -190,8 +196,8 @@ function ModelMenu() {
         ))}
         {groups.length > 0 && <DropdownMenuSeparator />}
         <DropdownMenuItem onSelect={() => openSettings('ai')} data-testid="ai-chat-manage">
-          管理 AI 服务
-          <span className="ml-auto pl-4 text-[11px] text-ink-3">设置 → AI</span>
+          {tr('ai.manageAiServices')}
+          <span className="ml-auto pl-4 text-[11px] text-ink-3">{tr('ai.settingsAi')}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -199,14 +205,15 @@ function ModelMenu() {
 }
 
 function HistoryMenu({ docId }: { docId: string }) {
+  useTranslation()
   const list = useChat((s) => s.byDoc[docId])
   const cur = useChat((s) => currentConv(s, docId))
   const menu = useAfterMenu()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Tip label="对话记录">
-          <Button variant="ghost" size="icon" className={HB} aria-label="对话记录" data-testid="ai-chat-history">
+        <Tip label={tr('ai.conversations')}>
+          <Button variant="ghost" size="icon" className={HB} aria-label={tr('ai.conversations')} data-testid="ai-chat-history">
             <Icon icon={TimeQuarterPassIcon} size={16} />
           </Button>
         </Tip>
@@ -214,12 +221,12 @@ function HistoryMenu({ docId }: { docId: string }) {
       <DropdownMenuContent align="end" className="w-72" onCloseAutoFocus={menu.onCloseAutoFocus} data-testid="ai-chat-history-menu">
         <DropdownMenuItem onSelect={() => menu.later(newConv)}>
           <Icon icon={Add01Icon} size={14} />
-          新对话
+          {tr('ai.newConversation')}
         </DropdownMenuItem>
         {!!list?.length && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">当前文档的对话</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">{tr('ai.conversationsForThisDocument')}</DropdownMenuLabel>
             {list.map((c) => (
               <HistoryRow key={c.id} c={c} current={c.id === cur?.id} />
             ))}
@@ -231,15 +238,16 @@ function HistoryMenu({ docId }: { docId: string }) {
 }
 
 function HistoryRow({ c, current }: { c: ChatConv; current: boolean }) {
+  useTranslation()
   const n = c.msgs.filter((m) => m.role === 'user').length
   const u = current ? lastUsage(c) : undefined
   const meta = current && c.msgs.length ? formatTokens(chatTokens(c)) : new Date(c.updatedAt).toLocaleDateString()
   return (
     <DropdownMenuItem className={cn('gap-3', current && 'font-semibold')} onSelect={() => selectConv(c.id)} data-testid="ai-chat-conv" data-current={current ? '' : undefined}>
-      <span className="min-w-0 flex-1 truncate">{c.title || '未命名对话'}</span>
-      <Tip label={u ? `上一轮：输入 ${u.input.toLocaleString('en-US')}（缓存 ${u.cacheRead.toLocaleString('en-US')}）· 输出 ${u.output.toLocaleString('en-US')}` : undefined}>
+      <span className="min-w-0 flex-1 truncate">{c.title || tr('ai.untitledConversation')}</span>
+      <Tip label={u ? tr('ai.lastTurnInputCachedOutput', { v0: u.input.toLocaleString('en-US'), v1: u.cacheRead.toLocaleString('en-US'), v2: u.output.toLocaleString('en-US') }) : undefined}>
         <span className="shrink-0 text-[11px] font-normal text-ink-3 tabular-nums" data-testid="ai-chat-conv-meta">
-          {n} 条 · {meta}
+          {n} {tr('ai.messages')} {meta}
         </span>
       </Tip>
     </DropdownMenuItem>
@@ -247,6 +255,7 @@ function HistoryRow({ c, current }: { c: ChatConv; current: boolean }) {
 }
 
 function MoreMenu({ disabled }: { disabled: boolean }) {
+  useTranslation()
   const [done, setDone] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -259,33 +268,33 @@ function MoreMenu({ disabled }: { disabled: boolean }) {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={disabled}>
-          <Tip label="复制给 AI · 导入 AI 的回答">
-            <Button variant="ghost" size="icon" className={cn(HB, done && 'text-lamp-text')} aria-label="复制给 AI · 导入 AI 的回答" data-testid="ai-chat-more">
+          <Tip label={tr('ai.copyForAiImportAiResponse')}>
+            <Button variant="ghost" size="icon" className={cn(HB, done && 'text-lamp-text')} aria-label={tr('ai.copyForAiImportAiResponse')} data-testid="ai-chat-more">
               <Icon icon={done ? Tick02Icon : MoreHorizontalIcon} size={16} />
             </Button>
           </Tip>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60" data-testid="ai-chat-more-menu">
-          <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">发给 AI · 规则 + 当前文档</DropdownMenuLabel>
+          <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">{tr('ai.sendToAiRulesCurrentDocument')}</DropdownMenuLabel>
           <DropdownMenuItem onSelect={async () => setDone(await copyAiPrompt(doc()))} data-testid="ai-menu-copy">
             <Icon icon={Copy01Icon} size={14} />
-            复制
+            {tr('common.copy')}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => saveAiPrompt(doc())} data-testid="ai-menu-download">
             <Icon icon={Download04Icon} size={14} />
-            另存为…
+            {tr('gen.image.saveAs')}
             <span className="ml-auto pl-4 text-[11px] text-ink-3">.json</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">AI 的回答</DropdownMenuLabel>
+          <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">{tr('ai.aiResponse')}</DropdownMenuLabel>
           <DropdownMenuItem onSelect={() => void pasteAiReply()} data-testid="ai-menu-paste">
             <Icon icon={ClipboardPasteIcon} size={14} />
-            粘贴
+            {tr('ai.paste')}
             <span className="ml-auto pl-4 text-[11px] text-ink-3">Ctrl+V</span>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => file.current?.click()} data-testid="ai-menu-upload">
             <Icon icon={FileImportIcon} size={14} />
-            从文件导入…
+            {tr('ai.importFromFile')}
             <span className="ml-auto pl-4 text-[11px] text-ink-3">.json</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -306,39 +315,42 @@ function MoreMenu({ disabled }: { disabled: boolean }) {
 }
 
 function ChatBody({ docId }: { docId: string }) {
+  useTranslation()
   const hasService = useAi((s) => s.services.length > 0)
   const conv = useChat((s) => currentConv(s, docId))
   return (
     <>
       {hasService || conv?.msgs.length ? <ChatList docId={docId} conv={conv} /> : <NoService />}
-      <Composer />
+      <Composer docId={docId} />
     </>
   )
 }
 
 function NoService() {
+  useTranslation()
   const doc = () => getDocStore(useTabs.getState().activeId).getState().doc
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 text-center" data-testid="ai-chat-no-service">
       <Button size="lg" className="px-3 font-semibold" onClick={() => openSettings('ai')} data-testid="ai-chat-add-service">
-        添加 AI 服务
+        {tr('ai.addAiService')}
       </Button>
       <div className="flex gap-1">
         <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => void copyAiPrompt(doc())} data-testid="ai-chat-copy">
           <Icon icon={Copy01Icon} size={14} />
-          复制给 AI
+          {tr('ai.copyForAi')}
         </Button>
         <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => void pasteAiReply()} data-testid="ai-chat-paste">
           <Icon icon={ClipboardPasteIcon} size={14} />
-          粘贴 AI 的回答
+          {tr('ai.pasteAiResponse')}
         </Button>
       </div>
     </div>
   )
 }
 
-function Composer() {
-  const draft = useChat((s) => s.draft)
+function Composer({ docId }: { docId: string }) {
+  useTranslation()
+  const draft = useChat((s) => s.drafts[docId]?.text ?? '')
   const sending = useChat((s) => !!s.sending)
   const focusTick = useChat((s) => s.focusTick)
   const edit = usePrefs((s) => s.chatEdit)
@@ -351,7 +363,7 @@ function Composer() {
   useEffect(() => grow(ta.current), [draft])
   const send = () => {
     if (!hasService || sending) return
-    sendChat(draft)
+    sendChat(docId)
   }
   const canSend = hasService && !!draft.trim()
   return (
@@ -363,15 +375,15 @@ function Composer() {
           className="chat-ta"
           value={draft}
           disabled={!hasService}
-          placeholder={!hasService ? '请先添加 AI 服务' : edit ? '如：背景改成太空，表情更害羞' : '如：这几个 tag 有没有冲突'}
-          onChange={(e) => useChat.setState({ draft: e.target.value })}
+          placeholder={!hasService ? tr('ai.addAnAiServiceFirst') : edit ? tr('ai.eGChangeTheBackgroundToSpace') : tr('ai.eGDoTheseTagsConflict')}
+          onChange={(e) => setChatDraft(docId, e.target.value)}
           onKeyDown={(e) => {
             if (isSendKey(e, sendKey)) {
               e.preventDefault()
               send()
             }
           }}
-          aria-label="要求"
+          aria-label={tr('ai.request')}
           data-testid="ai-chat-input"
         />
         <div className="chat-cbar">
@@ -380,31 +392,35 @@ function Composer() {
             value={edit ? 'edit' : 'chat'}
             onValueChange={(v) => v && (usePrefs.getState().set({ chatEdit: v === 'edit' }), ta.current?.focus())}
             className="chat-seg"
-            aria-label="回复方式"
+            aria-label={tr('ai.responseMode')}
             data-testid="ai-chat-mode"
           >
-            <Tip label="AI 只回答，不修改文档">
+            <Tip label={tr('ai.aiAnswersWithoutEditingTheDocument')}>
               <ToggleGroupItem value="chat" className="chat-seg-item" data-testid="ai-chat-mode-chat">
-                问答
+                {tr('ai.chat')}
               </ToggleGroupItem>
             </Tip>
-            <Tip label="AI 给出修改，可预览、应用">
+            <Tip label={tr('ai.aiSuggestsChangesToPreviewAndApply')}>
               <ToggleGroupItem value="edit" className="chat-seg-item" data-k="edit" data-testid="ai-chat-mode-edit">
-                修改文档
+                {tr('ai.editDocument')}
               </ToggleGroupItem>
             </Tip>
           </ToggleGroup>
           <RulesMenu />
           <ActionsMenu />
-          <Tip label={!hasService ? '未设置 AI 服务' : undefined}>
+          <Tip label={!hasService ? tr('ai.noAiServiceConfigured') : undefined}>
             <span className="ml-auto inline-flex">
               <button
                 type="button"
                 className="chat-send"
                 data-stop={sending ? '' : undefined}
                 disabled={!sending && !canSend}
-                onClick={() => (sending ? stopChat() : send())}
-                aria-label={sending ? '停止' : '发送'}
+                onClick={(e) => {
+                  if (e.detail > 1) return
+                  if (sending) stopChat()
+                  else send()
+                }}
+                aria-label={sending ? tr('ai.stop') : tr('ai.send')}
                 data-testid="ai-chat-send"
               >
                 <Icon icon={sending ? StopIcon : ArrowUp02Icon} size={sending ? 14 : 16} />
@@ -418,6 +434,7 @@ function Composer() {
 }
 
 function RulesMenu() {
+  useTranslation()
   const rules = useAi((s) => s.rules)
   useChat((s) => s.picked)
   const picked = pickedRules()
@@ -427,21 +444,21 @@ function RulesMenu() {
       <DropdownMenuTrigger asChild>
         <button type="button" className="chat-rules" data-testid="ai-chat-rules">
           <Icon icon={TextAlignLeftIcon} size={14} />
-          规则 {n}
+          {tr('settings.rules')} {n}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-60" data-testid="ai-chat-rules-menu">
-        <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">发送时添加的规则</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">{tr('ai.rulesAddedWhenSending')}</DropdownMenuLabel>
         {rules.map((r) => (
           <DropdownMenuCheckboxItem key={r.id} checked={picked.has(r.id)} onSelect={(e) => e.preventDefault()} onCheckedChange={() => toggleRule(r.id)} data-testid="ai-chat-rule">
-            <span className="truncate">{r.name.trim() || '未命名'}</span>
+            <span className="truncate">{r.name.trim() || tr('common.untitled')}</span>
           </DropdownMenuCheckboxItem>
         ))}
-        {!rules.length && <DropdownMenuItem disabled>暂无规则</DropdownMenuItem>}
+        {!rules.length && <DropdownMenuItem disabled>{tr('ai.noRules')}</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => openSettings('ai', 'rules')} data-testid="ai-chat-rules-manage">
-          {rules.length ? '管理规则' : '添加规则'}
-          <span className="ml-auto pl-4 text-[11px] text-ink-3">设置 → AI</span>
+          {rules.length ? tr('ai.manageRules') : tr('settings.addRule')}
+          <span className="ml-auto pl-4 text-[11px] text-ink-3">{tr('ai.settingsAi')}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

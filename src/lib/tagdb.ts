@@ -8,7 +8,8 @@ import type { SearchHit } from './search-core'
 import type { TagDataUrls } from './search.worker'
 import SearchWorker from './search.worker?worker&inline'
 import { artistListUrl, loadArtistList } from './artist-db'
-import { buildEngine, decodeAliases, decodeArtists, decodeLookup, fetchJsonGz, searchEntries, type ArtistListFile, type CoocFile, type LookupFile, type SearchFile, type TagEngine } from './tag-data'
+import { lazyLoad } from './lazy-load'
+import { buildEngine, decodeAliases, decodeArtists, decodeLookup, fetchJsonGz, searchEntries, type ArtistListFile, type CoocFile, type LookupFile, type SearchFile } from './tag-data'
 
 export const TAGS: TagEntry[] = []
 const byName = new Map<string, TagEntry>()
@@ -17,32 +18,34 @@ const aliases = new Map<string, string>()
 const abs = (u: string) => new URL(u, location.href).href
 const urls = (): TagDataUrls => ({ lookup: abs(lookupUrl), search: abs(searchUrl), cooc: abs(coocUrl), artists: artistListUrl() })
 
-let lookupFile: Promise<LookupFile> | null = null
-const getLookup = () => (lookupFile ??= fetchJsonGz<LookupFile>(urls().lookup))
-let initing: Promise<void> | null = null
+const getLookup = lazyLoad(async () => {
+  const f = await fetchJsonGz<LookupFile>(urls().lookup)
+  const entries = decodeLookup(f)
+  for (const [a, b] of decodeAliases(f)) aliases.set(a, b)
+  for (const t of entries) {
+    TAGS.push(t)
+    if (!byName.has(t.name)) byName.set(t.name, t)
+  }
+  return f
+})
 
-export function initTagDb(): Promise<void> {
-  return (initing ??= Promise.all([getLookup(), loadCooc().catch((e) => console.error('共现表加载失败', e))])
-    .then(([f]) => {
-      for (const t of decodeLookup(f)) TAGS.push(t)
-      for (const [a, b] of decodeAliases(f)) aliases.set(a, b)
-      for (const t of TAGS) if (!byName.has(t.name)) byName.set(t.name, t)
-      setTimeout(() => {
-        getWorker()
-        void loadArtists()
-      }, 0)
-    })
-    .catch((e) => console.error('tag 库加载失败', e)))
+export async function initTagDb(): Promise<void> {
+  await Promise.all([
+    getLookup().catch((e) => console.error('tag 库加载失败', e)),
+    loadCooc().catch((e) => console.error('共现表加载失败', e)),
+  ])
+  if (TAGS.length) void loadArtists().catch((e) => console.error('画师名单加载失败（编辑器里不认画师，手打 artist: 照常能用）', e))
 }
 
-let artistsLoading: Promise<void> | null = null
-function loadArtists() {
-  return (artistsLoading ??= loadArtistList()
-    .then((l) => {
-      l.names.forEach((name, i) => byName.has(name) || byName.set(name, { name, zh: '', category: 'artist', count: l.counts[i] }))
-    })
-    .catch((e) => console.error('画师名单加载失败（编辑器里不认画师，手打 artist: 照常能用）', e)))
-}
+const loadArtists = lazyLoad(async () => {
+  await new Promise<void>((resolve) => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 1500 })
+    else setTimeout(resolve, 0)
+  })
+  getWorker()
+  const l = await loadArtistList()
+  l.names.forEach((name, i) => byName.has(name) || byName.set(name, { name, zh: '', category: 'artist', count: l.counts[i] }))
+})
 
 export const lookupTag = (name: string) => byName.get(name.toLowerCase())
 export const aliasOf = (name: string) => aliases.get(name.toLowerCase())
@@ -86,14 +89,12 @@ export function formatCount(n: number): string {
 
 let cooc: CoocTable | null = null
 let coocIndex: Map<string, number> | null = null
-let coocLoading: Promise<CoocTable> | null = null
-function loadCooc(): Promise<CoocTable> {
-  return (coocLoading ??= Promise.all([getLookup(), fetchJsonGz<CoocFile>(urls().cooc)]).then(([l, c]) => {
+const loadCooc = lazyLoad(() =>
+  Promise.all([getLookup(), fetchJsonGz<CoocFile>(urls().cooc)]).then(([l, c]) => {
     cooc = { n: c.n, names: l.rows.map((r) => r[0]), nb: c.nb }
     coocIndex = new Map(cooc.names.map((n, i) => [n, i]))
     return cooc
   }))
-}
 
 /** NPMI values are scaled by 1000; missing records use 0. */
 export function npmi(a: string, b: string): number {
@@ -111,16 +112,15 @@ export interface Suggestion {
   via: SearchHit['via']
 }
 
-type Pending = { resolve: (r: unknown) => void; fallback: () => Promise<unknown> }
+type Pending = { resolve: (r: unknown) => void; reject: (error: unknown) => void; fallback: () => Promise<unknown> }
 
 let worker: Worker | null = null
 let workerBroken = false
 let seq = 0
 const pending = new Map<number, Pending>()
 
-let mainEngine: Promise<TagEngine> | null = null
-function engineOnMain() {
-  return (mainEngine ??= Promise.all([
+const engineOnMain = lazyLoad(() =>
+  Promise.all([
     getLookup(),
     fetchJsonGz<SearchFile>(urls().search),
     loadCooc(),
@@ -128,7 +128,6 @@ function engineOnMain() {
       .then(decodeArtists)
       .catch(() => [] as TagEntry[]),
   ]).then(([l, s, c, a]) => buildEngine(searchEntries(decodeLookup(l), s, a), c)))
-}
 const toSuggestions = (hits: { name: string; via: SearchHit['via'] }[]) => hits.flatMap((h) => (byName.has(h.name) ? [{ tag: byName.get(h.name)!, via: h.via }] : []))
 
 function fallBack() {
@@ -137,7 +136,7 @@ function fallBack() {
   worker = null
   for (const [id, p] of pending) {
     pending.delete(id)
-    p.fallback().then(p.resolve)
+    p.fallback().then(p.resolve, p.reject)
   }
 }
 
@@ -156,33 +155,39 @@ function getWorker(): Worker | null {
       if (!p) return
       if (e.data.error) {
         console.error('tag Worker 出错，退回主线程', e.data.error)
-        p.fallback().then(p.resolve)
+        p.fallback().then(p.resolve, p.reject)
         fallBack()
       } else if (e.data.hits) p.resolve(toSuggestions(e.data.hits))
       else p.resolve(e.data.recs)
     }
     worker.onerror = fallBack
-    worker.postMessage({ type: 'init', urls: urls() })
+    worker.onmessageerror = fallBack
+    post(worker, { type: 'init', urls: urls() })
   }
   return worker
 }
 
-function ask<T>(msg: Record<string, unknown>, fallback: () => Promise<T>): Promise<T> {
+function post(w: Worker, msg: Record<string, unknown>) {
+  try { w.postMessage(msg) } catch { fallBack() }
+}
+
+async function ask<T>(msg: Record<string, unknown>, fallback: () => Promise<T>): Promise<T> {
+  if (!TAGS.length) await initTagDb()
   const w = getWorker()
   if (!w) return fallback()
   const id = ++seq
-  return new Promise<T>((resolve) => {
-    pending.set(id, { resolve: resolve as (r: unknown) => void, fallback })
-    w.postMessage({ ...msg, id })
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (r: unknown) => void, reject, fallback })
+    post(w, { ...msg, id })
   })
 }
 
 export function searchTags(q: string, limit = 12): Promise<Suggestion[]> {
-  return ask({ type: 'search', q, limit, maxLevel }, () => engineOnMain().then((e) => e.search(q, limit, maxLevel).map((h) => ({ tag: byName.get(h.tag.name) ?? h.tag, via: h.via }))))
+  return ask({ type: 'search', q, limit, maxLevel }, () => engineOnMain().then((e) => e.search(q, limit, maxLevel).map((h) => ({ tag: byName.get(h.tag.name) ?? h.tag, via: h.via })))).catch(() => [])
 }
 
 export function matchTags(q: string, limit = 24): Promise<Suggestion[]> {
-  return ask({ type: 'match', q, limit, maxLevel }, () => engineOnMain().then((e) => e.match(q, limit, maxLevel).map((t) => ({ tag: byName.get(t.name) ?? t, via: 'name' as const }))))
+  return ask({ type: 'match', q, limit, maxLevel }, () => engineOnMain().then((e) => e.match(q, limit, maxLevel).map((t) => ({ tag: byName.get(t.name) ?? t, via: 'name' as const })))).catch(() => [])
 }
 
 export function recommendTags(seeds: Seed[], exclude: string[], limit = 24, opts?: RecommendOptions): Promise<Recommendation[]> {
@@ -192,7 +197,7 @@ export function recommendTags(seeds: Seed[], exclude: string[], limit = 24, opts
 
 let related: { byGroup: Map<string, TagEntry[]>; byHead: Map<string, TagEntry[]> } | null = null
 function relatedIndex() {
-  if (related && TAGS.length) return related
+  if (related) return related
   const byGroup = new Map<string, TagEntry[]>()
   const byHead = new Map<string, TagEntry[]>()
   for (const t of TAGS) {
@@ -207,7 +212,9 @@ function relatedIndex() {
     }
   }
   for (const list of [...byGroup.values(), ...byHead.values()]) list.sort((a, b) => b.count - a.count)
-  return (related = { byGroup, byHead })
+  const index = { byGroup, byHead }
+  if (TAGS.length) related = index
+  return index
 }
 
 export function relatedTags(name: string, limit = 10, opts: { negative?: boolean; exclude?: string[] } = {}): TagEntry[] {

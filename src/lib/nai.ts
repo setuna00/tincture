@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { characterLabel } from '@/lib/character-label'
 import { nanoid } from 'nanoid'
 import type { Character, Chip, ChipType, Doc, Gender, GenderExtra, GenParams, Interaction, Section } from '@/types'
@@ -20,11 +21,6 @@ export const V5_SIZES: { group: string; sizes: [number, number][] }[] = [
   { group: 'Small', sizes: [[512, 768], [768, 512], [640, 640]] },
 ]
 export const sizeShape = (w: number, h: number) => (w === h ? 'Square' : w > h ? 'Landscape' : 'Portrait')
-
-export const V5_SAMPLERS = {
-  recommended: ['k_euler_ancestral'],
-  other: ['k_euler', 'k_dpmpp_2s_ancestral', 'k_dpmpp_2m_sde', 'k_dpmpp_2m', 'k_dpmpp_sde'],
-}
 
 export const GEN_LIMITS = {
   sizeStep: 64,
@@ -189,12 +185,12 @@ export function exportDoc(doc: Doc, opts?: ExportOptions): BoxExport[] {
     tokens,
     text: tokens.map((t) => t.t).join(''),
   })
-  const out = [box('base.prompt', '正面', 'prompt', baseTokens(doc, opts)), box('base.uc', '负面 UC', 'uc', exportTokens(doc.base.uc, opts))]
+  const out = [box('base.prompt', tr('editor.labels.positive'), 'prompt', baseTokens(doc, opts)), box('base.uc', tr('editor.labels.negativeUc'), 'uc', exportTokens(doc.base.uc, opts))]
   doc.characters.forEach((c, i) => {
     if (!c.enabled) return
     const char = { id: c.id, index: i + 1, name: characterLabel(doc, c), gender: c.gender, ...(c.genderExtra ? { genderExtra: c.genderExtra } : {}) }
-    out.push(box(`${c.id}.prompt`, `${characterLabel(doc, c, true)} · 正面`, 'prompt', characterTokens(c, opts), char))
-    out.push(box(`${c.id}.uc`, `${characterLabel(doc, c, true)} · 负面`, 'uc', exportTokens(c.uc, opts), char))
+    out.push(box(`${c.id}.prompt`, `${characterLabel(doc, c, true)} · ${tr('editor.labels.positive')}`, 'prompt', characterTokens(c, opts), char))
+    out.push(box(`${c.id}.uc`, `${characterLabel(doc, c, true)} · ${tr('storage.negative')}`, 'uc', exportTokens(c.uc, opts), char))
   })
   return out
 }
@@ -206,7 +202,7 @@ export interface ParsedChip {
   interaction?: Interaction
 }
 
-const NUM_BEFORE = /(-?\d*\.?\d+)\s*$/
+const NUM_BEFORE = /(-?\d*\.?\d+)$/
 /** text:: closes a weighted tag; it must not be mistaken for the Text: rendering marker. */
 const TEXT_BLOCK = /^text:(?!:)/i
 
@@ -240,7 +236,7 @@ export function parsePrompt(input: string, { split = true }: { split?: boolean }
     if (ch === ':' && input[i + 1] === ':') {
       i++
       const m = buf.match(NUM_BEFORE)
-      // Require whitespace before a numeric weight so year 2024:: remains a tag rather than becoming weight 2024.
+      // Only a standalone number touching :: opens a weight; a space before :: closes it.
       if (m && blank(buf.slice(0, m.index))) {
         buf = buf.slice(0, m.index)
         flush()

@@ -1,9 +1,10 @@
 import { mkdtempSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { cp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from './app.ts'
+import { Library } from './library.ts'
 import type { Config } from './config.ts'
 
 const shown = new Set<string>()
@@ -57,24 +58,26 @@ interface StorageModule {
   safeStorage: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
   notStored(k: string): boolean
   startStorage(onMigrate?: () => (done: number, total: number) => void): Promise<Record<string, number> | null>
-  settleWrites(): Promise<void>
+  settleWrites(timeout?: number): Promise<boolean>
   assetStore: { get(k: string): Promise<unknown>; set(k: string, v: unknown): Promise<void>; keys(p: string): Promise<string[]> }
   imageStore: {
     list(tab?: string): Promise<{ id: string; size: number; doc: unknown }[]>
     put(img: object, blob: Blob): Promise<void>
     remove(img: object): void
     restore(img: object): void
+    purge(images: object[], stillTrashed: (id: string) => boolean, onDeleted: (ids: string[]) => void): void
     blob(id: string): Promise<Blob>
     url(id: string): string
   }
 }
-async function openPage(peApp?: object): Promise<{ s: StorageModule; win: EventTarget }> {
+async function openPage(peApp?: object) {
   vi.resetModules()
   const win = Object.assign(new EventTarget(), peApp ? { peApp } : {})
   vi.stubGlobal('window', win)
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }))
+  const images: { src: string }[] = []
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible', images }))
   const s = (await import(/* @vite-ignore */ ['..', 'src', 'store', 'storage.ts'].join('/'))) as StorageModule
-  return { s, win }
+  return { s, win, images }
 }
 const serverKv = async () => (await app.inject({ method: 'GET', url: '/api/bootstrap', headers: { host: '127.0.0.1' } })).json().kv as Record<string, string>
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -92,6 +95,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', fakeFetch)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   await app.close()
   await rm(root, { recursive: true, force: true })
@@ -166,11 +170,51 @@ describe('关页面', () => {
     win.dispatchEvent(new Event('pagehide'))
     await wait(50)
     expect(await serverKv()).toEqual({ 'pe:prefs': 'x' })
-    ls.setItem('pe:unsent', JSON.stringify({ libraryId: 'another-library', batch: [['pe:prefs', 'from-elsewhere']] }))
+    const dir = path.join(root, '图库')
+    await app.close()
+    const library = new Library(dir)
+    const legacy = JSON.stringify({ libraryId: library.metaGet('id'), batch: [['pe:prefs', 'legacy']] })
+    library.close()
+    app = await buildApp({ port: 0, appDir: path.join(root, 'app'), defaultLibraryDir: dir, test: false })
+    ls.setItem('pe:unsent', legacy)
     const { s: s2 } = await openPage()
     await s2.startStorage()
     expect(s2.safeStorage.getItem('pe:prefs')).toBe('x')
-    expect(ls.getItem('pe:unsent')).toBeNull()
+    s2.safeStorage.setItem('pe:prefs', 'current')
+    await s2.settleWrites()
+    expect(ls.getItem('pe:unsent')).toBe(legacy)
+  })
+
+  it('keeps a copied folder and its original journal separate across restarts', async () => {
+    const original = path.join(root, '图库')
+    const copy = path.join(root, '副本')
+    const restart = (dir: string) => buildApp({ port: 0, appDir: path.join(root, 'app'), defaultLibraryDir: dir, test: false })
+    const a = await openPage()
+    await a.s.startStorage()
+    failWhen = (_m, _u, keepalive) => keepalive
+    a.s.safeStorage.setItem('pe:tabs', 'original edit')
+    a.win.dispatchEvent(new Event('pagehide'))
+    const originalJournal = ls.getItem('pe:unsent')
+    expect(originalJournal).toContain('original edit')
+    await app.close()
+    await cp(original, copy, { recursive: true })
+    app = await restart(copy)
+    const b = await openPage()
+    await b.s.startStorage()
+    expect(b.s.safeStorage.getItem('pe:tabs')).toBeNull()
+    b.s.safeStorage.setItem('pe:tabs', 'copy edit')
+    b.win.dispatchEvent(new Event('pagehide'))
+    const reopened = await openPage()
+    await reopened.s.startStorage()
+    await reopened.s.settleWrites()
+    expect(await serverKv()).toEqual({ 'pe:tabs': 'copy edit' })
+    expect(ls.getItem('pe:unsent')).toBe(originalJournal)
+    await app.close()
+    app = await restart(original)
+    const returned = await openPage()
+    await returned.s.startStorage()
+    await returned.s.settleWrites()
+    expect(await serverKv()).toEqual({ 'pe:tabs': 'original edit' })
   })
 })
 
@@ -209,13 +253,66 @@ describe('写失败', () => {
 describe('图和配图', () => {
   const doc = { meta: { title: '雨夜' } }
   const img = { id: 'img_1', tabId: 't_a', batch: 'b', index: 0, createdAt: 1, seed: 1, width: 8, height: 8, model: 'm', mime: 'image/webp', size: 4, doc }
-  it('存了马上能读（内存）、写进图库文件夹；删了能撤销', async () => {
+  it('acknowledges only successful purges and retries from the first failed image', async () => {
     const { s } = await openPage()
+    await s.startStorage()
+    const images = [img, { ...img, id: 'img_2' }, { ...img, id: 'img_3' }]
+    for (const image of images) await s.imageStore.put(image, new Blob(['test']))
+    await s.settleWrites()
+    failWhen = (method, url) => method === 'DELETE' && url.includes('img_2')
+    const deleted = vi.fn()
+    const trash = new Set(images.map((image) => image.id))
+    s.imageStore.purge(images, (id) => trash.has(id), deleted)
+    await vi.waitFor(() => expect(shown.has('library-write-failed')).toBe(true))
+    expect(deleted.mock.calls).toEqual([[['img_1']]])
+    expect((await s.imageStore.list()).map((image) => image.id).sort()).toEqual(['img_2', 'img_3'])
+    trash.delete('img_3')
+    failWhen = () => false
+    await s.settleWrites()
+    expect(deleted.mock.calls).toEqual([[['img_1']], [['img_2']]])
+    expect(await s.imageStore.list()).toMatchObject([{ id: 'img_3' }])
+    expect(requests.filter((r) => r.method === 'DELETE' && r.url.includes('img_1'))).toHaveLength(1)
+  })
+  it('a locked file stays in the trash and does not block images queued after it', async () => {
+    const { s } = await openPage()
+    await s.startStorage()
+    const images = [img, { ...img, id: 'img_2' }]
+    for (const image of images) await s.imageStore.put(image, new Blob(['old']))
+    await s.settleWrites()
+    const purge = Library.prototype.purge
+    const locked = vi.spyOn(Library.prototype, 'purge').mockImplementation(function (this: Library, id: string) {
+      if (id === 'img_1') return Promise.reject(Object.assign(new Error('locked'), { code: 'EPERM' }))
+      return purge.call(this, id)
+    })
+    try {
+      const deleted = vi.fn()
+      s.imageStore.purge(images, () => true, deleted)
+      await s.imageStore.put({ ...img, id: 'img_new' }, new Blob(['paid']))
+      expect(await s.settleWrites(5000)).toBe(true)
+      expect(deleted.mock.calls).toEqual([[['img_2']]])
+      expect(shown.has('library-write-rejected-image')).toBe(true)
+      expect((await s.imageStore.list()).map((x) => x.id).sort()).toEqual(['img_1', 'img_new'])
+    } finally {
+      locked.mockRestore()
+    }
+  })
+  it('存了马上能读（内存）、写进图库文件夹；删了能撤销', async () => {
+    const { s, images } = await openPage()
     await s.startStorage()
     const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' })
     await s.imageStore.put(img, blob)
-    expect(s.imageStore.url('img_1')).toMatch(/^blob:/)
+    const url = s.imageStore.url(img.id)
+    expect(url).toMatch(/^blob:/)
+    expect(await s.imageStore.blob(img.id)).toBe(blob)
+    const thumbnail = { src: url }
+    images.push(thumbnail)
     await s.settleWrites()
+    expect(s.imageStore.url(img.id)).toBe('/api/images/img_1')
+    expect(thumbnail.src).toBe('/api/images/img_1')
+    const saved = await s.imageStore.blob(img.id)
+    expect(saved).not.toBe(blob)
+    expect(await saved.arrayBuffer()).toEqual(await blob.arrayBuffer())
+    expect(requests.at(-1)).toMatchObject({ method: 'GET', url: '/api/images/img_1' })
     expect((await s.imageStore.list()).map((x) => [x.id, x.size, x.doc])).toEqual([['img_1', 4, doc]])
     const { s: s2 } = await openPage()
     await s2.startStorage()
@@ -227,6 +324,30 @@ describe('图和配图', () => {
     s2.imageStore.restore(img)
     await s2.settleWrites()
     expect(await s2.imageStore.list('t_a')).toHaveLength(1)
+  })
+
+  it('keeps a newer pending Blob when the earlier upload is acknowledged', async () => {
+    const { s } = await openPage()
+    await s.startStorage()
+    let uploads = 0
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url === '/api/images' && ++uploads === 2) await gate
+      return fakeFetch(url, init)
+    })
+    const first = new Blob(['same'])
+    const second = first.slice()
+    await s.imageStore.put(img, first)
+    await s.imageStore.put(img, second)
+    try {
+      await vi.waitFor(() => expect(uploads).toBe(2))
+      expect(await s.imageStore.blob(img.id)).toBe(second)
+    } finally {
+      finish()
+      await s.settleWrites()
+    }
+    expect(s.imageStore.url(img.id)).toBe('/api/images/img_1')
   })
 
   it('配图（tpl-img:*）进图库文件夹；缓存（dan:*）照旧 IndexedDB', async () => {
@@ -262,12 +383,15 @@ describe('迁移（浏览器里的老数据 → 图库文件夹）', () => {
 
   it('搬全部、核对、浏览器里的不删；再启动不重复搬', async () => {
     oldData()
+    idb.set('tpl-img:broken', {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const before = new Map(ls.data)
     const { s } = await openPage()
     const progress: string[] = []
     const res = await s.startStorage(() => (d, t) => progress.push(`${d}/${t}`))
     expect(res).toMatchObject({ kv: 3, images: 2, imageBytes: 500, assets: 1, assetBytes: 50 })
-    expect(progress.at(-1)).toBe('4/4')
+    expect(progress.at(-1)).toBe('5/5')
+    expect(warn.mock.calls.map((args) => args[1])).toEqual(['gen:t_a:broken', 'tpl-img:broken'])
     expect(s.safeStorage.getItem('pe:doc:t_a')).toBe('{"meta":{"title":"芙莉莲 ✨"}}')
     expect(s.safeStorage.getItem('pe:nai')).toBe('{"state":{"token":"pst"}}')
     expect(Object.keys(await serverKv()).sort()).toEqual(['pe:doc:t_a', 'pe:library', 'pe:tabs'])
@@ -280,6 +404,43 @@ describe('迁移（浏览器里的老数据 → 图库文件夹）', () => {
     const { s: s2 } = await openPage()
     expect(await s2.startStorage()).toBeNull()
     expect(requests.some((r) => r.url.includes('/migrate/'))).toBe(false)
+  })
+
+  it.each(['localStorage', 'keys', 'gen:imported:img_2', 'tpl-img:k1', 'ver:t_a:ver_a'])('aborts without committing when reading %s throws', async (source) => {
+    oldData()
+    idb.set('ver:t_a:ver_a', { id: 'ver_a', docId: 't_a', n: 2, kind: 'gen', createdAt: 1, snapshot: {} })
+    const fail = () => { throw new Error('read failed') }
+    if (source === 'localStorage') vi.spyOn(ls, 'getItem').mockImplementation((k) => k === 'pe:tabs' ? fail() : ls.data.get(k) ?? null)
+    else if (source === 'keys') vi.spyOn(idb, 'keys').mockImplementation(fail)
+    else vi.spyOn(idb, 'get').mockImplementation((k) => k === source ? fail() : Map.prototype.get.call(idb, k))
+    const { s } = await openPage()
+    await expect(s.startStorage()).rejects.toThrow('read failed')
+    expect(requests.some((r) => r.url.endsWith('/commit'))).toBe(false)
+    expect(ls.getItem('pe:migrated')).toBeNull()
+    expect(await serverKv()).toEqual({})
+  })
+
+  it('migrates original version IDs, numbers and snapshots with their images', async () => {
+    oldData()
+    const version = { id: 'ver_old', docId: 't_a', n: 7, kind: 'ai', createdAt: 123, aiRequest: 'rain', aiCount: 2, snapshot: { meta: { title: 'old' } } }
+    idb.set('ver:t_a:ver_old', version)
+    Object.assign(idb.get('gen:t_a:img_1') as object, { versionId: version.id })
+    const { s } = await openPage()
+    expect(await s.startStorage()).toMatchObject({ versions: 1, images: 2 })
+    const res = await fakeFetch('/api/versions?doc=t_a')
+    expect(await res.json()).toEqual([version])
+    expect(await s.imageStore.list('t_a')).toMatchObject([{ id: 'img_1', versionId: 'ver_old', version: 7 }])
+  })
+
+  it('skips malformed image and version records instead of blocking every startup', async () => {
+    oldData()
+    idb.set('gen:t_a:bad id', { id: 'bad id', tabId: 't_a', blob: new Blob([new Uint8Array(3)]), doc: {} })
+    idb.set('ver:t_a:ver_bad', { id: 'ver_bad', docId: 't_a', n: 0, kind: 'gen', createdAt: 1, snapshot: {} })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { s } = await openPage()
+    expect(await s.startStorage()).toMatchObject({ images: 2, versions: 0 })
+    expect(warn.mock.calls.map((args) => args[1])).toEqual(expect.arrayContaining(['gen:t_a:bad id', 'ver:t_a:ver_bad']))
+    expect(JSON.parse(ls.getItem('pe:migrated')!)).toMatchObject({ images: 2 })
   })
 
   it('搬到一半失败：库还是空的、浏览器里的没动；下次从头来能成。搬过的浏览器（pe:migrated）换了空库也不再搬', async () => {

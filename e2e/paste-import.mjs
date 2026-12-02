@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { fixturePng, importCases } from './nai-import-fixtures.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const prefix = process.argv[3] ?? 'paste'
@@ -27,7 +28,7 @@ page.on('pageerror', (e) => errors.push(String(e)))
 await page.goto(E2E_URL)
 await resetStore(page, { theme })
 await page.reload()
-await page.waitForLoadState('networkidle')
+await page.getByTestId('status-bar').waitFor()
 await page.waitForTimeout(300)
 
 const fails = []
@@ -56,8 +57,8 @@ await page.keyboard.press('Escape')
 await intake.waitFor({ state: 'detached' })
 
 if (!shotsOnly) {
-  const pasteFile = async (path, where) => {
-    const b64 = readFileSync(path).toString('base64')
+  const pasteFile = async (bytes, where) => {
+    const b64 = bytes.toString('base64')
     await page.evaluate(async (b64) => {
       const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bin], { type: 'image/png' }) })])
@@ -67,19 +68,15 @@ if (!shotsOnly) {
   }
   const dialog = page.getByTestId('import-dialog')
   const blank = () => page.mouse.click(720, 880)
-  for (const [label, path] of [
-    ['NAI 图片（seed 1790379537，剪贴板会剥掉文本块，读 alpha）', c2 && join(dir, c2)],
-    ['t2（只有 alpha）', existsSync(t2) && t2],
+  for (const [label, bytes, customStandard] of [
+    ['NAI 图片（seed 1790379537，剪贴板会剥掉文本块，读 alpha）', c2 ? readFileSync(join(dir, c2)) : await fixturePng(page, { ...importCases[0], seed: 1790379537, clipboard: true }), true],
+    ['t2（只有 alpha）', existsSync(t2) ? readFileSync(t2) : await fixturePng(page, importCases.find((c) => c.alphaOnly)), false],
   ]) {
-    if (!path) {
-      console.log('跳过', label, '：找不到样图')
-      continue
-    }
-    await pasteFile(path, blank)
+    await pasteFile(bytes, blank)
     await page.getByTestId('intake-import').click({ timeout: 5000 }).catch(() => {})
     await dialog.waitFor({ timeout: 5000 }).catch(() => {})
     check(await dialog.isVisible(), `${label}：Ctrl+V 打开导入弹窗`)
-    if (label.startsWith('C2')) {
+    if (customStandard) {
       const text = await dialog.innerText()
       check(text.includes('Custom') && text.includes('Standard'), 'NAI 图片：位置 Custom、质量 Standard 都读出来了')
     }

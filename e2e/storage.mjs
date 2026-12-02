@@ -1,6 +1,5 @@
 import { chromium } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { E2E_URL, isolate, resetStore, settled, stored } from './store.mjs'
 
@@ -158,7 +157,7 @@ await page.getByTestId('library-input').fill('relative\\dir')
 await page.getByTestId('library-apply').click()
 await page.waitForTimeout(300)
 check((await page.getByTestId('library-hint').innerText()) === '请输入完整路径', `相对路径：红字「请输入完整路径」（${await page.getByTestId('library-hint').innerText()}）`)
-const nowhere = path.join(os.tmpdir(), `pe-e2e-nope-${Date.now()}`, 'x')
+const nowhere = path.join(path.dirname(dir0), `pe-e2e-nope-${Date.now()}`, 'x')
 await page.getByTestId('library-input').fill(nowhere)
 await page.getByTestId('library-apply').click()
 await page.waitForTimeout(300)
@@ -166,7 +165,7 @@ check((await page.getByTestId('library-hint').innerText()) === '上级文件夹�
 await page.keyboard.press('Escape')
 await page.waitForTimeout(300)
 check((await page.getByTestId('library-edit').getAttribute('data-open')) === null, 'Esc 收起')
-const other = path.join(os.tmpdir(), `pe-e2e-other-${Date.now()}`)
+const other = path.join(path.dirname(dir0), `pe-e2e-other-${Date.now()}`)
 await page.getByTestId('library-change').click()
 await page.getByTestId('library-input').fill(other)
 await Promise.all([page.waitForEvent('load'), page.getByTestId('library-apply').click()])

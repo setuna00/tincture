@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 export type AiKind = 'openai' | 'anthropic' | 'google' | 'compatible'
 export interface AiServiceReq {
   kind: AiKind
@@ -28,7 +29,7 @@ export interface AiAsk {
   messages: AiMessage[]
 }
 
-const offline = (e: unknown): AiError => ({ error: 'network', message: `无法连接本地服务：${e instanceof Error ? e.message : String(e)}` })
+const offline = (e: unknown): AiError => ({ error: 'network', message: tr('ai.cannotConnectToTheLocalService', { v0: e instanceof Error ? e.message : String(e) }) })
 
 export async function askAi(req: AiAsk, onEvent: (e: AiEvent) => void, signal?: AbortSignal): Promise<void> {
   let r: Response

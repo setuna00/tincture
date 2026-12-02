@@ -60,17 +60,19 @@ function messagesOf(v: unknown): ModelMessage[] {
 }
 
 const keyOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+// Provider-specific credential headers must never be forwarded to a redirect destination.
+const fetchWithoutRedirects: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' })
 /** HTTP headers cannot carry non-ASCII API keys. */
 const badKey = (key: string): AiError | null => (/[^\x21-\x7e]/.test(key) ? { error: 'unauthorized', message: 'API Key 含有无法使用的字符' } : null)
 
 /** An explicit string prevents the SDK from silently using environment API keys. */
 export function modelOf(s: AiService, key: string): LanguageModel {
-  const baseURL = s.url
-  if (s.kind === 'openai') return createOpenAI({ apiKey: key, baseURL })(s.model)
-  if (s.kind === 'anthropic') return createAnthropic({ apiKey: key, baseURL })(s.model)
-  if (s.kind === 'google') return createGoogleGenerativeAI({ apiKey: key, baseURL })(s.model)
+  const options = { baseURL: s.url, fetch: key ? fetchWithoutRedirects : fetch }
+  if (s.kind === 'openai') return createOpenAI({ apiKey: key, ...options })(s.model)
+  if (s.kind === 'anthropic') return createAnthropic({ apiKey: key, ...options })(s.model)
+  if (s.kind === 'google') return createGoogleGenerativeAI({ apiKey: key, ...options })(s.model)
   // Omit Authorization for keyless local servers such as Ollama and LM Studio.
-  return createOpenAICompatible({ name: 'compatible', baseURL, ...(key ? { apiKey: key } : {}) })(s.model)
+  return createOpenAICompatible({ name: 'compatible', ...options, ...(key ? { apiKey: key } : {}) })(s.model)
 }
 
 function errorBody(e: APICallError | StreamProviderError): Record<string, unknown> {
@@ -167,7 +169,8 @@ async function listModels(s: AiService, key: string, signal: AbortSignal): Promi
   const url = `${s.url}/models${s.kind === 'anthropic' ? '?limit=1000' : s.kind === 'google' ? '?pageSize=1000' : ''}`
   let res: Response
   try {
-    res = await fetch(url, { headers, signal })
+    const request = key ? fetchWithoutRedirects : fetch
+    res = await request(url, { headers, signal })
   } catch (e) {
     throw new APICallError({ message: `Cannot connect to API: ${e instanceof Error ? e.message : String(e)}`, url, requestBodyValues: {}, cause: e })
   }

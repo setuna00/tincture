@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { ArrowLeft01Icon } from '@hugeicons/core-free-icons'
@@ -18,14 +20,13 @@ import { Zoom } from './detail'
 const back = () => useGalleryUi.getState().set({ viewing: null })
 
 export function ViewerBar({ items, id }: { items: GenImage[]; id: string }) {
+  useTranslation()
   const i = items.findIndex((x) => x.id === id)
   const rightOpen = usePrefs((s) => s.galleryRightOpen)
   return (
     <header className={cn('app-drag flex items-center gap-2 pt-5 pb-2.5 pl-6', rightOpen ? 'pr-6' : RIGHT_EDGE_PR)} data-testid="gallery-viewer-bar">
       <Button variant="ghost" size="sm" className="-ml-2 h-7 gap-1 text-[13px] text-ink-2" onClick={back} data-testid="gallery-viewer-back">
-        <Icon icon={ArrowLeft01Icon} size={14} />
-        返回
-      </Button>
+        <Icon icon={ArrowLeft01Icon} size={14} />{tr('gallery.viewer.back')}</Button>
       <span className="text-[13px] text-ink-2 tabular-nums" data-testid="gallery-viewer-index">
         {i + 1} / {items.length}
       </span>
@@ -34,6 +35,7 @@ export function ViewerBar({ items, id }: { items: GenImage[]; id: string }) {
 }
 
 export function GalleryViewer({ items, id }: { items: GenImage[]; id: string }) {
+  useTranslation()
   const [zoom, setZoom] = useState(false)
   const pick = (id: string) => useGalleryUi.getState().set({ viewing: id, selected: [id], anchor: id, cursor: id })
   const i = items.findIndex((x) => x.id === id)
@@ -56,6 +58,7 @@ export function GalleryViewer({ items, id }: { items: GenImage[]; id: string }) 
 }
 
 function Stage({ img, onZoom }: { img: GenImage; onZoom: () => void }) {
+  useTranslation()
   const { box, fit, zoomed, panning, transform, handlers, moved } = useZoomPan()
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cancelClick = () => {

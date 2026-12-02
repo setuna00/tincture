@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { createDocStore, findSection } from '@/store/doc'
 import { blankDoc } from '@/store/sample'
 import type { Chip, Section } from '@/types'
-import { chipsFromTemplate, linkState, sameChips, templateChips } from './template-link'
+import { chipsFromTemplate, linkState, sameChipContent, templateChips } from './template-link'
 
 const c = (text: string, extra: Partial<Chip> = {}): Chip => ({ id: `c-${text}`, text, type: 'tag', weight: 1, disabled: false, ...extra })
 const tpl = { id: 'st1', chips: templateChips([c('smile'), c('blush', { weight: 0.8 }), c('hug', { type: 'interaction', interaction: 'mutual' })]) }
 
-describe('sameChips', () => {
+describe('sameChipContent', () => {
   it('chip id 不同不算不一样；文字 / 类型 / 权重 / 互动前缀 / 禁用 / 顺序 任何一样变了都算', () => {
     const base = chipsFromTemplate(tpl.chips)
-    expect(sameChips(base, tpl.chips)).toBe(true)
+    expect(sameChipContent(base, tpl.chips)).toBe(true)
     const variants: Chip[][] = [
       base.map((x, i) => (i === 0 ? { ...x, text: 'smiling' } : x)),
       base.map((x, i) => (i === 0 ? { ...x, type: 'artist' as const } : x)),
@@ -21,11 +21,11 @@ describe('sameChips', () => {
       base.slice(0, 2),
       [...base, c('tears')],
     ]
-    for (const chips of variants) expect(sameChips(chips, tpl.chips)).toBe(false)
+    for (const chips of variants) expect(sameChipContent(chips, tpl.chips)).toBe(false)
   })
 
   it('浮点权重按值比（1.1 和 1.1000000000000001 一样）', () => {
-    expect(sameChips([c('a', { weight: 1.1 })], [{ ...c('a'), weight: 1.1000000000000001 }])).toBe(true)
+    expect(sameChipContent([c('a', { weight: 1.1 })], [{ ...c('a'), weight: 1.1000000000000001 }])).toBe(true)
   })
 })
 

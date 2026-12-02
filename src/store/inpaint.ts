@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
 import { create } from 'zustand'
 import { readPixels } from '@/lib/inpaint-image'
@@ -12,11 +13,10 @@ export interface InpaintSession {
   undo: Uint8Array[]
   redo: Uint8Array[]
   prefill: Uint8Array | null
-  px: Pixels
 }
 
 interface InpaintState {
-  open: { tabId: string; docId: string; img: GenImage } | null
+  open: { tabId: string; docId: string; img: GenImage; px: Pixels } | null
   tool: InpaintTool
   /** Diameter is in source-image pixels and must be a multiple of 16. */
   size: number
@@ -39,25 +39,26 @@ export const currentSession = (): InpaintSession | null => {
   return o ? (sessions.get(o.img.id) ?? null) : null
 }
 
+const inpaintBusy = () => useInpaint.getState().open || useGen.getState().running
+
 export async function openInpaint(tabId: string, docId: string, img: GenImage) {
-  if (useInpaint.getState().open || useGen.getState().running) return
+  if (inpaintBusy()) return
   if (!inpaintModelId(getDocStore(tabId).getState().doc.settings)) return
-  let s = sessions.get(img.id)
+  const px = await readPixels(await imageBlob(img))
+  if (inpaintBusy()) return
   let prefilled = false
-  if (!s) {
-    const px = await readPixels(await imageBlob(img))
+  if (!sessions.has(img.id)) {
     const mask = newMask(px.width, px.height)
     prefilled = prefillTransparent(mask, px)
-    s = { mask, undo: [], redo: [], prefill: prefilled ? mask.grid.slice() : null, px }
-    sessions.set(img.id, s)
+    sessions.set(img.id, { mask, undo: [], redo: [], prefill: prefilled ? mask.grid.slice() : null })
   }
-  useInpaint.setState((st) => ({ open: { tabId, docId, img }, hide: false, rev: st.rev + 1 }))
-  if (prefilled) toast('已按透明区域涂好蒙版', { id: 'inpaint-prefill' })
+  useInpaint.setState((st) => ({ open: { tabId, docId, img, px }, hide: false, rev: st.rev + 1 }))
+  if (prefilled) toast(tr('gen.inpaint.prefilled'), { id: 'inpaint-prefill' })
 }
 
 export const closeInpaint = () => useInpaint.setState({ open: null })
 
-const bump = () => useInpaint.setState((st) => ({ rev: st.rev + 1 }))
+export const markMaskChanged = () => useInpaint.setState((st) => ({ rev: st.rev + 1 }))
 
 export function editMask(f: (m: Mask) => void) {
   const s = currentSession()
@@ -68,7 +69,7 @@ export function editMask(f: (m: Mask) => void) {
   s.undo.push(before)
   if (s.undo.length > UNDO_MAX) s.undo.shift()
   s.redo = []
-  bump()
+  markMaskChanged()
 }
 
 export function beginStroke() {
@@ -83,7 +84,7 @@ export function endStroke() {
   const last = s.undo[s.undo.length - 1]
   if (last && last.every((x, i) => x === s.mask.grid[i])) s.undo.pop()
   else s.redo = []
-  bump()
+  markMaskChanged()
 }
 
 export function undoMask() {
@@ -91,23 +92,24 @@ export function undoMask() {
   if (!s?.undo.length) return
   s.redo.push(s.mask.grid.slice())
   s.mask.grid.set(s.undo.pop()!)
-  bump()
+  markMaskChanged()
 }
 export function redoMask() {
   const s = currentSession()
   if (!s?.redo.length) return
   s.undo.push(s.mask.grid.slice())
   s.mask.grid.set(s.redo.pop()!)
-  bump()
+  markMaskChanged()
 }
 
 export async function runInpaint() {
   const o = useInpaint.getState().open
   const s = currentSession()
   if (!o || !s || maskEmpty(s.mask)) return
+  const { tabId, docId, img } = o
   const { strength } = useInpaint.getState()
   closeInpaint()
-  const before = new Set((useGen.getState().history[o.docId] ?? []).map((x) => x.id))
-  await useGen.getState().generate(o.tabId, { source: o.img, mask: { ...s.mask, grid: s.mask.grid.slice() }, prefill: s.prefill, strength })
-  if ((useGen.getState().history[o.docId] ?? []).some((x) => !before.has(x.id) && x.sourceId === o.img.id)) sessions.delete(o.img.id)
+  const before = new Set((useGen.getState().history[docId] ?? []).map((x) => x.id))
+  await useGen.getState().generate(tabId, { source: img, mask: { ...s.mask, grid: s.mask.grid.slice() }, prefill: s.prefill, strength })
+  if ((useGen.getState().history[docId] ?? []).some((x) => !before.has(x.id) && x.sourceId === img.id)) sessions.delete(img.id)
 }

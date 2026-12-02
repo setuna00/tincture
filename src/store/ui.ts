@@ -48,7 +48,11 @@ export const useUi = create<UiState>()((set, get) => ({
     }),
   selectRange: (ids, anchor) => set((s) => ({ ...chips(ids), anchorChipId: anchor ?? s.anchorChipId, focusSectionId: null, focusCharacterId: null })),
   setSelection: (ids) => set({ ...chips(ids), focusSectionId: null, focusCharacterId: null }),
-  focusSection: (focusSectionId) => set((s) => ({ focusSectionId, focusCharacterId: focusSectionId ? null : s.focusCharacterId })),
+  focusSection: (focusSectionId) => set((s) => ({
+    ...(focusSectionId !== null && focusSectionId !== s.focusSectionId && chips([])),
+    focusSectionId,
+    focusCharacterId: focusSectionId ? null : s.focusCharacterId,
+  })),
   selectCharacter: (focusCharacterId) => set({ ...chips([]), focusSectionId: null, focusCharacterId }),
   blur: () => set({ ...chips([]), focusSectionId: null, focusCharacterId: null }),
   escape: (charOf) => {

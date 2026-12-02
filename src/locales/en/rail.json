@@ -1,0 +1,25 @@
+{
+  "pages": {
+    "editor": "Editor",
+    "gallery": "Gallery",
+    "discover": "Encyclopedia",
+    "gacha": "Gacha",
+    "artists": "Artists",
+    "library": "Templates",
+    "playground": "Playground",
+    "settings": "Settings"
+  },
+  "chipLang": {
+    "en-zh": "English first",
+    "zh-en": "Chinese first",
+    "en": "English only",
+    "zh": "Chinese only"
+  },
+  "openDocumentFirst": "Create or open a document first",
+  "askAi": "Ask AI",
+  "tagLanguageCurrent": "Tag display language: {{language}}",
+  "displayLanguage": "Display language",
+  "tagLanguage": "Tag display language",
+  "switchLight": "Switch to light theme",
+  "switchDark": "Switch to dark theme"
+}

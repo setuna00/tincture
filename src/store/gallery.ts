@@ -1,7 +1,12 @@
+import { t as tr } from '@/i18n'
+import { goToPage } from '@/lib/route'
+import { freeName, nameTaken } from '@/lib/names'
 import { create } from 'zustand'
 import { toast } from 'sonner'
+import { emptyDoc } from '@/lib/empty-doc'
 import { emptyFilters, factsOf, forget, restore, setFav, splitCharacters, type DocFacts, type Filters, type GalleryMarks } from '@/lib/gallery'
 import { dirImages, dirSubtree } from '@/lib/gallery-stacks'
+import { IMPORTED } from '@/lib/gallery-ids'
 import { genderOptions } from '@/lib/gender'
 import { newId, parsePrompt, toChip } from '@/lib/nai'
 import { naiModelId } from '@/lib/nai-api'
@@ -10,20 +15,20 @@ import { modelName } from '@/lib/nai-models'
 import { effectiveSettings } from '@/lib/nai-write'
 import { aliasOf, chipZh, lookupTag } from '@/lib/tagdb'
 import { dropThumb } from '@/lib/thumbs'
+import { captureUndo } from '@/lib/undo'
 import { confirmDelete } from './confirm'
-import { byNewest, forgetImages, useGen, type GenImage } from './gen'
+import { byNewest, forgetImages, mergeImageHistory, useGen, type GenImage } from './gen'
 import { isImage } from './import'
 import { newDocSettings, NSFW_MAX_LEVEL, usePrefs } from './prefs'
 import { moveImagesToTrash, useMarks } from './gallery-marks'
 import { nameKey } from './gallery-names'
-import { useLibrary } from './library'
+import { useLibrary, type RecentCopy } from './library'
 import { imageStore } from './storage'
 import { tabOfDoc, tabOfSaved, useTabs } from './tabs'
 import { loadVersions, recordVersion } from './versions'
 import type { Doc } from '@/types'
 
-export const IMPORTED = 'imported'
-export { useMarks }
+export { IMPORTED, useMarks }
 
 interface GalleryData {
   images: GenImage[] | null
@@ -36,15 +41,16 @@ export const useGallery = create<GalleryData>()((set, get) => ({
   images: null,
   load: () =>
     (loading ??= (async () => {
-      let list: GenImage[] = []
+      let list: GenImage[]
       try {
         list = await imageStore.list()
       } catch {
+        loading = null
+        return
       }
       // Merge in-memory results because a generation can finish before its image upload reaches the library.
-      const ids = new Set(list.map((x) => x.id))
-      for (const l of Object.values(useGen.getState().history)) for (const x of l ?? []) if (!ids.has(x.id)) list.push(x)
-      if (!get().images) set({ images: list.sort(byNewest) })
+      const local = [...(get().images ?? []), ...Object.values(useGen.getState().history).flatMap((l) => l ?? [])]
+      set({ images: mergeImageHistory(list, local) })
     })()),
 }))
 
@@ -115,44 +121,45 @@ export async function trashImages(ids: readonly string[]) {
   if (!ids.length) return
   const fresh = ids.filter((id) => !(id in useMarks.getState().trash))
   if (!fresh.length) return
-  const ok = await confirmDelete({ title: fresh.length > 1 ? `将 ${fresh.length} 张图片移至回收站？` : '将这张图片移至回收站？', body: '可在回收站中恢复', action: '移至回收站' })
+  const ok = await confirmDelete({ title: fresh.length > 1 ? tr('gallery.actions.moveImagesToTrash', { v0: fresh.length, count: fresh.length }) : tr('gallery.actions.moveThisImageToTrash'), body: tr('gallery.actions.imagesCanBeRestoredFromTrash'), action: tr('gallery.actions.moveToTrash') })
   if (!ok) return
   moveImagesToTrash(fresh)
-  useGalleryUi.getState().set({ selected: [], anchor: null })
+  useGalleryUi.getState().set(emptyGallerySelection())
 }
 
 export function restoreImages(ids: readonly string[]) {
   if (!ids.length) return
   useMarks.setState(restore(marks(), ids))
-  useGalleryUi.getState().set({ selected: [], anchor: null })
-  toast(ids.length > 1 ? `已恢复 ${ids.length} 张图片` : '已恢复图片', { id: 'gallery-restore' })
+  useGalleryUi.getState().set(emptyGallerySelection())
+  toast(ids.length > 1 ? tr('gallery.actions.restoredImages', { v0: ids.length, count: ids.length }) : tr('gallery.actions.restoredImage'), { id: 'gallery-restore' })
 }
 
-export async function purgeImages(ids: readonly string[], ask: { title: string; action: string } = { title: ids.length > 1 ? `永久删除 ${ids.length} 张图片？` : '永久删除这张图片？', action: '永久删除' }) {
+export async function purgeImages(ids: readonly string[], ask: { title: string; action: string } = { title: ids.length > 1 ? tr('gallery.actions.permanentlyDeleteImages', { v0: ids.length, count: ids.length }) : tr('gallery.actions.permanentlyDeleteThisImage'), action: tr('gallery.actions.permanentlyDelete') }) {
   if (!ids.length) return
-  if (!(await confirmDelete({ ...ask, body: '删除后无法恢复' }))) return
-  const set = new Set(ids)
-  const images = useGallery.getState().images ?? []
-  const gone = images.filter((x) => set.has(x.id))
-  useGallery.setState({ images: images.filter((x) => !set.has(x.id)) })
-  useMarks.setState(forget(marks(), ids))
-  useMarks.setState((s) => ({
-    dirs: s.dirs.map((d) => (ids.some((id) => d.items[id]) ? { ...d, items: Object.fromEntries(Object.entries(d.items).filter(([k]) => !set.has(k))) } : d)),
-    imageNames: Object.fromEntries(Object.entries(s.imageNames).filter(([k]) => !set.has(k))),
-    covers: Object.fromEntries(Object.entries(s.covers ?? {}).filter(([k]) => !set.has(k))),
-  }))
-  useGalleryUi.getState().set({ selected: [], anchor: null, viewing: null, side: null })
-  forgetImages(set)
-  for (const img of gone) {
-    imageStore.purge(img)
-    dropThumb(img.id)
-  }
-  toast(gone.length > 1 ? `已永久删除 ${gone.length} 张图片` : '已永久删除图片', { id: 'gallery-purge' })
+  const trash = useMarks.getState().trash
+  if (!(await confirmDelete({ ...ask, body: tr('gallery.actions.deletedImagesCannotBeRestored') }))) return
+  const requested = new Set(ids)
+  const images = (useGallery.getState().images ?? []).filter((x) => requested.has(x.id))
+  useGalleryUi.getState().set({ ...emptyGallerySelection(), viewing: null, side: null })
+  const stillTrashed = (id: string) => id in trash && useMarks.getState().trash[id] === trash[id]
+  imageStore.purge(images, stillTrashed, (deleted) => {
+    const gone = new Set(deleted)
+    useGallery.setState((s) => ({ images: s.images?.filter((x) => !gone.has(x.id)) ?? null }))
+    useMarks.setState((s) => ({
+      ...forget(s, deleted),
+      dirs: s.dirs.map((d) => (deleted.some((id) => d.items[id]) ? { ...d, items: Object.fromEntries(Object.entries(d.items).filter(([k]) => !gone.has(k))) } : d)),
+      imageNames: Object.fromEntries(Object.entries(s.imageNames).filter(([k]) => !gone.has(k))),
+      covers: Object.fromEntries(Object.entries(s.covers ?? {}).filter(([k]) => !gone.has(k))),
+    }))
+    forgetImages(gone)
+    for (const id of deleted) dropThumb(id)
+    toast(deleted.length > 1 ? tr('gallery.actions.permanentlyDeletedImages', { v0: deleted.length, count: deleted.length }) : tr('gallery.actions.permanentlyDeletedImage'), { id: 'gallery-purge' })
+  })
 }
 
 export function emptyTrash() {
   const ids = Object.keys(useMarks.getState().trash).filter((id) => useGallery.getState().images?.some((x) => x.id === id))
-  return purgeImages(ids, { title: `清空回收站中的 ${ids.length} 张图片？`, action: '清空回收站' })
+  return purgeImages(ids, { title: tr('gallery.actions.emptyImagesFromTrash', { v0: ids.length, count: ids.length }), action: tr('gallery.actions.emptyTrash') })
 }
 
 export type Scope = 'all' | 'fav' | 'trash' | `dir:${string}` | `doc:${string}` | `tpl:${string}`
@@ -170,15 +177,24 @@ export interface GalleryUi {
   renamingDir: string | null
   renamingName: boolean
   menu: 'cell' | 'blank'
+  /** Documents folded in the group-by-document view; kept for this session only. */
+  foldedDocs: string[]
   set(patch: Partial<Omit<GalleryUi, 'set'>>): void
+}
+
+export function emptyGallerySelection(): Pick<GalleryUi, 'selected' | 'anchor'> {
+  return { selected: [], anchor: null }
+}
+
+export function enterGalleryScope(scope: Scope) {
+  useGalleryUi.getState().set({ scope, ...emptyGallerySelection(), viewing: null, side: null, inStack: null })
 }
 
 export const useGalleryUi = create<GalleryUi>()((set) => ({
   scope: 'all',
   query: '',
   filters: emptyFilters(),
-  selected: [],
-  anchor: null,
+  ...emptyGallerySelection(),
   cursor: null,
   viewing: null,
   inStack: null,
@@ -186,6 +202,7 @@ export const useGalleryUi = create<GalleryUi>()((set) => ({
   renamingDir: null,
   renamingName: false,
   menu: 'cell',
+  foldedDocs: [],
   set: (patch) => set(patch),
 }))
 
@@ -194,9 +211,7 @@ const dirName = (id: string) => useMarks.getState().dirs.find((d) => d.id === id
 export function createDir(ids: readonly string[] = []): string {
   const id = newId('dir')
   const now = Date.now()
-  const names = new Set(useMarks.getState().dirs.map((d) => d.name))
-  let name = '新合集'
-  for (let i = 2; names.has(name); i++) name = `新合集 ${i}`
+  const name = freeName(tr('gallery.actions.newCollection'), useMarks.getState().dirs.map((d) => d.name))
   useMarks.setState((s) => ({ dirs: [...s.dirs, { id, name, parent: null, items: Object.fromEntries(ids.map((x) => [x, now])), createdAt: now }] }))
   useGalleryUi.getState().set({ renamingDir: id })
   if (!usePrefs.getState().galleryLeftOpen) usePrefs.getState().set({ galleryLeftOpen: true })
@@ -207,6 +222,8 @@ export function renameDir(id: string, name: string) {
   const n = name.trim()
   useGalleryUi.getState().set({ renamingDir: null })
   if (!n) return
+  const clash = nameTaken(useMarks.getState().dirs, n, (d) => d.name, id)
+  if (clash) return void toast.error(tr('gallery.actions.aCollectionNamedAlreadyExists', { v0: clash.name }))
   useMarks.setState((s) => ({ dirs: s.dirs.map((d) => (d.id === id ? { ...d, name: n } : d)) }))
 }
 
@@ -216,25 +233,25 @@ export async function deleteDir(id: string) {
   if (!d) return
   const sub = dirSubtree(dirs, id)
   const n = dirImages(dirs, id).size
-  const ok = await confirmDelete({ title: `删除合集「${d.name}」？`, body: `合集中的 ${n} 张图片将从合集中移除，图片本身不受影响。`, action: '删除合集' })
+  const ok = await confirmDelete({ title: tr('gallery.actions.deleteCollection', { v0: d.name }), body: tr('gallery.actions.imagesWillBeRemovedFromTheCollection', { v0: n, count: n }), action: tr('gallery.actions.deleteCollection2') })
   if (!ok) return
   const gone = dirs.filter((x) => sub.includes(x.id))
   useMarks.setState((s) => ({ dirs: s.dirs.filter((x) => !sub.includes(x.id)) }))
   const ui = useGalleryUi.getState()
-  if (ui.scope.startsWith('dir:') && sub.includes(ui.scope.slice(4))) ui.set({ scope: 'all', selected: [], anchor: null, viewing: null, side: null, inStack: null })
-  toast(`已删除合集「${d.name}」`, { id: 'gallery-dir-delete', action: { label: '撤销', onClick: () => useMarks.setState((s) => ({ dirs: [...s.dirs, ...gone] })) } })
+  if (ui.scope.startsWith('dir:') && sub.includes(ui.scope.slice(4))) enterGalleryScope('all')
+  toast(tr('gallery.actions.deletedCollection', { v0: d.name }), { id: 'gallery-dir-delete', action: { label: tr('gallery.actions.undo'), onClick: () => useMarks.setState((s) => ({ dirs: [...s.dirs, ...gone] })) } })
 }
 
 export function addToDir(id: string, ids: readonly string[]) {
   const name = dirName(id)
   const fresh = ids.filter((x) => !useMarks.getState().dirs.find((d) => d.id === id)?.items[x])
   if (!fresh.length) {
-    toast(ids.length > 1 ? `${ids.length} 张图片已在「${name}」中` : `图片已在「${name}」中`, { id: 'gallery-dir-add' })
+    toast(ids.length > 1 ? tr('gallery.actions.imagesAreAlreadyIn', { v0: ids.length, v1: name, count: ids.length }) : tr('gallery.actions.imageIsAlreadyIn', { v0: name }), { id: 'gallery-dir-add' })
     return
   }
   const now = Date.now()
   useMarks.setState((s) => ({ dirs: s.dirs.map((d) => (d.id === id ? { ...d, items: { ...d.items, ...Object.fromEntries(fresh.map((x) => [x, now])) } } : d)) }))
-  toast(fresh.length > 1 ? `已将 ${fresh.length} 张图片加入「${name}」` : `已将图片加入「${name}」`, { id: 'gallery-dir-add', action: { label: '撤销', onClick: () => dropFromDir(id, fresh) } })
+  toast(fresh.length > 1 ? tr('gallery.actions.addedImagesTo', { v0: fresh.length, v1: name, count: fresh.length }) : tr('gallery.actions.addedImageTo', { v0: name }), { id: 'gallery-dir-add', action: { label: tr('gallery.actions.undo'), onClick: () => dropFromDir(id, fresh) } })
 }
 
 function dropFromDir(id: string, ids: readonly string[]) {
@@ -243,14 +260,16 @@ function dropFromDir(id: string, ids: readonly string[]) {
 }
 
 export function removeFromDir(id: string, ids: readonly string[]) {
-  const before = useMarks.getState().dirs.find((d) => d.id === id)
+  const collection = () => useMarks.getState().dirs.find((d) => d.id === id)
+  const before = collection()
   const set = new Set(ids)
   if (!before || !Object.keys(before.items).some((k) => set.has(k))) return
   dropFromDir(id, ids)
+  const undo = captureUndo(collection, () => useMarks.setState((s) => ({ dirs: s.dirs.map((d) => d.id === id ? before : d) })))
   const n = ids.length
-  toast(n > 1 ? `已从「${dirName(id)}」中移除 ${n} 张图片` : `已从「${dirName(id)}」中移除图片`, {
+  toast(n > 1 ? tr('gallery.actions.removedImagesFrom', { v0: dirName(id), v1: n, count: n }) : tr('gallery.actions.removedImageFrom', { v0: dirName(id) }), {
     id: 'gallery-dir-remove',
-    action: { label: '撤销', onClick: () => useMarks.setState((s) => ({ dirs: s.dirs.map((d) => (d.id === id ? before : d)) })) },
+    action: { label: tr('gallery.actions.undo'), onClick: undo },
   })
 }
 
@@ -262,7 +281,7 @@ export async function openImage(img: GenImage) {
   if (open) tabs.activate(open)
   else {
     const lib = useLibrary.getState()
-    const recent = lib.recent.find((r) => r.doc.meta.docId === docId)
+    const recent = lib.recent.find((r): r is RecentCopy => r.doc?.meta.docId === docId)
     const saved = lib.docs.find((d) => d.doc.meta.docId === docId)
     let doc: Doc
     let link: string | undefined
@@ -287,24 +306,27 @@ export async function openImage(img: GenImage) {
 function showInEditor(docId: string, imgId: string) {
   useGen.getState().select(docId, imgId)
   usePrefs.getState().set({ rightTab: 'gen' })
-  location.hash = '/'
+  goToPage('editor')
 }
 
 async function adoptImported(img: GenImage) {
+  const blob = await imageStore.blob(img.id).catch(() => null)
+  if (!blob?.size) return void toast.error(tr('editor.intake.cannotReadImage'))
   const docId = newId('d')
   const doc = structuredClone(img.doc)
   doc.meta = { title: img.doc.meta.title, docId, createdAt: Date.now() }
   await loadVersions(docId)
-  const v = recordVersion(doc, { kind: 'gen' })
+  const v = recordVersion(docId, doc, { kind: 'gen' })
   const moved: GenImage = { ...img, tabId: docId, ...(v ? { versionId: v.id, version: v.n } : {}) }
+  try {
+    await imageStore.put(moved, blob)
+  } catch {
+    return void toast.error(tr('storage.writeRejected.image'))
+  }
   const oldKey = nameKey(img)
   const newKey = nameKey(moved)
   const named = oldKey ? useMarks.getState().stackNames[oldKey] : undefined
   if (named && newKey) useMarks.setState((s) => ({ stackNames: { ...s.stackNames, [newKey]: named } }))
-  try {
-    await imageStore.put(moved, await imageStore.blob(img.id))
-  } catch {
-  }
   useGallery.setState((s) => ({ images: s.images?.map((x) => (x.id === img.id ? moved : x)) ?? null }))
   useGen.setState((s) => ({ history: { ...s.history, [docId]: [moved] }, imageDocs: s.imageDocs ? new Set([...s.imageDocs, docId]) : s.imageDocs }))
   const tabs = useTabs.getState()
@@ -332,7 +354,7 @@ export async function externalRecord(file: File, tabId: string, any = false): Pr
     model = naiModelId(effectiveSettings(doc.settings))
     width = p.gen.width
     height = p.gen.height
-  } else doc = { base: { prompt: [], uc: [] }, characters: [], settings: newDocSettings(), meta: { title: '未命名', createdAt: Date.now() } }
+  } else doc = emptyDoc(tr('gallery.actions.untitled'), newDocSettings())
   doc.meta.title = file.name.replace(/\.[^.]+$/, '') || doc.meta.title
   try {
     const bmp = await createImageBitmap(file)
@@ -358,12 +380,12 @@ export async function importToGallery(files: File[], any = false): Promise<strin
   }
   const bad = files.length - recs.length
   if (!recs.length) {
-    toast.error('未读取到图片信息', { description: '请使用 NAI 下载的原图，或在 NAI 中点击「复制」' })
+    toast.error(tr('gallery.actions.noImageInformationFound'), { description: tr('gallery.actions.useTheOriginalImageDownloadedFromNAI') })
     return []
   }
   await useGallery.getState().load()
   for (const [i, r] of recs.entries()) await imageStore.put(r, blobs.get(i)!).catch(() => {})
   useGallery.setState((s) => ({ images: [...recs, ...(s.images ?? [])].sort(byNewest) }))
-  toast(`已导入 ${recs.length} 张图片`, bad ? { description: `${bad} 个文件不是 NAI 图片，未导入` } : undefined)
+  toast(tr('gallery.actions.importedImages', { v0: recs.length, count: recs.length }), bad ? { description: tr('gallery.actions.filesAreNotNAIImagesAndWere', { v0: bad, count: bad }) } : undefined)
   return recs.map((r) => r.id)
 }

@@ -1,3 +1,5 @@
+import { currentLang, t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import type { CSSProperties } from 'react'
 import { ArrowDataTransferHorizontalIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
@@ -20,7 +22,7 @@ export function weightIntensity(w: number) {
 }
 
 export function chipAttrs(chip: Chip) {
-  const zh = chipZh(chip)
+  const zh = currentLang() === 'zh' ? chipZh(chip) : undefined
   const st = tagStatus(chip)
   return {
     'data-cat': st.status === 'variant' || st.status === 'alias' ? chipCategory({ ...chip, text: st.base! }) : st.status === 'unknown' ? 'text' : chipCategory(chip),
@@ -41,17 +43,21 @@ const PREFIX: Partial<Record<Chip['type'], (c: Chip) => string>> = {
   textrender: () => 'Text:',
 }
 
-export function WeightSeg({ weight }: { weight: number }) {
-  if (weight === 1) return null
+/** `from` shows a weight change as "1→1.2" (AI preview). */
+export function WeightSeg({ weight, from }: { weight: number; from?: number }) {
+  useTranslation()
+  if (weight === 1 && from === undefined) return null
   const dir = weight < 0 ? 'neg' : weight > 1 ? 'up' : 'down'
   return (
     <span className="chip-w" data-dir={dir} style={{ '--wi': weightIntensity(weight) } as CSSProperties} data-testid="chip-weight">
+      {from !== undefined && <span className="chip-w-from">{formatWeightShort(from)}→</span>}
       {formatWeightShort(weight)}
     </span>
   )
 }
 
 function AliasMark({ base }: { base: string | null }) {
+  useTranslation()
   const icon = <Icon icon={ArrowDataTransferHorizontalIcon} size={14} />
   return (
     <span className="chip-alias" data-on={base ? '' : undefined} aria-hidden={!base} data-testid="chip-alias">
@@ -61,7 +67,7 @@ function AliasMark({ base }: { base: string | null }) {
             <span className="grid place-items-center">{icon}</span>
           </TooltipTrigger>
           <TooltipContent side="top" data-testid="chip-alias-tip">
-            Danbooru 别名，正式写法为 {base}
+            {tr('editor.chipFace.danbooruAliasOfficialTag')}{base}
           </TooltipContent>
         </Tooltip>
       ) : (
@@ -71,14 +77,15 @@ function AliasMark({ base }: { base: string | null }) {
   )
 }
 
-export function ChipFace({ chip }: { chip: Chip }) {
-  const zh = chipZh(chip)
+export function ChipFace({ chip, from }: { chip: Chip; from?: number }) {
+  useTranslation()
+  const zh = currentLang() === 'zh' ? chipZh(chip) : undefined
   const prefix = PREFIX[chip.type]?.(chip)
   const st = tagStatus(chip)
   return (
     <>
       <AliasMark base={st.status === 'alias' ? st.base : null} />
-      <WeightSeg weight={chip.weight} />
+      <WeightSeg weight={chip.weight} from={from} />
       <span className="chip-body">
         <span className="chip-en">
           {prefix && <span className="chip-prefix">{prefix}</span>}

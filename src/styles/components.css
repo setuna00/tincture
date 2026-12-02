@@ -197,24 +197,28 @@
 }
 .chip:hover > .chip-x,
 .chip[data-force-hover] > .chip-x { opacity: 1; pointer-events: auto; transform: none; }
+/* Top-left so it never covers the text or yields to the hover x (top-right). */
 .chip-pin {
   position: absolute;
-  top: -8px;
-  right: -6px;
+  top: -7px;
+  left: -5px;
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   border-radius: 999px;
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
   pointer-events: none;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
-.chip:hover > .chip-pin,
-.chip[data-force-hover] > .chip-pin { opacity: 0; }
+.chip-pin[data-on] { opacity: 1; transform: none; }
+/* The pin glyph leans toward the top-right; mirror it so its tip points into the chip. */
+.chip-pin svg { transform: scaleX(-1); }
 .random-dice { transform: none; }
 
 .chip[data-selected] {
@@ -560,18 +564,15 @@ textarea.chip-edit {
 .alt-chip { --chip-h-local: calc(var(--chip-h) - 2px); height: var(--chip-h-local); cursor: pointer; font-size: calc(var(--chip-fs) - 1px); }
 .alt-chip:hover { border-color: var(--accent-text); }
 .tpl-chip { --chip-px: 5px; height: calc(var(--chip-h) - 4px); font-size: calc(var(--chip-fs) - 1px); cursor: inherit; }
-.chip[data-ai-mark]::after {
-  content: "";
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--fg);
-  box-shadow: 0 0 0 1.5px var(--work);
-  pointer-events: none;
-}
+/* AI preview: changed tags keep the section colour; added / reweighted / switched get an outline, removed a red strike-through. */
+.chip-w:has(> .chip-w-from) { grid-auto-flow: column; white-space: nowrap; }
+.chip-w-from { font-weight: 500; opacity: 0.7; margin-right: 1px; }
+.chip[data-mk]:not([data-mk="rm"], [data-rej]) { outline: 1.5px solid var(--fg); outline-offset: 1px; }
+.chip[data-mk="add"]:not([data-rej]) .chip-body::before { content: "+"; margin-right: -2px; font-weight: 700; }
+.chip[data-mk="rm"]:not([data-rej]) .chip-text { text-decoration: line-through 1.5px var(--diff-rm-fg); }
+.chip[data-rej] { outline: 1.5px dashed var(--ink-3); outline-offset: 1px; }
+.chip[data-rej][data-mk="add"] { opacity: 0.4; }
+.imp-diff .chip:not([data-mk]) { opacity: 0.45; }
 
 .section-recs {
   display: flex;
@@ -741,23 +742,6 @@ textarea.chip-edit {
 .fav-on { color: var(--fav); }
 .fav-on path { fill: var(--fav); }
 
-.topic-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding-inline: 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--ink-1);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color var(--dur-fast), background var(--dur-fast);
-}
-.topic-chip:hover { border-color: var(--line-strong); background: var(--surface-3); }
-
 .detail-swap { animation: detail-swap var(--dur) var(--ease-out); }
 @keyframes detail-swap { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) {
@@ -767,7 +751,7 @@ textarea.chip-edit {
 
 .tab-item { position: relative; width: var(--tab-w); transition: width 180ms var(--ease-out); }
 .tab-face::before, .tab-face::after {
-  content: ''; position: absolute; inset: 3px 2px 4px; border-radius: 8px;
+  content: ''; position: absolute; inset: 5px 2px 5px; border-radius: 8px;
   pointer-events: none; z-index: -1; opacity: 0;
 }
 .tab-face::before { background: var(--work); box-shadow: var(--tab-card-shadow); transition: opacity var(--dur) ease-out; }
@@ -891,9 +875,7 @@ textarea.chip-edit {
 .imp-drop[data-show] .imp-drop-card { transform: none; }
 @media (prefers-reduced-motion: reduce) { .imp-drop, .imp-drop-card { transition: none; } }
 
-.tpl-more { animation: tpl-fade-in var(--dur) var(--ease-out); }
 @keyframes tpl-fade-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .tpl-more { animation: none; } }
 
 .tpl-drop { outline: 2px solid transparent; outline-offset: -2px; transition: outline-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out); }
 .tpl-drop-empty { border: 1.5px dashed var(--line-strong); background: var(--shell); }
@@ -1028,6 +1010,13 @@ textarea.chip-edit {
 
 .rail-scheme { background: var(--rail); --surface-2: var(--rail-hover); --ink-1: var(--rail-ink-1); --ink-2: var(--rail-ink-2); }
 
+.gal-listbox:focus-visible {
+  outline: none;
+}
+/* Keyboard cursor ring sits outside the selection outline (2-4px). */
+.gal-listbox:focus-visible :is(.gal-cell, .gal-stack)[data-active] {
+  box-shadow: 0 0 0 5px var(--work), 0 0 0 7px var(--ring);
+}
 .gal-cell {
   position: absolute;
   border-radius: 6px;
@@ -1065,6 +1054,9 @@ textarea.chip-edit {
 .gal-group { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; padding-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--ink-2); pointer-events: none; }
 .gal-group > span + span { font-size: 11px; }
 .gal-group::after { content: ""; flex: 1; margin-left: 4px; border-top: 1px solid var(--line); }
+.gal-doc-head { pointer-events: auto; gap: 4px; padding: 0 0 4px; border: 0; background: none; text-align: left; cursor: default; transition: color 150ms var(--ease-out); }
+.gal-doc-head:hover { color: var(--ink-1); }
+.gal-doc-head:focus-visible { outline: none; color: var(--ink-1); }
 
 .gal-stack {
   position: absolute;
@@ -1116,13 +1108,13 @@ textarea.chip-edit {
   padding: 0 7px;
   border-radius: 6px;
   color: white;
-  background: oklch(0 0 0 / 0.42);
+  background: oklch(0 0 0 / 0.55);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   transition: background-color var(--dur-fast);
 }
-.gal-stack-count:hover { background: oklch(0 0 0 / 0.62); }
+.gal-stack-count:hover { background: oklch(0 0 0 / 0.7); }
 .gal-stack-dots { position: absolute; left: 9px; bottom: 13px; z-index: 4; display: flex; gap: 3px; opacity: 0; transition: opacity 150ms var(--ease-out); pointer-events: none; }
 .gal-stack[data-armed] .gal-stack-dots { opacity: 1; }
 .gal-stack-dots i { width: 5px; height: 5px; border-radius: 50%; background: oklch(1 0 0 / 0.45); box-shadow: 0 0 0 1px oklch(0 0 0 / 0.18); }

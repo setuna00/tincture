@@ -1,3 +1,6 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
+import { CharSaveDialog } from '@/components/assistant/char-save-dialog'
 import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { cn } from 'cn'
 import { useHotkeys } from 'react-hotkeys-hook'
@@ -10,6 +13,8 @@ import { TabBar } from '@/components/tab-bar'
 import { EditorBoard, EditorDnd } from '@/components/editor/editor'
 import { ExportRail } from '@/components/export-panel'
 import { requestGenerate } from '@/components/gen/gen-request'
+import { pauseGridSlide } from '@/lib/grid-slide'
+import { overlayOpen } from '@/lib/overlay'
 import { rightFits, useAreaWidth } from '@/components/gen/layout'
 import { RightPanel } from '@/components/right-panel'
 import { RightSplit } from '@/components/right-split'
@@ -31,12 +36,13 @@ import { StartPage } from './start-page'
 
 function forkActive() {
   useTabs.getState().forkTab()
-  toast('已 fork 当前 tab', { id: 'fork-tab' })
+  toast(tr('shell.tabForked'), { id: 'fork-tab' })
 }
 
 const SLIDE = 'transition-[grid-template-columns] duration-200 ease-(--ease-out) motion-reduce:transition-none'
 
 export function EditorPage() {
+  useTranslation()
   const activeId = useTabs((s) => s.activeId)
   const isStart = useTabs((s) => s.starts.includes(s.activeId))
   const assistOpen = usePrefs((s) => s.assistOpen)
@@ -49,16 +55,19 @@ export function EditorPage() {
         assistOpen ? 'lg:[--as:var(--assist-w)]' : 'lg:[--as:30px]',
       )}
       style={{ '--assist-w': `${assistW}px` } as CSSProperties}
+      data-editor-grid=""
       data-testid="editor-grid"
     >
       <TabBar />
       <TemplateEditDialog />
+      <CharSaveDialog />
       {isStart ? <StartArea key={activeId} tabId={activeId} /> : <DocArea key={activeId} tabId={activeId} />}
     </div>
   )
 }
 
 function AssistSlot() {
+  useTranslation()
   const assistOpen = usePrefs((s) => s.assistOpen)
   return (
     <>
@@ -77,6 +86,7 @@ function AssistSlot() {
 }
 
 function AssistGrip() {
+  useTranslation()
   const [drag, setDrag] = useState(false)
   const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
@@ -86,7 +96,7 @@ function AssistGrip() {
     if (!grid) return
     el.setPointerCapture(e.pointerId)
     setDrag(true)
-    grid.style.transition = 'none'
+    const restore = pauseGridSlide(grid)
     const x0 = e.clientX
     const w0 = usePrefs.getState().assistW
     let w = w0
@@ -100,7 +110,7 @@ function AssistGrip() {
       el.removeEventListener('pointercancel', up)
       setDrag(false)
       if (w !== w0) usePrefs.getState().set({ assistW: w })
-      requestAnimationFrame(() => (grid.style.transition = ''))
+      restore()
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
@@ -111,7 +121,7 @@ function AssistGrip() {
       className="assist-grip col-start-1 row-start-2 justify-self-end max-lg:hidden"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整助手栏宽度"
+      aria-label={tr('editor.editorPage.adjustAssistantWidth')}
       data-drag={drag ? '' : undefined}
       onPointerDown={onDown}
       onDoubleClick={() => usePrefs.getState().set({ assistW: ASSIST_W.def })}
@@ -121,6 +131,7 @@ function AssistGrip() {
 }
 
 function StartArea({ tabId }: { tabId: string }) {
+  useTranslation()
   return (
     <>
       <div className="col-span-2 col-start-1 row-start-2 min-h-0 bg-work">
@@ -131,6 +142,7 @@ function StartArea({ tabId }: { tabId: string }) {
 }
 
 function DocArea({ tabId }: { tabId: string }) {
+  useTranslation()
   const store = getDocStore(tabId)
   const exportOpen = usePrefs((s) => s.exportOpen)
   const connected = useConnected()
@@ -141,7 +153,7 @@ function DocArea({ tabId }: { tabId: string }) {
   useHotkeys(
     'mod+enter',
     (e) => {
-      if (e.repeat || !connected) return
+      if (e.repeat || !connected || overlayOpen()) return
       e.preventDefault()
       void requestGenerate(tabId, fits && window.innerWidth >= 768)
     },
@@ -151,7 +163,10 @@ function DocArea({ tabId }: { tabId: string }) {
 
   useHotkeys('mod+z', () => store.temporal.getState().undo(), { preventDefault: true }, [store])
   useHotkeys(['mod+shift+z', 'mod+y'], () => store.temporal.getState().redo(), { preventDefault: true }, [store])
-  useHotkeys('mod+d', forkActive, { preventDefault: true })
+  useHotkeys('mod+d', (e) => {
+    if (e.repeat) return
+    forkActive()
+  }, { preventDefault: true })
   useHotkeys('mod+s', () => saveTab(tabId), { preventDefault: true, enableOnFormTags: true, enableOnContentEditable: true }, [tabId])
   useHotkeys('escape', () => !useDnd.getState().dragging && useUi.getState().escape((id) => charOfSection(store.getState().doc, id)), [store])
   useHotkeys(
@@ -168,7 +183,12 @@ function DocArea({ tabId }: { tabId: string }) {
           const chips = findSection(doc, sid)?.section.chips ?? []
           return { sid, idx: chips.flatMap((c, i) => (ui.selectedChipIds.includes(c.id) ? [i] : [])) }
         })
-        void Promise.all([...by].map(([sid, tags]) => rerollRandom(store, sid, tags))).then(() => {
+        // When every selected tag in a block is locked, R rerolls the rest of that block instead of doing nothing.
+        const pick = (sid: string, tags: string[]) => {
+          const rule = findSection(doc, sid)?.section.random
+          return rule && (rule.lockAll || tags.every((t) => rule.locked?.includes(t))) ? undefined : tags
+        }
+        void Promise.all([...by].map(([sid, tags]) => rerollRandom(store, sid, pick(sid, tags)))).then(() => {
           const now = store.getState().doc
           const ids = at.flatMap(({ sid, idx }) => {
             const chips = findSection(now, sid)?.section.chips ?? []
@@ -242,6 +262,7 @@ function DocArea({ tabId }: { tabId: string }) {
 }
 
 function DocHeader({ tabId }: { tabId: string }) {
+  useTranslation()
   const meta = useDoc((s) => s.doc.meta)
   const actions = useActions()
   const unsaved = useTabUnsaved(tabId)
@@ -252,7 +273,7 @@ function DocHeader({ tabId }: { tabId: string }) {
         value={meta.title}
         onChange={(e) => actions.setTitle(e.target.value)}
         onBlur={(e) => (e.currentTarget.scrollLeft = 0)}
-        aria-label="标题"
+        aria-label={tr('editor.editorPage.title')}
         data-testid="doc-title"
       />
       <div className="flex shrink-0 items-center gap-3 text-[12px] text-ink-2">
@@ -264,7 +285,7 @@ function DocHeader({ tabId }: { tabId: string }) {
             </Button>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">
-            在新 tab 中创建副本<Kbd>Ctrl D</Kbd>
+            {tr('editor.editorPage.createACopyInANewTab')}<Kbd>Ctrl D</Kbd>
           </TooltipContent>
         </Tooltip>
         {/* Disabled buttons do not receive hover events, so attach the tooltip to their wrapper. */}
@@ -273,12 +294,11 @@ function DocHeader({ tabId }: { tabId: string }) {
             <span className="inline-flex">
               <Button variant="ghost" size="sm" className="text-ink-2" disabled={!unsaved} onClick={() => saveTab(tabId)} data-testid="save-doc">
                 <Icon icon={FloppyDiskIcon} size={14} />
-                保存
-              </Button>
+                {tr('common.save')}</Button>
             </span>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">
-            保存至「我的文档」<Kbd>Ctrl S</Kbd>
+            {tr('editor.editorPage.saveToMyDocuments')}<Kbd>Ctrl S</Kbd>
           </TooltipContent>
         </Tooltip>
         <CleanupMenu />

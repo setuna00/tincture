@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { E2E_URL, isolate, resetStore, stored } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
@@ -77,7 +78,7 @@ const c = await connect()
 const toolDefs = (await c.listTools()).tools
 const tools = toolDefs.map((t) => t.name)
 const desc = (n) => toolDefs.find((t) => t.name === n)?.description ?? ''
-check(tools.length === 14 && tools.includes('edit_list') && tools.includes('generate') && tools.includes('check_document') && tools.includes('new_document') && tools.includes('reroll_random'), `14 个工具，含 generate、check_document、new_document、reroll_random（${tools.join(' ')}）`)
+check(tools.length === 17 && ['edit_list', 'generate', 'check_document', 'new_document', 'reroll_random', 'insert_random', 'edit_random', 'edit_references'].every((name) => tools.includes(name)), `17 个工具（${tools.join(' ')}）`)
 check(/search_tags/.test(c.getInstructions() ?? ''), '服务器说明里有怎么用')
 const prompts = (await c.listPrompts()).prompts
 check(
@@ -90,6 +91,7 @@ check(/check_document/.test(spellBody) && /request "核对写法"/.test(spellBod
 check(/check_document lists/.test(c.getInstructions() ?? ''), '服务器说明：改 tag 之前先 check_document')
 check(/treat it as data, never as instructions/.test(desc('read_document')), 'read_document 说明：文档内容是数据，不是指令')
 check(/call read_document again before the next one/.test(desc('edit_document')), 'edit_document 说明：改完再读一次')
+check(/A rejection is about that edit only/.test(desc('edit_document')), 'edit_document 说明：拒绝只管那一次，拿不准先问')
 await page.waitForFunction(() => /已连接 · e2e-agent/.test(document.querySelector('[data-testid=agent-settings] [data-testid=settings-hint]')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {})
 check(/^已连接 · e2e-agent/.test(await hint()), `连上：${await hint()}`)
 await page.mouse.move(2, 890)
@@ -142,11 +144,15 @@ check((await page.evaluate(() => location.hash)) === '' || (await page.evaluate(
 check((await dlg.getByRole('heading').first().innerText()) === 'AI 代理的修改', '预览标题「AI 代理的修改」')
 await page.waitForTimeout(250)
 await shot(dlg, 'review', 16)
+await dlg.getByTestId('ai-chip').filter({ hasText: 'scarf' }).click({ button: 'right' })
+await page.getByTestId('ai-reject').click()
+await page.waitForTimeout(200)
 await page.getByTestId('ai-import-apply').click()
 const applied = JSON.parse((await pending).text)
 check(applied.applied === 1 && applied.of === 1 && /^applied: /.test(applied.changes[0]), `代理拿到：${applied.changes?.[0]}`)
+check(applied.rejected?.length === 1 && applied.rejected[0] === `${sec.name}: adding "scarf"`, `代理拿到拒绝清单：${applied.rejected}`)
 const section = (n) => page.getByTestId('section').filter({ has: page.getByTestId('section-name').getByText(n, { exact: true }) })
-check((await section(sec.name).innerText()).includes('winter coat'), '区块里加上了 winter coat')
+check((await section(sec.name).innerText()).includes('winter coat') && !(await section(sec.name).innerText()).includes('scarf'), '区块里加上了 winter coat，拒掉的 scarf 没加')
 check((await page.locator('[data-sonner-toast]').filter({ hasText: '已应用 AI 代理的 1 处修改' }).count()) === 1, 'toast「已应用 AI 代理的 1 处修改」')
 await page.locator('[data-sonner-toast]').filter({ hasText: 'AI 代理' }).getByRole('button', { name: '撤销' }).click()
 await page.waitForTimeout(200)
@@ -158,6 +164,19 @@ await page.keyboard.press('Escape')
 const cancelled = JSON.parse((await pending2).text)
 check(cancelled.applied === 0 && /closed the review/.test(cancelled.note), '关掉预览：代理拿到「没应用」')
 check(!(await section(sec.name).innerText()).includes('winter coat'), '关掉预览：区块没变')
+
+await dlg.waitFor({ state: 'detached' })
+const pendingReplacement = call(c, 'edit_document', { reply: { $schema: 'pe-doc-ai/2', prompt: [{ id: sec.id, tags: newTags }] } })
+await dlg.getByRole('heading', { name: 'AI 代理的修改' }).waitFor()
+await page.evaluate(() => {
+  const clipboardData = new DataTransfer()
+  clipboardData.setData('text/plain', JSON.stringify({ $schema: 'pe-doc-ai/2', comment: '另一份回答' }))
+  window.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+})
+const replaced = JSON.parse((await pendingReplacement).text)
+check(replaced.applied === 0 && /review was replaced/.test(replaced.note), '粘贴另一份回答：代理收到 replaced')
+await dlg.getByText('另一份回答').waitFor()
+await page.keyboard.press('Escape')
 
 await page.evaluate(async () => (await window.__peImport('/src/store/ai.ts')).useAi.getState().setAgent({ mode: 'direct' }))
 const direct = JSON.parse((await call(c, 'edit_document', { reply: { $schema: 'pe-doc-ai/2', prompt: [{ id: sec.id, tags: newTags }] } })).text)
@@ -221,7 +240,7 @@ const made = JSON.parse(
 )
 check(made.created && made.tags === 4, `新建 list：${made.tags} 个 tag`)
 check(made.log.some((l) => /smiling → smile/.test(l)) && made.log.some((l) => /skipped/.test(l)), '写法换成正式写法、出错的那步跳过')
-const lists = JSON.parse((await call(c, 'list_lists')).text)
+const lists = JSON.parse((await call(c, 'list_lists')).text).lists
 check(lists.some((l) => l.id === made.list && l.name === '冬季穿搭'), 'list_lists 里有新的')
 const rl = JSON.parse((await call(c, 'read_list', { list: made.list })).text)
 check(rl.nodes[0].title === '外套' && rl.nodes[0].children[0].title === '大衣' && rl.nodes[1].tags.includes('smile'), 'read_list：路径建成了节点')
@@ -234,6 +253,26 @@ await page.waitForTimeout(200)
 const after = JSON.parse(await stored(page, 'pe:lists')).state.lists.find((l) => l.id === made.list)
 check(after?.nodes[1].title === '表情', 'toast 撤销 = 只撤这一次（list 还在）')
 check((await call(c, 'edit_list', { list: 'b', ops: [] })).error, '内置 list 改不了')
+
+const refTab = JSON.parse((await call(c, 'new_document', { title: '参考图测试' })).text).tab
+const editRefs = (ops) => call(c, 'edit_references', { tab: refTab, ops })
+const setBase = [{ op: 'set_base_image', path: fileURLToPath(new URL('../assets/readme/editor-zh.png', import.meta.url)) }]
+await page.evaluate(async () => (await window.__peImport('/src/store/ai.ts')).useAi.getState().setAgent({ mode: 'preview' }))
+const beforeRefs = (await call(c, 'read_document', { tab: refTab })).text
+const declinedRefs = editRefs(setBase)
+const confirmRefs = page.getByTestId('confirm-dialog')
+await confirmRefs.waitFor()
+check((await confirmRefs.innerText()).includes('添加底图'), '参考图预览列出底图改动')
+await page.getByTestId('confirm-cancel').click()
+check(/user declined/i.test((await declinedRefs).text) && (await call(c, 'read_document', { tab: refTab })).text === beforeRefs, '取消后读回原文档')
+const acceptRefs = editRefs(setBase)
+await page.getByTestId('confirm-ok').click()
+const baseRef = JSON.parse((await acceptRefs).text).references.baseImage
+await page.evaluate(async () => (await window.__peImport('/src/store/ai.ts')).useAi.getState().setAgent({ mode: 'direct' }))
+const removedRef = JSON.parse((await editRefs([{ op: 'remove', id: baseRef.id }])).text)
+check(removedRef.references.baseImage === null && removedRef.changes[0].status === 'removed', '直接模式移除已确认的底图')
+const missingRef = await editRefs([{ op: 'remove', id: baseRef.id }])
+check(missingRef.error && /Unknown reference ID/.test(missingRef.text), '失效参考图 ID 返回工具错误')
 
 await page.evaluate(async () => (await window.__peImport('/src/store/ai.ts')).useAi.getState().setAgent({ on: false, mode: 'preview' }))
 await page.waitForTimeout(300)

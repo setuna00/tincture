@@ -1,6 +1,7 @@
 // Share useGen.running with generation; check and set it without an await so paid requests cannot overlap.
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
-import { generateStream, naiModelId, type GenerateBody } from '@/lib/nai-api'
+import { generateStream, naiModelId, streamProgress, type GenerateBody } from '@/lib/nai-api'
 import {
   actionRefSettings,
   augmentImage,
@@ -23,9 +24,7 @@ import {
 } from '@/lib/nai-tools'
 import { effectiveSettings } from '@/lib/nai-write'
 import { newId } from '@/lib/nai'
-import { withRefs } from '@/lib/ref-request'
-import { byNewest, genErrorToast, HALF_STEP, imageBlob, mimeOf, seedOf, useGen, vibeFor, withDoc, type GenImage, type Running } from './gen'
-import { refBlob } from './ref-images'
+import { byNewest, genBusy, genErrorToast, imageBlob, mimeOf, seedOf, useGen, withDoc, withStoredRefs, type GenImage, type Running } from './gen'
 import { useNai } from './nai'
 import { useParamsPanel } from './right-panel'
 import { imageStore } from './storage'
@@ -39,15 +38,15 @@ export interface ActionOptions extends ToolOptions {
 }
 
 export const ACTION_NAME: Record<ImageAction, string> = {
-  upscale: '放大',
+  get upscale() { return tr('gen.actions.upscale') },
   enhance: 'Enhance',
-  variations: '变体',
-  'bg-removal': '去背景',
-  lineart: '线稿',
-  sketch: '草图',
-  colorize: '上色',
-  emotion: '改表情',
-  declutter: '去文字和对话框',
+  get variations() { return tr('gen.actions.variations') },
+  get 'bg-removal'() { return tr('gen.actions.removeBg') },
+  get lineart() { return tr('gen.actions.lineart') },
+  get sketch() { return tr('gen.actions.sketch') },
+  get colorize() { return tr('gen.actions.colorize') },
+  get emotion() { return tr('gen.actions.emotion') },
+  get declutter() { return tr('gen.actions.declutter') },
 }
 
 export function importRootOf(list: readonly GenImage[], img: GenImage): GenImage | null {
@@ -91,14 +90,16 @@ async function saveResult(docId: string, src: GenImage, blob: Blob, extra: Pick<
 
 export async function runAction(tabId: string, docId: string, src: GenImage, action: ImageAction, o: ActionOptions = {}) {
   const nai = useNai.getState()
-  if (!nai.token || useGen.getState().running) return
   const gen = useGen.getState()
+  if (!nai.token || genBusy(gen)) return
   const list = gen.history[docId] ?? []
   const root = importRootOf(list, src)
   const batch = newId('b')
   const createdAt = Date.now()
   const label = labelOf(action, o)
   const stream = action === 'enhance' || action === 'variations'
+  // Capture the confirmed editor settings before loading or converting the source image.
+  const doc = action === 'enhance' ? structuredClone(getDocStore(tabId).getState().doc) : src.doc
   const ph = placeholder(src, action, o)
   useParamsPanel.setState({ open: false })
   useGen.setState({
@@ -111,9 +112,7 @@ export async function runAction(tabId: string, docId: string, src: GenImage, act
       done: Array(ph.n).fill(false),
       follow: true,
       versionId: src.versionId ?? null,
-      action,
-      source: src,
-      indeterminate: !stream,
+      job: { type: 'action', action, source: src, indeterminate: !stream },
       ...(root ? { importId: root.id } : {}),
     },
   })
@@ -123,8 +122,6 @@ export async function runAction(tabId: string, docId: string, src: GenImage, act
     const blob = await imageBlob(src)
     if (stream) {
       const png = await toPng(blob)
-      // NAI Enhance uses the current editor prompt; variations use the source image's prompt snapshot.
-      const doc = action === 'enhance' ? structuredClone(getDocStore(tabId).getState().doc) : src.doc
       const body =
         action === 'enhance'
           ? buildEnhanceRequest(doc, src, { scale: o.scale ?? 1, strength: o.strength ?? 0.5, noise: o.noise ?? 0 }, nai.straightAlpha)
@@ -136,7 +133,7 @@ export async function runAction(tabId: string, docId: string, src: GenImage, act
       for (const [i, b] of outs.entries()) results.push(await saveResult(docId, src, b, { batch, index: i, createdAt, seed: src.seed, model, label }))
     }
   } catch (e) {
-    genErrorToast(e, `${ACTION_NAME[action]}失败`)
+    genErrorToast(e, tr('gen.errors.actionFailed', { v0: ACTION_NAME[action] }))
   } finally {
     get().running?.previews.forEach((u) => u && URL.revokeObjectURL(u))
     const follow = get().running?.follow !== false
@@ -167,13 +164,11 @@ async function streamResults(
   const n = body.parameters.n_samples as number
   const seed = body.parameters.seed as number
   const skip = nai.rawIntermediates ? 0 : 5
-  const totalSteps = (HALF_STEP.has(g.sampler) ? g.steps / 2 : g.steps) * n
-  const stepsDone: number[] = Array.from({ length: n }, () => 0)
-  const progressOf = () => Math.min(1, Math.max(0, stepsDone.reduce((a, b) => a + b, 0) / Math.max(1, totalSteps - n * skip)))
+  const latestSteps = Array<number>(n).fill(0)
   const model = naiModelId(effectiveSettings(doc.settings))
   const saves: Promise<GenImage>[] = []
   let failed = false
-  const refs = await withRefs(body, actionRefSettings(doc), { blob: refBlob, vibe: (v, m) => vibeFor(nai.token, v, m) })
+  const refs = await withStoredRefs(nai.token, body, actionRefSettings(doc))
   try {
     await generateStream(
       nai.token,
@@ -181,29 +176,28 @@ async function streamResults(
       {
         intermediate(i, step, img) {
           if (step < skip) return
-          if (step - skip > stepsDone[i]) stepsDone[i] = step - skip
-          if (!nai.stream) return patch(() => ({ progress: progressOf() }))
+          if (step > latestSteps[i]) latestSteps[i] = step
+          if (!nai.stream) return patch((r) => ({ progress: streamProgress(g, skip, latestSteps, r.done) }))
           const url = URL.createObjectURL(new Blob([img as BlobPart], { type: mimeOf(img) }))
           patch((r) => {
             const previews = [...r.previews]
             if (previews[i]) URL.revokeObjectURL(previews[i]!)
             previews[i] = url
-            return { previews, progress: progressOf() }
+            return { previews, progress: streamProgress(g, skip, latestSteps, r.done) }
           })
         },
         final(i, img) {
-          stepsDone[i] = g.steps - skip
           const blob = new Blob([img as BlobPart], { type: mimeOf(img) })
           saves.push((async () => saveResult(docId, src, blob, { ...rec, index: i, seed: await seedOf(blob, seed + i), model }, doc))())
           patch((r) => {
             const done = [...r.done]
             done[i] = true
-            return { done, progress: progressOf() }
+            return { done, progress: streamProgress(g, skip, latestSteps, done) }
           })
         },
         sampleError(i, message) {
           failed = true
-          toast.error(`第 ${i + 1} 张生成失败`, { description: message })
+          toast.error(tr('gen.errors.imageFailed', { v0: i + 1 }), { description: message })
         },
       },
       undefined,
@@ -212,5 +206,5 @@ async function streamResults(
   } finally {
     out.push(...(await Promise.all(saves)).sort((a, b) => a.index - b.index))
   }
-  if (!out.length && !failed) toast.error('未收到图片')
+  if (!out.length && !failed) toast.error(tr('gen.errors.noImage'))
 }

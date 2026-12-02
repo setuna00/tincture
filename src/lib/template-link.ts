@@ -4,7 +4,7 @@ import type { Chip, Section } from '@/types'
 type TemplateChip = Omit<Chip, 'id'>
 export type LinkState = 'clean' | 'edited' | 'none'
 
-export function sameChips(a: readonly TemplateChip[], b: readonly TemplateChip[]): boolean {
+export function sameChipContent(a: readonly TemplateChip[], b: readonly TemplateChip[]): boolean {
   return (
     a.length === b.length &&
     a.every((c, i) => {

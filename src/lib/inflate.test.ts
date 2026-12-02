@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { inflate, inflateBudget, INFLATE_LIMIT, TooLargeError } from './inflate'
 import { decodeStealthAlpha, readImageMeta, readPngText } from './nai-image'
-import { readZip, writeZip, ZIP_MAX_ENTRIES } from './zip'
+import { crc32, readZip, writeZip, ZIP_MAX_ENTRIES } from './zip'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const compress = async (data: Uint8Array, format: CompressionFormat) => new Uint8Array(await new Response(new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream(format))).arrayBuffer())
@@ -26,10 +26,12 @@ async function deflatedZip(entries: { name: string; data: Uint8Array }[]): Promi
   for (const e of entries) {
     const name = enc(e.name)
     const packed = await compress(e.data, 'deflate-raw')
+    const crc = crc32(e.data)
     const local = new Uint8Array(30 + name.length)
     const l = new DataView(local.buffer)
     l.setUint32(0, 0x04034b50, true)
     l.setUint16(8, 8, true)
+    l.setUint32(14, crc, true)
     l.setUint32(18, packed.length, true)
     l.setUint32(22, e.data.length, true)
     l.setUint16(26, name.length, true)
@@ -38,6 +40,7 @@ async function deflatedZip(entries: { name: string; data: Uint8Array }[]): Promi
     const c = new DataView(cen.buffer)
     c.setUint32(0, 0x02014b50, true)
     c.setUint16(10, 8, true)
+    c.setUint32(16, crc, true)
     c.setUint32(20, packed.length, true)
     c.setUint32(24, e.data.length, true)
     c.setUint16(28, name.length, true)

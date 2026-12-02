@@ -13,6 +13,9 @@ const fake = await startFakeAi()
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width, height: 1300 }, deviceScaleFactor: 2 })
 await isolate(ctx)
+await ctx.route('**/api/ai/models', (route) => route.request().postDataJSON()?.service?.url === fake.url
+  ? route.continue()
+  : route.fulfill({ json: { models: [] } }))
 const page = await ctx.newPage()
 const errors = []
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -21,12 +24,13 @@ await page.goto(E2E_URL)
 await resetStore(page, { theme })
 await page.goto(new URL('#/settings', E2E_URL).href)
 await page.reload()
-await page.waitForLoadState('networkidle')
+await page.getByTestId('settings-nav-ai').waitFor()
 
 const fails = []
 const check = (ok, msg) => (ok ? console.log('ok  ', msg) : (fails.push(msg), console.log('FAIL', msg)))
 const name = (n) => `${out}/${prefix}-${n}-${theme}${width === 1440 ? '' : `-${width}`}.png`
 const shot = async (loc, n, pad = 12) => {
+  if (process.env.E2E_NO_SCREENSHOTS) return
   await loc.evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
   await page.waitForTimeout(100)
   const b = await loc.boundingBox()
@@ -114,7 +118,7 @@ const saved = JSON.parse(await stored(page, 'pe:ai'))
 check(saved.state.services.length === 1 && saved.state.services[0].model === MODELS[0] && saved.state.services[0].url === fake.url, '服务存进 pe:ai')
 check(saved.state.rules.map((r) => `${r.name}:${r.on}`).join(',') === '保留画师:true,只用英文:false', '规则存进 pe:ai（名字、默认勾选）')
 await page.reload()
-await page.waitForLoadState('networkidle')
+await page.getByTestId('settings-nav-ai').waitFor()
 await page.getByTestId('settings-nav-ai').click()
 await page.waitForFunction(() => document.querySelector('[data-testid=ai-service-status]')?.textContent === '已连接', null, { timeout: 5000 }).catch(() => {})
 check((await status()) === '已连接', '刷新后：打开设置页取一次列表，已连接')

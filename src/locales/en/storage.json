@@ -1,0 +1,39 @@
+{
+  "storageFull": "Browser storage is full; changes will be lost on reload",
+  "removeUnusedDocuments": "Delete unused documents from My documents or unused templates",
+  "cannotWriteLibrary": "Cannot write to the library folder",
+  "willRetrySaving": "Changes are not saved yet; retrying automatically",
+  "libraryChanged": "Library folder changed",
+  "reload": "Reload the page",
+  "cannotEncrypt": "Cannot save {{v0}} with system encryption; kept only for this session",
+  "cannotUseFolder": "Cannot use this folder",
+  "writesPending": "Please try again once changes are saved to the library folder",
+  "writeRejected": {
+    "image": "Cannot save image changes",
+    "asset": "Cannot save attachment changes",
+    "chat": "Cannot save conversation changes",
+    "version": "Cannot save version changes"
+  },
+  "newBlock": "New block",
+  "negative": "Negative",
+  "savedAs": "Saved as “{{v0}}”",
+  "savedToDocuments": "Saved to My documents",
+  "saveChanges": "Save changes to “{{v0}}”?",
+  "saveChangesToDocuments": "Save changes to {{v0}} documents?",
+  "discardDoc": "Not saving will discard this document",
+  "discardChanges": "Not saving will discard these changes",
+  "discardAllChanges": "Not saving will discard these changes",
+  "discardedChanges": "Discarded changes to “{{v0}}”",
+  "discardedChangesToDocuments_one": "Discarded changes to {{v0}} document",
+  "discardedChangesToDocuments_other": "Discarded changes to {{v0}} documents",
+  "discardTemplateChanges": "Unsaved template changes will be discarded",
+  "errors": {
+    "LIBRARY_PATH_REQUIRED": "Enter an absolute path",
+    "LIBRARY_NOT_DIRECTORY": "The path is not a folder",
+    "LIBRARY_PARENT_MISSING": "The parent folder does not exist",
+    "LIBRARY_CREATE_FAILED": "Cannot create a folder here",
+    "LIBRARY_WRITE_FAILED": "Cannot write to this folder",
+    "LIBRARY_LOCKED": "The library folder is in use by another window",
+    "LIBRARY_CHANGED": "The library has changed"
+  }
+}

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parsePrompt, toChip } from '@/lib/nai'
 import type { Doc } from '@/types'
-import { createDocStore, defaultSettings } from './doc'
+import { createDocStore, defaultSettings, undoIfUnchanged } from './doc'
 
 const setup = (weight: number) => {
   const chip = { ...toChip(parsePrompt('1girl')[0]), weight }
@@ -17,7 +17,39 @@ const setup = (weight: number) => {
   return { store, id: chip.id, t, cur }
 }
 
+describe('undoIfUnchanged', () => {
+  it('undoes the matching edit and only calls the fallback after a later edit', () => {
+    const { store } = setup(1)
+    const before = store.getState().doc
+    const fallback = vi.fn()
+    store.getState().setTitle('first')
+    const after = store.getState().doc
+    undoIfUnchanged(store, after, fallback)
+    expect(store.getState().doc).toBe(before)
+    expect(fallback).not.toHaveBeenCalled()
+
+    store.temporal.getState().redo()
+    store.getState().setTitle('second')
+    undoIfUnchanged(store, after, fallback)
+    expect(fallback).toHaveBeenCalledOnce()
+    expect(store.getState().doc.meta.title).toBe('second')
+  })
+})
+
 describe('合并撤销', () => {
+  it('修改抛错后单独撤销下一次编辑', () => {
+    const { store, id, t, cur } = setup(1)
+    const steps = store.getState().doc.settings.gen.steps + 1
+    store.getState().updateGen({ steps }, 'steps')
+    const patch = { get steps(): number { throw new Error('invalid steps') } }
+    expect(() => store.getState().updateGen(patch, 'steps')).toThrow('invalid steps')
+    store.getState().toggleDisabled([id])
+    expect(t().pastStates).toHaveLength(2)
+    t().undo()
+    expect(cur().disabled).toBe(false)
+    expect(store.getState().doc.settings.gen.steps).toBe(steps)
+  })
+
   it('连着滚两下只记一步', () => {
     const { store, id, t, cur } = setup(1)
     store.getState().adjustWeight([id], 0.05)

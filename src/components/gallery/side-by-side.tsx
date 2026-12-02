@@ -1,7 +1,10 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { ArrowLeft01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
+import { ZOOM_MAX } from '@/components/gen/zoom-pan'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { tileLayout } from '@/lib/gallery-stacks'
@@ -15,22 +18,22 @@ import { overlayOpen, RIGHT_EDGE_PR, useGalleryNamer } from './data'
 const close = () => useGalleryUi.getState().set({ side: null })
 
 export function SideBar({ shown, total }: { shown: number; total: number }) {
+  useTranslation()
   const rightOpen = usePrefs((s) => s.galleryRightOpen)
   return (
     <header className={cn('app-drag flex items-center gap-2 pt-5 pb-2.5 pl-6', rightOpen ? 'pr-6' : RIGHT_EDGE_PR)} data-testid="gallery-side-bar">
       <Button variant="ghost" size="sm" className="-ml-2 h-7 gap-1 text-[13px] text-ink-2" onClick={close} data-testid="gallery-side-back">
-        <Icon icon={ArrowLeft01Icon} size={14} />
-        返回
-      </Button>
-      <span className="text-[13px] font-medium text-ink-1">并排看</span>
+        <Icon icon={ArrowLeft01Icon} size={14} />{tr('gallery.sideBySide.back')}</Button>
+      <span className="text-[13px] font-medium text-ink-1">{tr('gallery.sideBySide.viewSideBySide')}</span>
       <span className="text-[13px] text-ink-2 tabular-nums" data-testid="gallery-side-count">
-        {total > shown ? `前 ${shown} 张 / 已选 ${total} 张` : `${shown} 张`}
+        {total > shown ? tr('gallery.sideBySide.firstSelectedImages', { v0: shown, v1: total }) : tr('gallery.sideBySide.images', { v0: shown, count: shown })}
       </span>
     </header>
   )
 }
 
 export function SideBySide({ imgs }: { imgs: GenImage[] }) {
+  useTranslation()
   const namer = useGalleryNamer()
   const stage = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -53,7 +56,7 @@ export function SideBySide({ imgs }: { imgs: GenImage[] }) {
       e.preventDefault()
       const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-side-cell]')
       setView((v) => {
-        const z = Math.min(16, Math.max(1, v.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))
+        const z = Math.min(ZOOM_MAX, Math.max(1, v.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))
         if (z === 1) return { z, x: 0, y: 0 }
         if (!cell) return { ...v, z }
         const r = cell.getBoundingClientRect()
@@ -114,14 +117,14 @@ export function SideBySide({ imgs }: { imgs: GenImage[] }) {
             <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex h-5 items-center rounded-[5px] bg-[oklch(0_0_0/0.42)] px-1.5 text-[11px] font-semibold text-white tabular-nums opacity-0 transition-opacity duration-150 group-hover:opacity-100">
               {namer.image(img)}
             </span>
-            <Tip label="移除">
+            <Tip label={tr('gallery.sideBySide.remove')}>
               <button
                 type="button"
                 className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md bg-[oklch(0_0_0/0.42)] text-white opacity-0 transition-[opacity,background-color] duration-150 group-hover:opacity-100 hover:bg-[oklch(0_0_0/0.62)]"
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onClick={() => remove(img.id)}
-                aria-label="移除"
+                aria-label={tr('gallery.sideBySide.remove')}
                 data-testid="gallery-side-remove"
               >
                 <Icon icon={Cancel01Icon} size={14} />
@@ -135,6 +138,7 @@ export function SideBySide({ imgs }: { imgs: GenImage[] }) {
 }
 
 function Picture({ img, transform }: { img: GenImage; transform: string }) {
+  useTranslation()
   const [full, setFull] = useState(false)
   const small = thumbUrl(img.id)
   return (

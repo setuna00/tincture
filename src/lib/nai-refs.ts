@@ -1,5 +1,7 @@
 // NovelAI precise references use information_extracted=1 and secondary_strength_values=1-Fidelity.
 // NovelAI suppresses Vibe requests and charges whenever any precise reference exists, including disabled ones.
+import { t as tr } from '@/i18n'
+import { GEN_LIMITS } from './nai'
 import { modelInfo } from './nai-models'
 import type { CharacterRef, CharacterRefType, DocSettings, VibeRef } from '@/types'
 
@@ -19,10 +21,10 @@ export const vibeDefaults = (model: DocSettings['model']) => ({ informationExtra
 export const CHARACTER_REF_DEFAULT = { description: 'character&style' as CharacterRefType, strength: 1, fidelity: 1, enabled: true }
 
 export const CHARACTER_REF_TYPES: CharacterRefType[] = ['character&style', 'character', 'style']
-export const CHARACTER_REF_LABEL: Record<CharacterRefType, string> = { 'character&style': '角色和画风', character: '角色', style: '画风' }
-export const CHARACTER_REF_DESC: Record<CharacterRefType, string> = { 'character&style': '参考人物外观和画风', character: '只参考人物外观', style: '只参考画风' }
+export const CHARACTER_REF_LABEL: Record<CharacterRefType, string> = { get 'character&style'() { return tr('editor.refImages.refType.character&style') }, get character() { return tr('editor.refImages.refType.character') }, get style() { return tr('editor.refImages.refType.style') } }
+export const CHARACTER_REF_DESC: Record<CharacterRefType, string> = { get 'character&style'() { return tr('editor.refImages.refDesc.character&style') }, get character() { return tr('editor.refImages.refDesc.character') }, get style() { return tr('editor.refImages.refDesc.style') } }
 
-const MAX_SIZE = 3_145_728
+const MAX_SIZE = GEN_LIMITS.maxPixels
 const near64 = (x: number) => Math.round(x / 64) * 64
 
 /** NovelAI preserves matching sizes unless the base is larger; otherwise use aligned dimensions or the nearest aspect preset. */
@@ -68,6 +70,10 @@ export function normalizeStrengths(xs: number[], on = true): number[] {
 }
 
 export const vibeFitsModel = (v: VibeRef, model: DocSettings['model']) => !v.encodedFor || v.encodedFor === model
+
+/** Model and information level are part of the persisted encoding key. */
+export const vibeCodeKey = (image: string, model: string, info: number) => `${image.slice(0, 24)}:${model.replace(/^nai-diffusion-/, '')}:${info.toFixed(2)}`
+export const vibeEncoded = (have: ReadonlySet<string>, model: string) => (v: VibeRef) => have.has(vibeCodeKey(v.image, model, v.informationExtracted))
 
 export function activeRefs(s: Pick<DocSettings, 'model' | 'baseImage' | 'vibes' | 'characterRefs'>) {
   const info = modelInfo(s.model)

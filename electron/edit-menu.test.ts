@@ -1,7 +1,21 @@
 import { expect, it } from 'vitest'
 import { editMenuTemplate } from './edit-menu.ts'
+import { languageOf, TEXT } from './language.ts'
 
 const flags = (on: boolean) => ({ canCut: on, canCopy: on, canPaste: on, canSelectAll: on })
+
+it('uses renderer language without changing native edit roles or enabled flags', () => {
+  const params = { isEditable: true, editFlags: flags(false) }
+  const en = editMenuTemplate(params, 'en')!
+  expect(en.filter((x) => x.label).map((x) => x.label)).toEqual(['Cut', 'Copy', 'Paste', 'Select all'])
+  expect(en.map(({ role, type, enabled }) => ({ role, type, enabled }))).toEqual(editMenuTemplate(params, 'zh')!.map(({ role, type, enabled }) => ({ role, type, enabled })))
+})
+
+it('selects startup errors using the OS locale before a renderer exists', () => {
+  expect(TEXT[languageOf('zh-TW')].startupFailed).toBe('无法启动本地服务')
+  expect(TEXT[languageOf('en-US')].startupFailed).toBe('Cannot start the local service')
+  expect(languageOf('ja-JP')).toBe('en')
+})
 
 it('不可编辑的地方（选中的普通文字、图片、空白）：不弹', () => {
   expect(editMenuTemplate({ isEditable: false, editFlags: flags(true) })).toBeNull()

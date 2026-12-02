@@ -4,10 +4,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { checkAgentPort, E2E_URL, isolate, resetStore } from './store.mjs'
 
 const GAP = 4000
 const MCP = new URL('/mcp', E2E_URL)
+await checkAgentPort(MCP)
 
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -76,10 +77,9 @@ const call = async (c, name, args = {}) => {
   return { error: !!r.isError, text: r.content.filter((x) => x.type === 'text').map((x) => x.text).join(''), images: r.content.filter((x) => x.type === 'image') }
 }
 const c = await connect()
-const c2 = await connect('e2e-agent-2')
 
 const tools = (await c.listTools()).tools.map((t) => t.name)
-check(tools.length === 14 && tools.includes('new_document') && tools.includes('reroll_random'), `14 个工具，含 new_document、reroll_random（${tools.join(' ')}）`)
+check(tools.includes('new_document') && tools.includes('reroll_random'), `含 new_document、reroll_random（${tools.join(' ')}）`)
 
 const tabsBefore = JSON.parse((await call(c, 'get_editor_state')).text).tabs
 const nd = await call(c, 'new_document', { title: '雨夜的芙莉莲' })
@@ -152,42 +152,24 @@ const n0 = await sent()
 const g1 = await call(c, 'generate', { tab })
 const j = JSON.parse(g1.text)
 const p1 = j.images?.[0]?.path
-check(!g1.error && j.waited_seconds === 0 && j.images.length === 1 && g1.images.length === 1, `第一张：没等（waited_seconds ${j.waited_seconds}）`)
+check(!g1.error && j.images.length === 1 && g1.images.length === 1 && (await sent()) === n0 + 1, '第一张：一个请求，返回一张图')
 check(typeof p1 === 'string' && path.isAbsolute(p1) && existsSync(p1) && statSync(p1).size > 1000 && p1.endsWith('.webp'), `结果带原图的绝对路径，文件在（${p1}）`)
 await call(c, 'reroll_random', { tab, section: rnd })
-const t0 = Date.now()
-const pg2 = call(c, 'generate', { tab })
-await sleep(600)
-const during = await call(c2, 'generate', { tab })
-check(during.error && /waiting out the gap/.test(during.text), `等着的时候另一个代理调：立刻拒绝（${during.text.slice(0, 60)}）`)
-check((await sent()) === n0 + 1, '等的时候没发请求')
-const g2 = await pg2
+const g2 = await call(c, 'generate', { tab })
 const j2 = JSON.parse(g2.text)
-const took = Date.now() - t0
 const p2 = j2.images?.[0]?.path
-check(!g2.error && j2.waited_seconds >= (GAP - 800) / 1000 && j2.waited_seconds <= GAP / 1000 + 0.2 && took >= GAP - 800, `第二张：等了 ${j2.waited_seconds} 秒（间隔 ${GAP / 1000} 秒，从上一张结束算；整个调用 ${took}ms）`)
+check(!g2.error && j2.images.length === 1 && g2.images.length === 1, '第二张：返回一张图')
 check(typeof p2 === 'string' && p2 !== p1 && existsSync(p2), `第二张的路径也在（${p2 && path.basename(p2)}）`)
 check((await sent()) === n0 + 2, '两张 = 两个请求')
 
 await idle()
-const t1 = Date.now()
-const pg3 = call(c, 'generate', { tab })
-await sleep(800)
-await tid('gen-button').click()
-const g3 = await pg3
-check(g3.error && /started while Tincture was waiting/.test(g3.text) && Date.now() - t1 < GAP, `等的时候用户点了生成：代理马上回 busy（${Date.now() - t1}ms，${g3.text.slice(0, 50)}）`)
-await idle()
-
 await setAgent({ gen: 'confirm' })
-const t2 = Date.now()
 const pg4 = call(c, 'generate', { tab })
-await sleep(1500)
-check((await tid('gen-confirm').count()) === 0, '每次确认：间隔没到时还没弹气泡')
 await tid('gen-confirm').waitFor({ timeout: GAP + 5000 })
-const shownAfter = Date.now() - t2
+check((await sent()) === n0 + 2, '等待确认时没有发请求')
 await tid('gen-confirm-run').click()
 const g4 = JSON.parse((await pg4).text)
-check(shownAfter >= GAP - 1000 && g4.waited_seconds >= (GAP - 1000) / 1000 && g4.images?.length === 1, `气泡在等完以后才弹（${shownAfter}ms），waited_seconds ${g4.waited_seconds}`)
+check(g4.images?.length === 1 && (await sent()) === n0 + 3, '确认后只发一个请求，返回一张图')
 await idle()
 
 const start = await run(`return ${mod('/src/store/tabs.ts')}.useTabs.getState().newTab()`)
@@ -197,7 +179,6 @@ check(nd2.tab === start && !st.starts.includes(start) && st.active === start && 
 
 check((await page.evaluate(() => window.__maxInflight)) === 1, `全程同一时间最多 1 个出图请求（${await page.evaluate(() => window.__maxInflight)}）`)
 await c.close()
-await c2.close()
 
 console.log(fails.length ? `\n${fails.length} FAIL` : '\nall ok', 'errors', errors.length ? errors : 'none')
 await browser.close()

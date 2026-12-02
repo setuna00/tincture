@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { SAMPLER_NAMES } from '@/lib/nai-image'
 import { effectiveSettings } from '@/lib/nai-write'
 import type { DocSettings } from '@/types'
@@ -9,7 +10,7 @@ export const MAIN_BUTTON = 'h-11 w-full rounded-md text-[14px] font-semibold'
 
 export function paramsSummary(s: DocSettings): string {
   const g = effectiveSettings(s).gen
-  const parts = [`${g.width} × ${g.height}`, `${g.steps} 步`, `引导 ${g.scale}`, SAMPLER_NAMES[g.sampler] ?? g.sampler]
+  const parts = [`${g.width} × ${g.height}`, tr('common.stepCount', { count: g.steps }), tr('common.guidanceValue', { v0: g.scale }), SAMPLER_NAMES[g.sampler] ?? g.sampler]
   if (g.seed != null) parts.push(`seed ${g.seed}`)
   if (g.cfgRescale) parts.push(`Rescale ${g.cfgRescale}`)
   return parts.join(' · ')

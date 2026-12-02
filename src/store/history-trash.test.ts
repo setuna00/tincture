@@ -1,10 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { blankDoc } from './sample'
-import { useGen } from './gen'
+import { stripFollow, useGen } from './gen'
 import { useMarks } from './gallery-marks'
-import { useGalleryUi } from './gallery'
-import { imageStore, type GenImage } from './storage'
+import { IMPORTED, openImage, useGallery, useGalleryUi } from './gallery'
+import { useTabs } from './tabs'
+import { imageStore, versionStore, type GenImage } from './storage'
+import { loadVersions, recordVersion, useVersions } from './versions'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
@@ -16,6 +18,74 @@ beforeEach(() => {
   useMarks.setState({ trash: { b: 1 }, fav: {} })
   useGen.setState({ history: { [docId]: images }, selected: { [docId]: 'a' } })
   useGalleryUi.getState().set({ selected: ['d'], anchor: 'd' })
+})
+
+it('keeps an unreadable imported image in its gallery without creating a version or tab', async () => {
+  const img = { ...images[0], tabId: IMPORTED }
+  useGallery.setState({ images: [img] })
+  const tabs = useTabs.getState()
+  const versions = useVersions.getState()
+  const history = useGen.getState().history
+  vi.spyOn(imageStore, 'blob').mockRejectedValueOnce(new Error('missing'))
+  try {
+    await openImage(img)
+    expect(useGallery.getState().images).toEqual([img])
+    expect(useGen.getState().history).toBe(history)
+    expect(useTabs.getState()).toBe(tabs)
+    expect(useVersions.getState()).toBe(versions)
+    expect(toast.error).toHaveBeenCalled()
+  } finally {
+    vi.mocked(imageStore.blob).mockRestore()
+  }
+})
+
+it('retries failed history and gallery loads even when local images arrive before the retry', async () => {
+  const list = vi.spyOn(imageStore, 'list').mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+  try {
+    useGen.setState({ history: {} })
+    useGallery.setState({ images: null })
+    const history = () => useGen.getState().load(docId)
+    const gallery = () => useGallery.getState().load()
+    await Promise.all([history(), gallery()])
+    expect(useGen.getState().history[docId]).toBeUndefined()
+    expect(useGallery.getState().images).toBeNull()
+    useGen.setState({ history: { [docId]: [images[0]] } })
+    list.mockResolvedValue([images[1]])
+    await Promise.all([history(), gallery()])
+    expect(useGen.getState().history[docId]).toEqual(images.slice(0, 2))
+    expect(useGallery.getState().images).toEqual(images.slice(0, 2))
+    await Promise.all([history(), gallery()])
+    expect(list).toHaveBeenCalledTimes(4)
+  } finally {
+    list.mockRestore()
+  }
+})
+
+it('retries a failed version list before assigning the next version number', async () => {
+  const snapshot = blankDoc()
+  const v = { id: 'saved', docId, kind: 'gen' as const, n: 7, createdAt: 1, snapshot }
+  const list = vi.spyOn(versionStore, 'list').mockRejectedValueOnce(new Error('offline')).mockResolvedValue([v])
+  try {
+    await loadVersions(docId)
+    expect(useVersions.getState().byDoc[docId]).toBeUndefined()
+    expect(recordVersion(docId, snapshot, { kind: 'gen' })).toBeNull()
+    expect(await Promise.all([loadVersions(docId), loadVersions(docId)])).toEqual([[v], [v]])
+    const changed = structuredClone(snapshot)
+    changed.settings.gen.steps++
+    expect(recordVersion(docId, changed, { kind: 'gen' })?.n).toBe(8)
+    expect(list).toHaveBeenCalledTimes(2)
+  } finally {
+    list.mockRestore()
+  }
+})
+
+it('releases the history strip on explicit selection and follow', () => {
+  stripFollow.held = true
+  useGen.getState().select(docId, 'c')
+  expect(stripFollow.held).toBe(false)
+  stripFollow.held = true
+  useGen.getState().follow(docId)
+  expect(stripFollow.held).toBe(false)
 })
 
 it('trashes without deleting records or files and skips hidden neighbors', () => {

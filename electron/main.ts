@@ -1,16 +1,28 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle } from 'electron'
+import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { APP_NAME, APP_PORT, loadConfig } from '../server/config.ts'
+import { APP_NAME, APP_PORT, loadConfig, SESSION_COOKIE } from '../server/config.ts'
 import { DragFiles } from './drag-out.ts'
 import { editMenuTemplate } from './edit-menu.ts'
+import { languageOf, TEXT, type Lang } from './language.ts'
+import { rendererSource } from './renderer-source.ts'
 import { TokenStore } from './token.ts'
 
 const config = loadConfig()
-const devUrl = process.env.PE_DEV_URL
 const port = process.env.PE_PORT ? config.port : APP_PORT
+/** Per-launch secret for the built-in backend's /api: only this app's window holds it, as an HttpOnly cookie. */
+const sessionKey = randomBytes(32).toString('base64url')
 const here = import.meta.dirname
-const www = process.env.PE_WWW ?? path.join(here, 'www')
+const { devUrl, www } = rendererSource(app.isPackaged, path.join(here, 'www'), process.env)
+// Background mode (`--background`): no window on start, a tray icon, × hides back to the tray, and the page accepts AI agents.
+const BACKGROUND = '--background'
+let background = process.argv.includes(BACKGROUND)
+
+const WINDOW_TEXT = {
+  zh: { portInUse: (port: number) => `端口 ${port} 已被占用`, pickLibrary: '选择图库文件夹' },
+  en: { portInUse: (port: number) => `Port ${port} is already in use`, pickLibrary: 'Choose library folder' },
+}
 
 const SHELL = { light: '#eff0f4', dark: '#080910' }
 const BAR_H = 36
@@ -22,13 +34,10 @@ app.setPath('userData', path.join(config.appDir, 'electron'))
 // Reopening must cancel the pending close so its completion cannot destroy the restored window.
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argv) => {
     if (!win) return
-    cancelClose(win)
-    if (win.isMinimized()) win.restore()
-    if (process.env.PE_NO_FOCUS === '1') return win.showInactive()
-    win.show()
-    win.focus()
+    if (argv.includes(BACKGROUND)) enterBackground(win)
+    else showWindow(win)
   })
   // Electron ready waits for the ESM entry to finish; top-level await would deadlock startup.
   app
@@ -38,6 +47,12 @@ else {
 }
 
 let win: BrowserWindow | null = null
+let tray: Tray | null = null
+/** Set by the tray's Quit; without it, closing a background-mode window only hides it. */
+let quitting = false
+/** A background-mode window is created hidden; window state must not be saved or maximized until it is first shown. */
+let shown = false
+let maximizeOnShow = false
 let server: { close(): Promise<unknown> } | null = null
 /** Reject IPC from other origins to keep privileged preload operations confined to the app. */
 let origin = ''
@@ -58,15 +73,16 @@ async function start() {
   let url = devUrl
   if (!url) {
     const { buildApp } = await import('../server/app.ts')
-    const fastify = await buildApp({ ...config, port, staticDir: www }, { reveal: (dir) => shell.openPath(dir) })
+    const fastify = await buildApp({ ...config, port, staticDir: www, sessionKey }, { reveal: (dir) => shell.openPath(dir) })
     try {
       await fastify.listen({ host: '127.0.0.1', port })
     } catch (e) {
       const err = e as NodeJS.ErrnoException
-      return fail(err.code === 'EADDRINUSE' ? `端口 ${port} 已被占用` : err.message)
+      return fail(err.code === 'EADDRINUSE' ? WINDOW_TEXT[languageOf(app.getLocale())].portInUse(port) : err.message)
     }
     server = fastify
     url = `http://127.0.0.1:${port}/`
+    await session.defaultSession.cookies.set({ url, name: SESSION_COOKIE, value: sessionKey, httpOnly: true, sameSite: 'strict' })
   }
   origin = new URL(url).origin
   // Confine clipboard access to the app's main frame so untrusted frames cannot read it.
@@ -79,10 +95,66 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) =>
     callback(clipboardAllowed(wc, permission, details.requestingUrl, details.isMainFrame)))
   win = await createWindow(url)
+  if (background) showTray()
+}
+
+function showWindow(w: BrowserWindow) {
+  cancelClose(w)
+  quitting = false
+  if (!shown && maximizeOnShow) w.maximize()
+  shown = true
+  if (w.isMinimized()) w.restore()
+  if (process.env.PE_NO_FOCUS === '1') return w.showInactive()
+  w.show()
+  w.focus()
+}
+
+/** Launching again with --background keeps the app running for agents (cancelling a close in progress) without showing it. */
+function enterBackground(w: BrowserWindow) {
+  quitting = false
+  if (!background) {
+    background = true
+    w.webContents.send('pe:background')
+  }
+  cancelClose(w)
+  w.webContents.setBackgroundThrottling(false)
+  showTray()
+}
+
+function trayMenu() {
+  const t = TEXT[uiLang ?? languageOf(app.getLocale())]
+  return Menu.buildFromTemplate([
+    { label: t.showWindow, click: () => win && showWindow(win) },
+    { type: 'separator' },
+    { label: t.quit, click: quitFromTray },
+  ])
+}
+function showTray() {
+  if (tray) return
+  tray = new Tray(path.join(here, 'icon.ico'))
+  tray.setToolTip(APP_NAME)
+  tray.setContextMenu(trayMenu())
+  tray.on('click', () => win && showWindow(win))
+}
+// Quit goes through the normal close so generation and library writes finish first.
+function quitFromTray() {
+  quitting = true
+  if (!win || win.isDestroyed()) return app.quit()
+  win.close()
 }
 
 const fromPage = (e: IpcMainEvent | IpcMainInvokeEvent) => !!e.senderFrame && new URL(e.senderFrame.url).origin === origin
 const HEX = /^#[0-9a-f]{6}$/i
+
+let uiLang: Lang | undefined
+ipcMain.on('pe:language', (e, lang: unknown) => {
+  if (!fromPage(e) || (lang !== 'zh' && lang !== 'en') || lang === uiLang) return
+  uiLang = lang
+  tray?.setContextMenu(trayMenu())
+})
+ipcMain.handle('pe:background', (e) => fromPage(e) && background)
+// The page skips its confirmations only while nobody can see them.
+ipcMain.handle('pe:unattended', (e) => fromPage(e) && background && !!win && !win.isVisible())
 
 ipcMain.on('pe:theme', (e, t: { shell?: unknown; symbol?: unknown }) => {
   const w = BrowserWindow.fromWebContents(e.sender)
@@ -110,9 +182,13 @@ function startClose(w: BrowserWindow) {
   w.hide()
   w.webContents.send('pe:before-close', id)
 }
+function currentClose(id: number) {
+  return closing?.id === id ? closing : null
+}
 function finishClose(w: BrowserWindow, id: number) {
-  if (closing?.id !== id || w.isDestroyed()) return
-  clearTimeout(closing.timer)
+  const attempt = currentClose(id)
+  if (!attempt || w.isDestroyed()) return
+  clearTimeout(attempt.timer)
   closing = null
   closeNow = true
   w.close()
@@ -121,7 +197,8 @@ function cancelClose(w: BrowserWindow) {
   if (!closing) return
   clearTimeout(closing.timer)
   closing = null
-  w.webContents.setBackgroundThrottling(true)
+  w.webContents.send('pe:cancel-close')
+  w.webContents.setBackgroundThrottling(!background)
 }
 ipcMain.on('pe:close-ready', (e, id: unknown) => {
   const w = BrowserWindow.fromWebContents(e.sender)
@@ -150,7 +227,7 @@ ipcMain.handle('pe:ai-keys-set', (e, keys: unknown) => {
 ipcMain.handle('pe:pick-folder', async (e, current: unknown) => {
   const w = BrowserWindow.fromWebContents(e.sender)
   if (!w || !fromPage(e)) return null
-  const r = await dialog.showOpenDialog(w, { title: '选择图库文件夹', defaultPath: typeof current === 'string' ? current : undefined, properties: ['openDirectory', 'createDirectory'] })
+  const r = await dialog.showOpenDialog(w, { title: WINDOW_TEXT[uiLang ?? languageOf(app.getLocale())].pickLibrary, defaultPath: typeof current === 'string' ? current : undefined, properties: ['openDirectory', 'createDirectory'] })
   return r.canceled ? null : (r.filePaths[0] ?? null)
 })
 
@@ -181,13 +258,13 @@ ipcMain.on('pe:drag-start', (e, d: { paths?: unknown; icon?: unknown; scale?: un
 })
 
 function fail(detail: string) {
-  dialog.showErrorBox(APP_NAME, `无法启动本地服务\n${detail}`)
+  dialog.showErrorBox(APP_NAME, `${TEXT[languageOf(app.getLocale())].startupFailed}\n${detail}`)
   app.exit(1)
 }
 
 async function storedDark(url: string): Promise<boolean> {
   try {
-    const r = await fetch(new URL('/api/kv/pe%3Aprefs', url))
+    const r = await fetch(new URL('/api/kv/pe%3Aprefs', url), { headers: server ? { cookie: `${SESSION_COOKIE}=${sessionKey}` } : {} })
     if (r.status === 404) return true
     if (r.ok) {
       const theme = (JSON.parse(((await r.json()) as { value: string }).value) as { state?: { theme?: string } }).state?.theme ?? 'dark'
@@ -236,20 +313,34 @@ async function createWindow(url: string) {
       sandbox: true,
       spellcheck: false,
       additionalArguments: dark ? ['--pe-dark'] : [],
+      // Hidden windows run timers once a second; a background-mode window must answer agents at full speed.
+      backgroundThrottling: !background,
     },
   })
   w.on('page-title-updated', (e) => e.preventDefault())
   w.once('ready-to-show', () => {
+    if (background) {
+      // maximize() would show the window.
+      maximizeOnShow = !!state.maximized
+      return
+    }
     if (state.maximized) w.maximize()
+    shown = true
     if (process.env.PE_NO_FOCUS === '1') w.showInactive()
     else w.show()
   })
   w.on('close', (e) => {
     if (closeNow) return
     if (closing) return e.preventDefault()
-    try {
-      writeFileSync(stateFile, JSON.stringify({ bounds: w.getNormalBounds(), maximized: w.isMaximized() } satisfies WindowState))
-    } catch {
+    if (shown)
+      try {
+        writeFileSync(stateFile, JSON.stringify({ bounds: w.getNormalBounds(), maximized: w.isMaximized() } satisfies WindowState))
+      } catch {
+      }
+    if (background && !quitting) {
+      e.preventDefault()
+      w.hide()
+      return
     }
     if (!canFlush.has(w.webContents.id)) return
     e.preventDefault()
@@ -270,7 +361,7 @@ async function createWindow(url: string) {
     external(target)
   })
   w.webContents.on('context-menu', (_e, params) => {
-    const template = editMenuTemplate(params)
+    const template = editMenuTemplate(params, uiLang ?? languageOf(app.getLocale()))
     if (template) Menu.buildFromTemplate(template).popup({ window: w })
   })
   if (!app.isPackaged)
@@ -288,7 +379,10 @@ async function createWindow(url: string) {
 
 // Drain backend requests and release the library lock before exiting to avoid interrupting writes.
 // Preventing will-quit and later calling app.quit() can leave Electron running indefinitely.
-app.on('will-quit', () => dragFiles.clear())
+app.on('will-quit', () => {
+  dragFiles.clear()
+  tray?.destroy()
+})
 app.on('window-all-closed', () => {
   void (server?.close() ?? Promise.resolve()).finally(() => app.quit())
 })

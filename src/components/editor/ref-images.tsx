@@ -1,7 +1,9 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Add01Icon, ArrowDown01Icon, Download04Icon, MoreHorizontalIcon, PaintBoardIcon } from '@hugeicons/core-free-icons'
 import { Anlas, PricePill } from '@/components/anlas'
-import { REF_KINDS, REF_META, switchHint } from '@/components/gen/ref-meta'
+import { REF_KINDS, REF_META } from '@/components/gen/ref-meta'
 import { useAfterMenu } from '@/components/after-menu'
 import { Icon } from '@/components/icon'
 import { Stepper } from '@/components/stepper'
@@ -13,8 +15,6 @@ import { Switch } from '@/components/ui/switch'
 import { naiModelId } from '@/lib/nai-api'
 import { modelName, refModelFor } from '@/lib/nai-models'
 import {
-  CHARACTER_REF_DESC,
-  CHARACTER_REF_LABEL,
   CHARACTER_REF_PRICE,
   CHARACTER_REF_TYPES,
   characterBlocked,
@@ -33,35 +33,37 @@ import { cn } from '@/lib/utils'
 import { useDoc, useDocStore } from '@/store/context'
 import { vibeEncoded } from '@/store/gen'
 import { useConnected } from '@/store/nai'
-import { loadVibeCodes, putRefImage, useRefUrl, useVibeCodes } from '@/store/ref-images'
+import { loadVibeCodes, useRefUrl, useVibeCodes } from '@/store/ref-images'
 import { exportCharacterZip, exportVibe, exportVibeBundle, importCharacterZip, importVibeFiles } from '@/store/ref-files'
-import { addReference, useRefFlash, type RefKind } from '@/store/refs'
+import { addReference, replaceReference, useRefFlash, type RefKind } from '@/store/refs'
 import type { CharacterRef, CharacterRefType, DocSettings, RefImage, VibeRef } from '@/types'
 
 const TIPS = {
-  baseStrength: '值越高，结果与底图差异越大',
-  noise: '为底图添加噪点后再生成，可增加细节；过高时画面模糊',
-  info: '从参考图提取的内容：低时只取氛围和画风，高时包含构图和物件',
-  vibeStrength: '参考图对结果的影响程度',
-  charStrength: '参考的程度',
-  fidelity: '与参考图的贴近程度：高时保留细节，低时只取大概',
-  normalize: '多张时按比例缩小强度，使合计不超过 1',
+  get baseStrength() { return tr('editor.refImages.higherValuesProduceMoreChangesFromThe') },
+  get noise() { return tr('editor.refImages.addNoiseBeforeGenerationToIncreaseDetail') },
+  get info() { return tr('editor.refImages.contentExtractedFromTheReferenceLowValues') },
+  get vibeStrength() { return tr('editor.refImages.howStronglyTheReferenceInfluencesTheResult') },
+  get charStrength() { return tr('editor.refImages.howStronglyTheReferenceIsApplied') },
+  get fidelity() { return tr('editor.refImages.similarityToTheReferenceHighValuesPreserve') },
+  get normalize() { return tr('editor.refImages.scaleStrengthsProportionallySoTheTotalDoes') },
 }
 
 const IMAGE_ACCEPT = 'image/png,image/webp,image/jpeg'
 const PICK: Record<RefKind, { accept: string; multiple: boolean; desc: string | null }> = {
   base: { accept: IMAGE_ACCEPT, multiple: false, desc: null },
-  vibe: { accept: `${IMAGE_ACCEPT},.naiv4vibe,.naiv4vibebundle`, multiple: true, desc: '图片、.naiv4vibe 或 .naiv4vibebundle，可多选' },
-  character: { accept: `${IMAGE_ACCEPT},.zip,application/zip`, multiple: false, desc: '图片或 ZIP' },
+  vibe: { accept: `${IMAGE_ACCEPT},.naiv4vibe,.naiv4vibebundle`, multiple: true, get desc() { return tr('editor.refImages.imagesNaiv4vibeOrNaiv4vibebundleMultipleFilesSupported') } },
+  character: { accept: `${IMAGE_ACCEPT},.zip,application/zip`, multiple: false, get desc() { return tr('editor.refImages.imageOrZip') } },
 }
 
 export function RefImages() {
+  useTranslation()
   const connected = useConnected()
   if (!connected) return null
   return <RefBox />
 }
 
 function RefBox() {
+  useTranslation()
   const store = useDocStore()
   const s = useDoc((d) => d.doc.settings)
   const have = useVibeCodes((v) => v.have)
@@ -91,7 +93,7 @@ function RefBox() {
   return (
     <section className="flex flex-col gap-(--section-gap)" data-testid="box-refs">
       <header className="flex items-center gap-2 pt-1">
-        <span className="label-caps">参考图</span>
+        <span className="label-caps">{tr('editor.refImages.referenceImages')}</span>
         <span className="text-[11px] text-ink-2 tabular-nums" data-testid="refs-count">
           {n}
         </span>
@@ -121,24 +123,24 @@ function RefBox() {
             <Group
               kind="vibe"
               count={String(s.vibes.length)}
-              off={vibeOff === 'model' ? `${modelName(s.model)} 无法使用 Vibe Transfer` : vibeOff === 'character' ? '有精准参考时无法使用 Vibe Transfer' : null}
+              off={vibeOff === 'model' ? tr('editor.refImages.vibeTransferIsUnavailableFor', { v0: modelName(s.model) }) : vibeOff === 'character' ? tr('editor.refImages.vibeTransferIsUnavailableWithPreciseReference') : null}
               price={cost.encode + cost.extraVibes}
               priceTip={[
                 cost.encode > 0 && (
                   <span key="e">
-                    {cost.encodeCount} 张需编码，每张 <Anlas n={VIBE_ENCODE_PRICE} className="align-[-2px]" />
+                    {cost.encodeCount}{tr('editor.refImages.needEncodingEachCosts')}<Anlas n={VIBE_ENCODE_PRICE} className="align-[-2px]" />
                   </span>
                 ),
                 cost.extraVibes > 0 && (
                   <span key="x">
-                    启用超过 {VIBE_FREE} 张时，每多 1 张 <Anlas n={VIBE_EXTRA_PRICE} className="align-[-2px]" />
+                    {tr('editor.refImages.withMoreThan')}{VIBE_FREE}{tr('editor.refImages.enabledEachAdditionalImageCosts')}<Anlas n={VIBE_EXTRA_PRICE} className="align-[-2px]" />
                   </span>
                 ),
               ]}
               action={
                 s.vibes.some((v) => v.enabled) && (
                   <ExportButton
-                    label={s.vibes.some((v) => !v.enabled) ? '导出为 .naiv4vibebundle（不含停用的）' : '导出为 .naiv4vibebundle'}
+                    label={s.vibes.some((v) => !v.enabled) ? tr('editor.refImages.exportAsNaiv4vibebundleExcludingDisabledImages') : tr('editor.refImages.exportAsNaiv4vibebundle')}
                     onClick={() => void exportVibeBundle(store.getState().doc.settings)}
                     testId="refs-vibe-export"
                   />
@@ -155,14 +157,14 @@ function RefBox() {
             <Group
               kind="character"
               count={`${s.characterRefs.length}/${MAX_CHARACTER_REFS}`}
-              off={charOff ? `${modelName(s.model)} 无法使用精准参考` : null}
+              off={charOff ? tr('editor.refImages.preciseReferenceIsUnavailableFor', { v0: modelName(s.model) }) : null}
               price={cost.characters}
               priceTip={
                 <span>
-                  每张参考图每生成 1 张图 <Anlas n={CHARACTER_REF_PRICE} className="align-[-2px]" />
+                  {tr('editor.refImages.eachReferencePerGeneratedImageCosts')}<Anlas n={CHARACTER_REF_PRICE} className="align-[-2px]" />
                 </span>
               }
-              action={<ExportButton label="导出为 ZIP" onClick={() => void exportCharacterZip(store.getState().doc.settings)} testId="refs-character-export" />}
+              action={<ExportButton label={tr('editor.refImages.exportAsZip')} onClick={() => void exportCharacterZip(store.getState().doc.settings)} testId="refs-character-export" />}
             >
               {s.characterRefs.map((c, i) => (
                 <CharacterTile key={`${c.image}-${i}`} c={c} i={i} />
@@ -176,14 +178,14 @@ function RefBox() {
 }
 
 function AddMenu({ settings, onPick }: { settings: DocSettings; onPick: (k: RefKind) => void }) {
+  useTranslation()
   const menu = useAfterMenu()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="xs" className="text-ink-2" data-testid="refs-add">
           <Icon icon={Add01Icon} size={14} />
-          添加
-        </Button>
+          {tr('editor.refImages.add')}</Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -197,8 +199,8 @@ function AddMenu({ settings, onPick }: { settings: DocSettings; onPick: (k: RefK
             <DropdownMenuItem key={k} className="items-start gap-2 py-1.5 whitespace-nowrap" onSelect={() => menu.later(() => onPick(k))} data-testid={`refs-add-${k}`}>
               <Icon icon={REF_META[k].icon} size={14} className="mt-px text-ink-2" />
               <span className="flex flex-col">
-                <span className="text-[12px] text-ink-1">{k === 'base' && settings.baseImage ? '替换底图' : REF_META[k].name}</span>
-                <span className="text-[12px] text-ink-2">{PICK[k].desc ?? REF_META[k].desc}</span>
+                <span className="text-[12px] text-ink-1">{k === 'base' && settings.baseImage ? tr('editor.refImages.replaceSourceImage') : referenceMeta(k).name}</span>
+                <span className="text-[12px] text-ink-2">{PICK[k].desc ?? referenceMeta(k).desc}</span>
               </span>
               {hint && <DropdownMenuShortcut className="mt-px pl-4 text-[12px] tracking-normal text-ink-3">{hint}</DropdownMenuShortcut>}
             </DropdownMenuItem>
@@ -219,6 +221,7 @@ function Group({ kind, count, off, price, priceTip, action, footer, children }: 
   footer?: ReactNode
   children: ReactNode
 }) {
+  useTranslation()
   const box = useRef<HTMLDivElement>(null)
   const flash = useRefFlash((f) => (f.kind === kind ? f.n : 0))
   useEffect(() => {
@@ -233,7 +236,7 @@ function Group({ kind, count, off, price, priceTip, action, footer, children }: 
     <div ref={box} className="ref-group flex flex-col gap-1.5" data-testid={`refs-${kind}`} data-off={off ? '' : undefined}>
       <div className="flex h-5 items-center gap-1.5 text-[12px] whitespace-nowrap text-ink-1">
         <Icon icon={REF_META[kind].icon} size={14} className="text-ink-2" />
-        <span className="font-semibold">{REF_META[kind].name}</span>
+        <span className="font-semibold">{referenceMeta(kind).name}</span>
         {count && <span className="text-ink-2 tabular-nums">{count}</span>}
         {!off && !!price && (
           <Tip label={<span className="flex flex-col gap-0.5">{priceTip}</span>}>
@@ -259,7 +262,7 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
   img: RefImage
   on?: boolean
   onToggle?: (on: boolean) => void
-  onReplace: (b: RefImage) => void
+  onReplace: (file: File) => void
   onRemove: () => void
   onExport?: () => void
   cost?: number
@@ -270,6 +273,7 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
   children: ReactNode
   testId: string
 }) {
+  useTranslation()
   const url = useRefUrl(img.image)
   const file = useRef<HTMLInputElement>(null)
   const menu = useAfterMenu()
@@ -295,7 +299,7 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
           <Tip
             label={
               <span>
-                需编码，生成时将消耗 <Anlas n={cost} className="align-[-2px]" />
+                {tr('editor.refImages.needsEncodingGenerationWillCost')}<Anlas n={cost} className="align-[-2px]" />
               </span>
             }
           >
@@ -305,9 +309,9 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
           </Tip>
         )}
         {onToggle && (
-          <Tip label={on ? '停用' : '启用'}>
+          <Tip label={on ? tr('editor.refImages.disable') : tr('editor.refImages.enable')}>
             <span className="absolute top-1 right-1 flex">
-              <Switch checked={!!on} onCheckedChange={onToggle} aria-label={on ? '停用' : '启用'} data-testid="ref-enabled" />
+              <Switch checked={!!on} onCheckedChange={onToggle} aria-label={on ? tr('editor.refImages.disable') : tr('editor.refImages.enable')} data-testid="ref-enabled" />
             </span>
           </Tip>
         )}
@@ -316,7 +320,7 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
             <button
               type="button"
               className="absolute right-1 bottom-1 grid size-6 place-items-center rounded-[4px] bg-black/55 text-white opacity-0 transition-opacity duration-150 outline-none group-hover/ref:opacity-100 hover:bg-black/75 focus-visible:opacity-100 data-[state=open]:opacity-100"
-              aria-label="更多"
+              aria-label={tr('editor.refImages.more')}
               data-testid="ref-more"
             >
               <Icon icon={MoreHorizontalIcon} size={16} />
@@ -324,16 +328,13 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto min-w-32" onCloseAutoFocus={menu.onCloseAutoFocus}>
             <DropdownMenuItem onSelect={() => menu.later(() => file.current?.click())} data-testid="ref-replace">
-              替换图片
-            </DropdownMenuItem>
+              {tr('editor.refImages.replaceImage')}</DropdownMenuItem>
             {onExport && (
               <DropdownMenuItem className="whitespace-nowrap" onSelect={onExport} data-testid="ref-export">
-                导出为 .naiv4vibe
-              </DropdownMenuItem>
+                {tr('editor.refImages.exportAsNaiv4vibe')}</DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={onRemove} data-testid="ref-remove">
-              移除
-            </DropdownMenuItem>
+              {tr('editor.refImages.remove')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <input
@@ -344,7 +345,7 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
           onChange={(e) => {
             const f = e.target.files?.[0]
             e.target.value = ''
-            if (f) void putRefImage(f).then(onReplace)
+            if (f) onReplace(f)
           }}
         />
       </div>
@@ -359,18 +360,20 @@ function Tile({ img, on, onToggle, onReplace, onRemove, onExport, cost, badge, i
 }
 
 function BaseTile({ img }: { img: RefImage }) {
+  useTranslation()
   const store = useDocStore()
   const g = useDoc((d) => d.doc.settings.gen)
   const set = (patch: { strength?: number; noise?: number }, key: string) => store.getState().updateGen(patch, key)
   return (
-    <Tile img={img} onReplace={(b) => store.getState().updateSettings({ baseImage: b })} onRemove={() => store.getState().updateSettings({ baseImage: undefined })} testId="ref-tile">
-      <Stepper label="强度" tip={TIPS.baseStrength} value={g.strength ?? DEFAULT_STRENGTH} min={0.01} max={0.99} onChange={(v) => set({ strength: v }, 'ref-base-strength')} testId="ref-base-strength" />
-      <Stepper label="噪声" tip={TIPS.noise} value={g.noise ?? DEFAULT_NOISE} min={0} max={0.99} onChange={(v) => set({ noise: v }, 'ref-base-noise')} testId="ref-base-noise" />
+    <Tile img={img} onReplace={(f) => void replaceReference(store, 'base', img, f)} onRemove={() => store.getState().updateSettings({ baseImage: undefined })} testId="ref-tile">
+      <Stepper label={tr('editor.refImages.strength')} tip={TIPS.baseStrength} value={g.strength ?? DEFAULT_STRENGTH} min={0.01} max={0.99} onChange={(v) => set({ strength: v }, 'ref-base-strength')} testId="ref-base-strength" />
+      <Stepper label={tr('editor.refImages.noise')} tip={TIPS.noise} value={g.noise ?? DEFAULT_NOISE} min={0} max={0.99} onChange={(v) => set({ noise: v }, 'ref-base-noise')} testId="ref-base-noise" />
     </Tile>
   )
 }
 
 function VibeTile({ v, i, settings, encoded }: { v: VibeRef; i: number; settings: DocSettings; encoded: boolean }) {
+  useTranslation()
   const store = useDocStore()
   const update = (patch: Partial<VibeRef>, key?: string) => {
     const list = [...(store.getState().doc.settings.vibes ?? [])]
@@ -386,23 +389,24 @@ function VibeTile({ v, i, settings, encoded }: { v: VibeRef; i: number; settings
       img={v}
       on={v.enabled}
       onToggle={(on) => update({ enabled: on })}
-      onReplace={(b) => update({ ...b, encodedFor: undefined })}
+      onReplace={(f) => void replaceReference(store, 'vibe', v, f)}
       onRemove={remove}
       onExport={() => void exportVibe(store.getState().doc.settings, v)}
       cost={charged ? VIBE_ENCODE_PRICE : undefined}
-      badge={only ? { text: '仅编码', tip: '只含编码，不含原图，无法重新编码' } : undefined}
-      imageTip={only ? '只含编码，不含原图' : undefined}
+      badge={only ? { text: tr('editor.refImages.encodedOnly'), tip: tr('editor.refImages.containsEncodedDataOnlyCannotReEncode') } : undefined}
+      imageTip={only ? tr('editor.refImages.containsEncodedDataOnlyWithoutTheOriginal') : undefined}
       dim={only && !fits}
-      note={only && !fits ? `仅适用于 ${modelName(v.encodedFor!)}` : undefined}
+      note={only && !fits ? tr('editor.refImages.onlyAvailableFor', { v0: modelName(v.encodedFor!) }) : undefined}
       testId="ref-tile"
     >
-      <Stepper label="信息量" tip={TIPS.info} value={v.informationExtracted} min={0.01} max={1} onChange={(x) => update({ informationExtracted: x }, `ref-vibe-info-${i}`)} disabled={only} testId="ref-vibe-info" />
-      <Stepper label="强度" tip={TIPS.vibeStrength} value={v.strength} min={-1} max={1} onChange={(x) => update({ strength: x }, `ref-vibe-strength-${i}`)} testId="ref-vibe-strength" />
+      <Stepper label={tr('editor.refImages.informationExtracted')} tip={TIPS.info} value={v.informationExtracted} min={0.01} max={1} onChange={(x) => update({ informationExtracted: x }, `ref-vibe-info-${i}`)} disabled={only} testId="ref-vibe-info" />
+      <Stepper label={tr('editor.refImages.referenceStrength')} tip={TIPS.vibeStrength} value={v.strength} min={-1} max={1} onChange={(x) => update({ strength: x }, `ref-vibe-strength-${i}`)} testId="ref-vibe-strength" />
     </Tile>
   )
 }
 
 function CharacterTile({ c, i }: { c: CharacterRef; i: number }) {
+  useTranslation()
   const store = useDocStore()
   const update = (patch: Partial<CharacterRef>, key?: string) => {
     const list = [...(store.getState().doc.settings.characterRefs ?? [])]
@@ -411,15 +415,16 @@ function CharacterTile({ c, i }: { c: CharacterRef; i: number }) {
   }
   const remove = () => store.getState().updateSettings({ characterRefs: (store.getState().doc.settings.characterRefs ?? []).filter((_, j) => j !== i) })
   return (
-    <Tile img={c} on={c.enabled} onToggle={(on) => update({ enabled: on })} onReplace={(b) => update(b)} onRemove={remove} testId="ref-tile">
+    <Tile img={c} on={c.enabled} onToggle={(on) => update({ enabled: on })} onReplace={(f) => void replaceReference(store, 'character', c, f)} onRemove={remove} testId="ref-tile">
       <TypeSelect value={c.description} onChange={(d) => update({ description: d })} />
-      <Stepper label="强度" tip={TIPS.charStrength} value={c.strength} min={0} max={1} onChange={(x) => update({ strength: x }, `ref-char-strength-${i}`)} testId="ref-char-strength" />
+      <Stepper label={tr('editor.refImages.strength')} tip={TIPS.charStrength} value={c.strength} min={0} max={1} onChange={(x) => update({ strength: x }, `ref-char-strength-${i}`)} testId="ref-char-strength" />
       <Stepper label="Fidelity" tip={TIPS.fidelity} value={c.fidelity} min={0} max={1} onChange={(x) => update({ fidelity: x }, `ref-char-fidelity-${i}`)} testId="ref-char-fidelity" />
     </Tile>
   )
 }
 
 function ExportButton({ label, onClick, testId }: { label: string; onClick: () => void; testId: string }) {
+  useTranslation()
   return (
     <Tip label={label}>
       <Button variant="ghost" size="icon-xs" className="ml-0.5 size-[22px] text-ink-2" onClick={onClick} aria-label={label} data-testid={testId}>
@@ -431,19 +436,21 @@ function ExportButton({ label, onClick, testId }: { label: string; onClick: () =
 
 /** NovelAI defaults Normalize Reference Strength Values to enabled when the setting is absent. */
 function NormalizeToggle() {
+  useTranslation()
   const store = useDocStore()
   const on = useDoc((d) => d.doc.settings.gen.normalizeRefs !== false)
   return (
     <label className="flex h-6 w-fit cursor-pointer items-center gap-1.5 text-[12px] text-ink-1" data-testid="refs-normalize">
       <Checkbox checked={on} onCheckedChange={(v) => store.getState().updateGen({ normalizeRefs: v === true })} data-testid="refs-normalize-check" />
       <Tip label={TIPS.normalize}>
-        <span className="cursor-pointer">平衡强度</span>
+        <span className="cursor-pointer">{tr('editor.refImages.normalizeReferenceStrengthValues')}</span>
       </Tip>
     </label>
   )
 }
 
 function TypeSelect({ value, onChange }: { value: CharacterRefType; onChange: (v: CharacterRefType) => void }) {
+  useTranslation()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -452,7 +459,7 @@ function TypeSelect({ value, onChange }: { value: CharacterRefType; onChange: (v
           className="flex h-6 w-full items-center justify-between rounded-md bg-surface-2 pr-1 pl-2 text-[12px] text-ink-1 outline-none transition-colors duration-150 hover:bg-line focus-visible:ring-2 focus-visible:ring-(--accent-text)"
           data-testid="ref-char-type"
         >
-          {CHARACTER_REF_LABEL[value]}
+          {tr(`editor.refImages.refType.${value}`)}
           <Icon icon={ArrowDown01Icon} size={14} className="text-ink-2" />
         </button>
       </DropdownMenuTrigger>
@@ -461,8 +468,8 @@ function TypeSelect({ value, onChange }: { value: CharacterRefType; onChange: (v
           {CHARACTER_REF_TYPES.map((t) => (
             <DropdownMenuRadioItem key={t} value={t} className="whitespace-nowrap" data-testid={`ref-char-type-${t}`}>
               <span className="flex flex-col py-0.5">
-                <span className="text-[12px] text-ink-1">{CHARACTER_REF_LABEL[t]}</span>
-                <span className="text-[12px] text-ink-2">{CHARACTER_REF_DESC[t]}</span>
+                <span className="text-[12px] text-ink-1">{tr(`editor.refImages.refType.${t}`)}</span>
+                <span className="text-[12px] text-ink-2">{tr(`editor.refImages.refDesc.${t}`)}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}
@@ -472,3 +479,9 @@ function TypeSelect({ value, onChange }: { value: CharacterRefType; onChange: (v
   )
 }
 
+
+export function referenceMeta(kind: RefKind) {
+  return { ...REF_META[kind], name: tr(`editor.refImages.refMeta.${kind}.name`), add: tr(`editor.refImages.refMeta.${kind}.add`), desc: tr(`editor.refImages.refMeta.${kind}.desc`) }
+}
+
+export const switchHint = (from: string, to: string) => from === to ? null : tr('editor.refImages.switchModel', { model: to.split(' ')[0] })

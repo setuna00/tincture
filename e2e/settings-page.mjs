@@ -34,8 +34,8 @@ await page.mouse.move(2, 2)
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${out}/${prefix}-page-${suffix}.png` })
 const navIds = await page.locator('[data-testid^=settings-nav-]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('settings-nav-', '')))
-check(navIds.join(' ') === 'account gen defaults content ai library about', `侧栏 7 类、顺序固定（${navIds.join(' ')}）`)
-check((await page.locator('[data-testid^=settings-nav-] svg').count()) === 7, '每一类带图标')
+check(navIds.join(' ') === 'general account gen defaults content ai library advanced about', `侧栏 9 类、顺序固定（${navIds.join(' ')}）`)
+check((await page.locator('[data-testid^=settings-nav-] svg').count()) === 9, '每一类带图标')
 check((await page.getByTestId('app-settings').getAttribute('data-page')) === 'account', '从竖条进 =「NAI 账号」页')
 check((await page.getByTestId('settings-nav-account').getAttribute('data-active')) === '', '侧栏亮「NAI 账号」')
 const navW = (await page.getByTestId('settings-nav').boundingBox()).width
@@ -48,7 +48,7 @@ if (width < 768) {
   await page.mouse.move(2, 2)
   await page.waitForTimeout(300)
 } else check(Math.round(navW) === 220, `侧栏 220 宽（${navW}px）`)
-const pageNames = { account: 'NAI 账号', gen: '出图', defaults: '新文档的默认设置', content: '内容', ai: 'AI', library: '图库', about: '关于' }
+const pageNames = { general: '通用', account: 'NAI 账号', gen: '出图', defaults: '新文档的默认设置', content: '内容', ai: 'AI', library: '图库', advanced: '高级', about: '关于' }
 for (const id of navIds) {
   await page.getByTestId(`settings-nav-${id}`).click()
   await page.waitForTimeout(250)
@@ -165,14 +165,11 @@ await defs.screenshot({ path: `${out}/${prefix}-zoom-defaults-${suffix}.png` })
 
 await toPage('page-editor')
 check((await activeSettings()).model === 'v5-full', '已经开着的文档照旧（V5 Full）')
-for (const what of ['空白', '单人']) {
-  await page.getByTestId('new-tab').click()
-  await page.getByTestId('start-new').click()
-  await page.getByTestId('start-preset').filter({ hasText: what }).click()
-  await page.getByTestId('export-panel').waitFor()
-  const s = await activeSettings()
-  check(JSON.stringify(flat(s)) === JSON.stringify(want) && s.gen.seed === null, `新建「${what}」用默认设置（${JSON.stringify(flat(s))}）`)
-}
+await page.getByTestId('new-tab').click()
+await page.getByTestId('start-new').click()
+await page.getByTestId('export-panel').waitFor()
+const created = await activeSettings()
+check(JSON.stringify(flat(created)) === JSON.stringify(want) && created.gen.seed === null, `新建空白文档用默认设置（${JSON.stringify(flat(created))}）`)
 await openParams(page)
 await page.waitForTimeout(250)
 check((await page.getByTestId('export-panel').getByTestId('set-model').innerText()).includes('V5 Curated'), '参数面板显示 V5 Curated')
@@ -201,7 +198,6 @@ await defs.getByTestId('doc-defaults-reset').click()
 await toPage('page-editor')
 await page.getByTestId('new-tab').click()
 await page.getByTestId('start-new').click()
-await page.getByTestId('start-preset').filter({ hasText: '基础' }).click()
 await page.getByTestId('export-panel').waitFor()
 check((await activeSettings()).model === 'v5-full', '恢复以后新建的是 V5 默认')
 

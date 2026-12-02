@@ -1,26 +1,40 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { Album02Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
-import { NamerContext, openSide, overlayOpen, scopeLabel, useGalleryView } from '@/components/gallery/data'
+import { docGroups, NamerContext, openSide, overlayOpen, scopeLabel, useGalleryView } from '@/components/gallery/data'
 import { GalleryDetail } from '@/components/gallery/detail'
-import { GalleryGrid } from '@/components/gallery/grid'
+import { GalleryGrid, type GridSection } from '@/components/gallery/grid'
 import { GalleryHeader } from '@/components/gallery/header'
 import { GalleryMenu } from '@/components/gallery/menu'
 import { GalleryNav, GalleryRail } from '@/components/gallery/nav'
 import { SideBar, SideBySide } from '@/components/gallery/side-by-side'
 import { GalleryViewer, ViewerBar } from '@/components/gallery/viewer'
-import { SIDE_MAX, type Entry, type Stack } from '@/lib/gallery-stacks'
+import { OTHER_DOCS } from '@/lib/gallery-ids'
+import { groupByDoc, SIDE_MAX, type DocSection, type Entry, type Stack } from '@/lib/gallery-stacks'
 import { cn } from '@/lib/utils'
-import { purgeImages, toggleFav, trashImages, useGallery, useGalleryUi, useMarks } from '@/store/gallery'
+import { enterGalleryScope, IMPORTED, purgeImages, toggleFav, trashImages, useGallery, useGalleryUi, useMarks } from '@/store/gallery'
 import { usePrefs } from '@/store/prefs'
+
+/** Fold / unfold one document in the group-by-document view; folding drops its images from the selection. */
+function foldDoc(key: string, sections: readonly DocSection[]) {
+  const ui = useGalleryUi.getState()
+  if (ui.foldedDocs.includes(key)) return ui.set({ foldedDocs: ui.foldedDocs.filter((k) => k !== key) })
+  const ids = new Set(sections.find((d) => d.key === key)?.entries.flatMap((e) => (e.kind === 'one' ? [e.img.id] : e.stack.items.map((x) => x.id))) ?? [])
+  const inDoc = (id: string | null) => !!id && ids.has(id)
+  const selected = ui.selected.filter((id) => !inDoc(id))
+  ui.set({ foldedDocs: [...ui.foldedDocs, key], selected, anchor: inDoc(ui.anchor) ? null : ui.anchor, cursor: inDoc(ui.cursor) ? null : ui.cursor })
+}
 
 const SLIDE = 'transition-[grid-template-columns] duration-200 ease-(--ease-out) motion-reduce:transition-none'
 
 export function GalleryPage() {
+  const { i18n } = useTranslation()
   useEffect(() => void useGallery.getState().load(), [])
   const view = useGalleryView()
-  const { loaded, all, scoped, searched, visible, entries, groups, tpls, dirs, narrowed, namer, order } = view
+  const { loaded, all, scoped, searched, visible, entries, groups, live, tpls, dirs, narrowed, namer, order } = view
   const leftOpen = usePrefs((s) => s.galleryLeftOpen)
   const rightOpen = usePrefs((s) => s.galleryRightOpen)
   const scope = useGalleryUi((s) => s.scope)
@@ -36,7 +50,24 @@ export function GalleryPage() {
   useEffect(() => {
     if (inStack && loaded && !stack) useGalleryUi.getState().set({ inStack: null })
   }, [inStack, loaded, stack])
-  const gridEntries: Entry[] = useMemo(() => (stack ? order(stack.items.map((img) => ({ kind: 'one' as const, img }))) : entries), [stack, entries, order])
+  const byDoc = usePrefs((s) => s.galleryByDoc) && !stack && !scope.startsWith('doc:')
+  const folded = useGalleryUi((s) => s.foldedDocs)
+  const docSections = useMemo(() => {
+    if (!byDoc) return null
+    const named = new Map(groups.map((g) => [g.tabId, g.title]))
+    const fallback = new Map(docGroups(all, {}).map((g) => [g.tabId, g.title]))
+    // Images of documents closed without saving share one group before the imported ones.
+    const title = (key: string) => (key === OTHER_DOCS ? tr('gallery.galleryPage.otherImages') : (named.get(key) ?? fallback.get(key) ?? tr('gallery.galleryPage.untitled')))
+    return groupByDoc(entries, sortBy, sortDir, title, [OTHER_DOCS, IMPORTED], (tab) => (tab === IMPORTED || live.has(tab) ? tab : OTHER_DOCS))
+  }, [byDoc, entries, sortBy, sortDir, groups, all, live, i18n.language])
+  const gridSections: GridSection[] | null = useMemo(
+    () => docSections?.map((d) => ({ key: d.key, label: d.title, count: d.count, n: folded.includes(d.key) ? 0 : d.entries.length, fold: { open: !folded.includes(d.key) } })) ?? null,
+    [docSections, folded],
+  )
+  const gridEntries: Entry[] = useMemo(
+    () => (stack ? order(stack.items.map((img) => ({ kind: 'one' as const, img }))) : docSections ? docSections.flatMap((d) => (folded.includes(d.key) ? [] : d.entries)) : entries),
+    [stack, entries, order, docSections, folded],
+  )
   const shown = useMemo(() => gridEntries.map((e) => (e.kind === 'one' ? e.img : e.stack.cover)), [gridEntries])
   const viewItems = viewing && !shown.some((x) => x.id === viewing) ? visible : shown
   const sideImgs = useMemo(() => {
@@ -49,7 +80,7 @@ export function GalleryPage() {
   useEffect(() => {
     if (!loaded) return
     const gone = (scope.startsWith('doc:') && !groups.some((g) => `doc:${g.tabId}` === scope)) || (scope.startsWith('dir:') && !dirs.some((d) => `dir:${d.id}` === scope)) || (scope.startsWith('tpl:') && !tpls.some((t) => `tpl:${t.id}` === scope))
-    if (gone) useGalleryUi.getState().set({ scope: 'all', selected: [], anchor: null, viewing: null, side: null, inStack: null })
+    if (gone) enterGalleryScope('all')
   }, [loaded, scope, groups, dirs, tpls])
   const visibleKey = visible.map((x) => x.id).join()
   useEffect(() => {
@@ -57,14 +88,18 @@ export function GalleryPage() {
     const ui = useGalleryUi.getState()
     const sel = ui.selected.filter((id) => vis.has(id))
     if (sel.length !== ui.selected.length) ui.set({ selected: sel })
+    if (loaded && ui.cursor && !vis.has(ui.cursor)) ui.set({ cursor: null })
     if (ui.viewing && !vis.has(ui.viewing)) ui.set({ viewing: null })
     if (ui.side) {
       const s = ui.side.filter((id) => vis.has(id))
       if (s.length !== ui.side.length) ui.set({ side: s.length > 1 ? s : null })
     }
-  }, [visibleKey])
+  }, [visibleKey, loaded])
 
-  useHotkeys('f', () => !overlayOpen() && useGalleryUi.getState().scope !== 'trash' && toggleFav(useGalleryUi.getState().selected))
+  useHotkeys('f', (e) => {
+    if (e.repeat || overlayOpen() || useGalleryUi.getState().scope === 'trash') return
+    toggleFav(useGalleryUi.getState().selected)
+  })
   useHotkeys(['delete', 'backspace'], () => {
     if (overlayOpen()) return
     const ids = useGalleryUi.getState().selected
@@ -82,14 +117,14 @@ export function GalleryPage() {
   const empty = !loaded
     ? null
     : !all.length
-      ? { title: '暂无图片', sub: '在编辑器中生成的图片和拖入此处的 NAI 图片显示在此处' }
+      ? { title: tr('gallery.galleryPage.noImages'), sub: tr('gallery.galleryPage.imagesGeneratedInTheEditorAndNAI') }
       : !scoped.length
         ? {
-            title: scope === 'fav' ? '暂无收藏的图片' : scope === 'trash' ? '回收站中暂无图片' : '暂无图片',
-            sub: scope === 'fav' ? '选中图片后按 F 收藏' : scope.startsWith('dir:') ? '将图片拖至左栏的合集，或右键选择「加入合集」' : '',
+            title: scope === 'fav' ? tr('gallery.galleryPage.noFavoriteImages') : scope === 'trash' ? tr('gallery.galleryPage.noImagesInTrash') : tr('gallery.galleryPage.noImages'),
+            sub: scope === 'fav' ? tr('gallery.galleryPage.selectImagesAndPressFToFavorite') : scope.startsWith('dir:') ? tr('gallery.galleryPage.dragImagesToACollectionOnThe') : '',
           }
         : !visible.length
-          ? { title: query.trim() ? `未找到匹配「${query.trim()}」的图片` : '未找到符合筛选条件的图片', sub: '' }
+          ? { title: query.trim() ? tr('gallery.galleryPage.noImagesMatching', { v0: query.trim() }) : tr('gallery.galleryPage.noImagesMatchTheFilters'), sub: '' }
           : null
 
   return (
@@ -111,7 +146,7 @@ export function GalleryPage() {
         )}
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!loaded ? (
-            <p className="m-auto text-[13px] text-ink-3">加载中…</p>
+            <p className="m-auto text-[13px] text-ink-3">{tr('gallery.galleryPage.loading')}</p>
           ) : empty ? (
             <div className="page-in m-auto flex flex-col items-center gap-2 pb-16 text-center" data-testid="gallery-empty">
               {!all.length && <Icon icon={Album02Icon} size={32} className="mb-1 text-ink-3" />}
@@ -121,7 +156,7 @@ export function GalleryPage() {
           ) : (
             <GalleryMenu all={all} entries={gridEntries}>
               <div className="flex min-h-0 flex-1 flex-col">
-                <GalleryGrid entries={gridEntries} resetKey={JSON.stringify([scope, query, filters, sortBy, sortDir])} hidden={!!viewing || !!side} />
+                <GalleryGrid label={stack ? namer.stack(stack.items, stack.cover) : label || tr('gallery.nav.gallery')} entries={gridEntries} sections={gridSections} onFold={(key) => foldDoc(key, docSections ?? [])} resetKey={JSON.stringify([scope, query, filters, sortBy, sortDir])} hidden={!!viewing || !!side} />
               </div>
             </GalleryMenu>
           )}
@@ -136,24 +171,25 @@ export function GalleryPage() {
 }
 
 export function GalleryHint() {
+  useTranslation()
   const viewing = useGalleryUi((s) => !!s.viewing)
   const side = useGalleryUi((s) => !!s.side)
   const inStack = useGalleryUi((s) => !!s.inStack)
   const inTrash = useGalleryUi((s) => s.scope === 'trash')
-  const del = inTrash ? 'Del 永久删除' : 'Del 移至回收站'
+  const del = inTrash ? tr('gallery.galleryPage.delPermanentlyDelete') : tr('gallery.galleryPage.delMoveToTrash')
   return (
     <span className="truncate max-sm:hidden" data-testid="status-hint" data-state={viewing ? 'gallery-view' : side ? 'gallery-side' : 'gallery'}>
       {viewing
-        ? `← → 上一张 / 下一张 · 单击 看大图 · Ctrl+滚轮 缩放 · 放大后拖动 平移 · 双击 贴合${inTrash ? '' : ' · F 收藏'} · Esc 返回`
+        ? tr('gallery.galleryPage.previousNextClickViewImageCtrlWheel', { v0: inTrash ? '' : tr('gallery.galleryPage.fFavorite') })
         : side
-          ? 'Ctrl+滚轮 缩放 · Shift+拖动 平移 · 双击 看大图 · Esc 返回'
+          ? tr('gallery.galleryPage.ctrlWheelZoomShiftDragPanDouble')
           : inTrash
             ? inStack
-              ? `单击选中 · Ctrl / Shift+点击 多选 · 双击 看大图 · ${del} · Esc 返回`
-              : `单击选中 · Ctrl / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · ${del} · Ctrl+滚轮 缩放`
+              ? tr('gallery.galleryPage.clickSelectCtrlShiftClickMultiSelect', { v0: del })
+              : tr('gallery.galleryPage.clickSelectCtrlShiftClickMultiSelect2', { v0: del })
             : inStack
-              ? `单击选中 · Ctrl / Shift+点击 多选 · 双击 看大图 · F2 重命名 · F 收藏 · ${del} · Esc 返回`
-              : `单击选中 · Ctrl / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · 停在叠上滚动 换着看 · Shift+空格 并排看 · F2 重命名 · F 收藏 · ${del} · Ctrl+滚轮 缩放`}
+              ? tr('gallery.galleryPage.clickSelectCtrlShiftClickMultiSelect3', { v0: del })
+              : tr('gallery.galleryPage.clickSelectCtrlShiftClickMultiSelect4', { v0: del })}
     </span>
   )
 }

@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import type { DragEvent as ReactDragEvent } from 'react'
 import { toast } from 'sonner'
 import { desktop } from '@/lib/desktop'
@@ -29,7 +30,7 @@ if (api) {
   window.addEventListener(
     'click',
     (e) => {
-      if (!swallowClick) return
+      if (!swallowClick || e.detail === 0) return
       swallowClick = false
       e.stopImmediatePropagation()
       e.preventDefault()
@@ -114,7 +115,7 @@ async function fileFor(img: GenImage, taken: Set<string>): Promise<string> {
   const hit = await api!.find(key)
   if (hit) return hit
   const f = await exportFile(img)
-  if (f.pngFailed) toast.error('无法转换为 PNG', { description: '已使用原图' })
+  if (f.pngFailed) toast.error(tr('gen.image.cannotConvert'), { description: tr('gen.image.usedOriginal') })
   return api!.write({ key, name, ext: f.ext, bytes: new Uint8Array(await f.blob.arrayBuffer()) })
 }
 
@@ -146,7 +147,7 @@ async function start(e: ReactDragEvent<HTMLElement>, imgs: GenImage[]) {
     else api!.start(paths, icon.bytes, icon.scale)
   } catch {
     out = false
-    toast.error('无法读取图片')
+    toast.error(tr('editor.intake.cannotReadImage'))
   } finally {
     window.removeEventListener('pointerup', up)
   }

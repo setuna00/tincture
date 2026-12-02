@@ -1,7 +1,8 @@
+import { t as tr } from '@/i18n'
 import { assetStore } from '@/store/storage'
 import { nanoid } from 'nanoid'
-import { useEffect, useState } from 'react'
 import { isExampleImage, paintExampleImage } from './example-images'
+import { ImageUrlCache, useCachedImageUrl } from './image-url-cache'
 
 const PREFIX = 'tpl-img:'
 const MAX_EDGE = 1024
@@ -15,12 +16,12 @@ export async function prepareImage(file: Blob): Promise<Blob> {
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('canvas 不可用')
+  if (!ctx) throw new Error(tr('library.templateImages.canvasUnavailable'))
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(bmp, 0, 0, w, h)
   bmp.close()
   const out = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.85))
-  if (!out) throw new Error('图片编码失败')
+  if (!out) throw new Error(tr('library.templateImages.imageEncodingFailed'))
   return out
 }
 
@@ -34,34 +35,27 @@ export async function saveTemplateImage(blob: Blob): Promise<string> {
   return key
 }
 
-const urls = new Map<string, string>()
-const pending = new Map<string, Promise<string | null>>()
-
-function loadUrl(key: string): Promise<string | null> {
-  const hit = pending.get(key)
-  if (hit) return hit
-  const p = (isExampleImage(key) ? paintExampleImage(key) : assetStore.get<Blob>(key).then((blob) => (blob ? URL.createObjectURL(blob) : null)))
-    .then((url) => {
-      if (url) urls.set(key, url)
-      return url
-    })
-    .catch(() => null)
-  pending.set(key, p)
-  return p
+/** Original image bytes for export; example images are painted on demand. */
+export async function templateImageBlob(key: string | undefined): Promise<Blob | undefined> {
+  if (!key) return undefined
+  if (!isExampleImage(key)) return (await assetStore.get<Blob>(key)) ?? undefined
+  const image = templateImageUrls.acquire(key)
+  try {
+    const url = await image.ready
+    return url ? await (await fetch(url)).blob() : undefined
+  } finally {
+    image.release()
+  }
 }
 
+export const templateImageUrls = new ImageUrlCache(async (key) => {
+  if (isExampleImage(key)) return paintExampleImage(key)
+  const blob = await assetStore.get<Blob>(key)
+  return blob ? URL.createObjectURL(blob) : null
+})
+
 export function useTemplateImage(key: string | undefined): string | null {
-  const [loaded, setLoaded] = useState<{ key: string; url: string | null } | null>(null)
-  useEffect(() => {
-    if (!key || urls.has(key)) return
-    let alive = true
-    void loadUrl(key).then((url) => alive && setLoaded({ key, url }))
-    return () => {
-      alive = false
-    }
-  }, [key])
-  if (!key) return null
-  return urls.get(key) ?? (loaded?.key === key ? loaded.url : null)
+  return useCachedImageUrl(templateImageUrls, key)
 }
 
 /** Collect only images unreferenced both at startup and now; retain session-created images for undo. */

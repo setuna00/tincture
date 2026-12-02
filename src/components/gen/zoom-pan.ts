@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import type { TransparencyBg } from '@/store/nai'
 
 const ZOOM_STEP = 1.2
-const ZOOM_MAX = 16
+export const ZOOM_MAX = 16
 
 export interface ZoomView {
   k: number

@@ -1,4 +1,6 @@
-import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react'
 import { PricePill } from '@/components/anlas'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
@@ -31,6 +33,7 @@ export function SpendConfirm({
   onRun,
   onCancel,
   refocus,
+  focusContent = false,
   runRef,
   align,
   ids,
@@ -46,23 +49,32 @@ export function SpendConfirm({
   onRun: () => void
   onCancel: () => void
   refocus?: HTMLElement | null
+  focusContent?: boolean
   runRef?: RefObject<HTMLButtonElement | null>
   align: 'start' | 'end'
   ids: { box: string; cancel: string; run: string; price?: string }
   data?: Record<`data-${string}`, string | undefined>
 }) {
+  useTranslation()
   const own = useRef<HTMLButtonElement>(null)
   const go = runRef ?? own
   const back = useRef<HTMLElement | null>(null)
+  const content = useRef<HTMLDivElement>(null)
+  // A pending agent request can replace an already open user confirmation.
+  useLayoutEffect(() => {
+    if (focusContent && content.current?.contains(document.activeElement)) content.current.focus()
+  }, [focusContent])
   return (
     <PopoverContent
+      ref={content}
       align={align}
       side="top"
       className="flex w-[300px] flex-col gap-3 p-3"
       onOpenAutoFocus={(e) => {
         e.preventDefault()
         back.current = refocus ?? null
-        go.current?.focus()
+        if (focusContent) content.current?.focus()
+        else go.current?.focus()
       }}
       onCloseAutoFocus={(e) => {
         const el = back.current
@@ -82,7 +94,8 @@ export function SpendConfirm({
       {children}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" className="h-7 px-2.5 text-[12px]" onClick={onCancel} data-testid={ids.cancel}>
-          取消
+
+          {tr('common.cancel')}
         </Button>
         <RunButton ref={go} label={label} price={price} tip={runTip} onRun={onRun} testId={ids.run} priceTestId={ids.price} />
       </div>
@@ -95,7 +108,7 @@ function RunButton({ ref, label, price, tip, onRun, testId, priceTestId }: { ref
   const guard = useRunGuard(onRun)
   const cannot = price === PRICE_TOO_LONG
   return (
-    <Tip label={tip}>
+    <Tip label={tip} side="bottom">
       <Button ref={ref} size="sm" className="h-7 gap-1.5 px-2.5 text-[12px] font-semibold" disabled={cannot} {...guard} data-testid={testId}>
         {label}
         {!cannot && <PricePill n={price} tone="on" testId={priceTestId} />}

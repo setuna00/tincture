@@ -1,3 +1,4 @@
+import { currentLang, t as tr } from '@/i18n'
 // NovelAI pools base/character tokens by polarity; count quality/transparency and nsfw/UC, but exclude Furry.
 import { characterLabel } from '@/lib/character-label'
 import { QUALITY_LABEL, UC_LABEL } from '@/components/editor/labels'
@@ -6,7 +7,7 @@ import { NSFW_TAG, basePrompt, characterPrompt, chipLiteral, exportString, parse
 import { genderLabel, genderTags } from './gender'
 import { TRANSPARENT } from './nai-image'
 import { MODELS, modelInfo, qualityText, ucText, type Tokenizer } from './nai-models'
-import { composePrompt, composeUc, effectiveSettings } from './nai-write'
+import { composePrompt, promptWithQuality, composeUc, effectiveSettings } from './nai-write'
 
 export const NAI_TOKEN_LIMIT = Object.fromEntries(Object.values(MODELS).map((m) => [m.id, m.tokenLimit])) as Record<ModelId, number>
 
@@ -40,22 +41,22 @@ export function insertion(orig: string, composed: string, align: 'start' | 'end'
 
 const qualityLabel = (doc: Doc) => {
   const s = effectiveSettings(doc.settings)
-  const parts = [s.transparent ? '透明背景' : '', s.qualityTags === 'none' ? '' : `质量预设 ${QUALITY_LABEL[s.qualityTags]}`].filter(Boolean)
+  const parts = [s.transparent ? tr('parameters.transparentBackground') : '', s.qualityTags === 'none' ? '' : tr('editor.naiLength.qualityTags', { v0: QUALITY_LABEL[s.qualityTags] })].filter(Boolean)
   return parts.join(' + ')
 }
 
 export function naiAdditions(doc: Doc): { prompt: Insertion[]; uc: Insertion[] } {
   const s = effectiveSettings(doc.settings)
   const prompt = basePrompt(doc)
-  const anime = composePrompt(prompt, { ...s, mode: 'anime' })
+  const anime = promptWithQuality(prompt, s)
   const real = composePrompt(prompt, s)
   const out: { prompt: Insertion[]; uc: Insertion[] } = { prompt: [], uc: [] }
-  if (real !== anime && real.endsWith(anime)) out.prompt.push({ at: 0, text: real.slice(0, real.length - anime.length), label: 'Furry 模式' })
+  if (real !== anime && real.endsWith(anime)) out.prompt.push({ at: 0, text: real.slice(0, real.length - anime.length), label: tr('editor.naiLength.furryMode') })
   const q = insertion(prompt, anime, 'start')
   if (q) out.prompt.push({ ...q, label: qualityLabel(doc) })
   const uc = exportString(doc.base.uc)
   const u = insertion(uc, composeUc(uc, s, anime), 'end')
-  if (u) out.uc.push({ ...u, label: [/^nsfw\b/.test(u.text) ? 'nsfw' : '', s.ucPreset === 'none' ? '' : `UC 预设 ${UC_LABEL[s.ucPreset]}`].filter(Boolean).join(' + ') })
+  if (u) out.uc.push({ ...u, label: [/^nsfw\b/.test(u.text) ? 'nsfw' : '', s.ucPreset === 'none' ? '' : tr('editor.naiLength.ucPreset', { v0: UC_LABEL[s.ucPreset] })].filter(Boolean).join(' + ') })
   return out
 }
 
@@ -72,7 +73,7 @@ const nsfwPart = (doc: Doc): LengthPart[] => (doc.settings.nsfw ? [{ id: 'nsfw',
 
 function genderPart(c: Character): LengthPart[] {
   const tags = genderTags(c)
-  return tags.length ? [{ id: 'gender', name: `性别 ${genderLabel(c)}`, color: null, gender: c.gender, text: tags.join(', ') }] : []
+  return tags.length ? [{ id: 'gender', name: tr('editor.naiLength.gender', { v0: genderLabel(c) }), color: null, gender: c.gender, text: tags.join(', ') }] : []
 }
 
 export interface LengthBox {
@@ -92,16 +93,16 @@ function sectionParts(sections: Section[]): LengthPart[] {
 export function lengthPlan(doc: Doc): { limit: number; tokenizer: Tokenizer; boxes: LengthBox[] } {
   const s = effectiveSettings(doc.settings)
   const prompt = basePrompt(doc)
-  const withQuality = composePrompt(prompt, { ...s, mode: 'anime' })
+  const withQuality = promptWithQuality(prompt, s)
   const uc = exportString(doc.base.uc)
   const ucFull = composeUc(uc, s, withQuality)
   const nai = (orig: string, full: string, align: 'start' | 'end'): LengthPart[] => {
     const ins = insertion(orig, full, align)
-    return ins ? [{ id: 'nai', name: 'NAI 追加', color: null, text: ins.text }] : []
+    return ins ? [{ id: 'nai', name: tr('editor.naiLength.addedByNai'), color: null, text: ins.text }] : []
   }
   const boxes: LengthBox[] = [
-    { key: 'base.prompt', field: 'prompt', name: '正面', text: withQuality, parts: [...nsfwPart(doc), ...sectionParts(doc.base.prompt), ...nai(prompt, withQuality, 'start')] },
-    { key: 'base.uc', field: 'uc', name: '负面', text: ucFull, parts: [...nai(uc, ucFull, 'end'), ...sectionParts(doc.base.uc)] },
+    { key: 'base.prompt', field: 'prompt', name: tr('editor.naiLength.positive'), text: withQuality, parts: [...nsfwPart(doc), ...sectionParts(doc.base.prompt), ...nai(prompt, withQuality, 'start')] },
+    { key: 'base.uc', field: 'uc', name: tr('storage.negative'), text: ucFull, parts: [...nai(uc, ucFull, 'end'), ...sectionParts(doc.base.uc)] },
   ]
   doc.characters.forEach((c) => {
     if (!c.enabled) return
@@ -141,11 +142,11 @@ function presetSources(doc: Doc): Map<string, string> {
   const s = effectiveSettings(doc.settings)
   const out = new Map<string, string>()
   const put = (text: string, label: string) => parsePrompt(text).forEach((p) => out.has(dupKey(p)) || out.set(dupKey(p), label))
-  out.set('fur dataset', 'Furry 模式')
-  out.set(TRANSPARENT, '透明背景')
-  out.set('nsfw', 'nsfw（NAI 自动添加）')
-  if (s.qualityTags !== 'none') put(qualityText(s.model, s.qualityTags), `质量预设 ${QUALITY_LABEL[s.qualityTags]}`)
-  if (s.ucPreset !== 'none') put(ucText(s.model, s.ucPreset), `UC 预设 ${UC_LABEL[s.ucPreset]}`)
+  out.set('fur dataset', tr('editor.naiLength.furryMode'))
+  out.set(TRANSPARENT, tr('parameters.transparentBackground'))
+  out.set('nsfw', tr('editor.naiLength.nsfwAddedAutomaticallyByNai'))
+  if (s.qualityTags !== 'none') put(qualityText(s.model, s.qualityTags), tr('editor.naiLength.qualityTags', { v0: QUALITY_LABEL[s.qualityTags] }))
+  if (s.ucPreset !== 'none') put(ucText(s.model, s.ucPreset), tr('editor.naiLength.ucPreset', { v0: UC_LABEL[s.ucPreset] }))
   return out
 }
 
@@ -167,9 +168,10 @@ export interface DupIndex {
   boxes: Map<string, { groups: DupGroup[]; keys: Set<string> }>
 }
 
-const cache = new WeakMap<Doc, DupIndex>()
+const caches = { zh: new WeakMap<Doc, DupIndex>(), en: new WeakMap<Doc, DupIndex>() }
 
 export function dupIndex(doc: Doc): DupIndex {
+  const cache = caches[currentLang()]
   const hit = cache.get(doc)
   if (hit) return hit
   const add = naiAdditions(doc)
@@ -186,7 +188,7 @@ export function dupIndex(doc: Doc): DupIndex {
       }
     }
     for (const ins of extra)
-      for (const p of parsePrompt(ins.text)) if (p.type !== 'textrender') push(dupKey(p), { place: sources.get(dupKey(p)) ?? 'NAI 预设', tag: chipLiteral(p) })
+      for (const p of parsePrompt(ins.text)) if (p.type !== 'textrender') push(dupKey(p), { place: sources.get(dupKey(p)) ?? tr('editor.naiLength.naiPreset'), tag: chipLiteral(p) })
     for (const f of fixed) push(normKey(f.tag), { place: f.place, tag: f.tag })
     const groups: DupGroup[] = []
     for (const [k, list] of occ) {
@@ -194,7 +196,7 @@ export function dupIndex(doc: Doc): DupIndex {
       if (list.length < 2 || !mine.length) continue
       groups.push({ tag: mine[0].tag, key: k, places: [...new Set(list.map((o) => o.place))], occ: list })
       for (const o of mine) {
-        const others = list.filter((x) => x !== o).map((x) => (x.chipId && x.sectionId === o.sectionId ? '本区块' : x.place))
+        const others = list.filter((x) => x !== o).map((x) => (x.chipId && x.sectionId === o.sectionId ? tr('editor.naiLength.thisBlock') : x.place))
         out.chips.set(o.chipId!, [...new Set(others)])
       }
     }
@@ -204,7 +206,7 @@ export function dupIndex(doc: Doc): DupIndex {
   scan('base.uc', doc.base.uc, add.uc)
   for (const c of doc.characters) {
     if (!c.enabled) continue
-    scan(`${c.id}.prompt`, c.prompt, [], genderTags(c).map((tag) => ({ tag, place: `性别 ${genderLabel(c)}` })))
+    scan(`${c.id}.prompt`, c.prompt, [], genderTags(c).map((tag) => ({ tag, place: tr('editor.naiLength.gender', { v0: genderLabel(c) }) })))
     scan(`${c.id}.uc`, c.uc, [])
   }
   cache.set(doc, out)

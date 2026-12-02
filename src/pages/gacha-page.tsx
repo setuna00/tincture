@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useMemo } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useCatalog } from '@/components/discover/data'
@@ -6,13 +8,15 @@ import { TemplateList } from '@/components/gacha/template-list'
 import { dropTags, ensureResults, resolveSource, rerollTags, rollPools, toggleLockPools, toggleLockTags } from '@/components/gacha/data'
 import { loadArtistList, useArtistData, useArtistPopularity } from '@/lib/artist-db'
 import { useCharWorks } from '@/lib/char-works'
+import { parseChildKey } from '@/lib/gacha'
 import { gachaTemplates } from '@/lib/gacha-templates'
-import { overlayOpen } from '@/store/discover'
-import { useGacha, useGachaRun } from '@/store/gacha'
+import { overlayOpen } from '@/lib/overlay'
+import { splitTagKey, useGacha, useGachaRun } from '@/store/gacha'
 import { useLists } from '@/store/lists'
 import { usePrefs } from '@/store/prefs'
 
 export function GachaPage() {
+  const { i18n } = useTranslation()
   const catalog = useCatalog()
   const charsReady = useCharWorks()
   const artistList = useArtistData((s) => s.list)
@@ -21,7 +25,7 @@ export function GachaPage() {
   useEffect(() => void loadArtistList().catch((e) => console.error('画师名单下载失败', e)), [])
   const lists = useLists((s) => s.lists)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 角色表、画师名单、人气到了要重新生成（resolveSource 里现读）
-  const templates = useMemo(() => (catalog ? gachaTemplates((s) => resolveSource(s, catalog, lists)) : null), [catalog, charsReady, artistList, artistPop, nsfw, lists])
+  const templates = useMemo(() => (catalog ? gachaTemplates((s) => resolveSource(s, catalog, lists)) : null), [catalog, charsReady, artistList, artistPop, nsfw, lists, i18n.language])
   const activeId = useGacha((s) => s.activeTemplate)
   const active = templates?.find((t) => t.id === activeId) ?? templates?.[0] ?? null
 
@@ -79,16 +83,17 @@ export function GachaPage() {
     () => {
       if (overlayOpen()) return
       const run = useGachaRun.getState()
-      if (run.selTags.length === 1) run.set({ selPools: [run.selTags[0].split('|')[0]], selTags: [], anchor: null })
-      else run.set({ selTags: [], selPools: [], anchor: null })
+      const key = run.selTags.length === 1 ? splitTagKey(run.selTags[0])[0] : ''
+      const pool = parseChildKey(key)?.charPoolId ?? key
+      run.set({ selTags: [], selPools: active?.pools.some((p) => p.id === pool) ? [pool] : [], anchor: null })
     },
-    [],
+    [active],
   )
 
   if (!templates || !active)
     return (
       <div className="flex h-full min-h-0" data-testid="gacha-page">
-        <div className="grid flex-1 place-items-center bg-work text-[13px] text-ink-3">加载中…</div>
+        <div className="grid flex-1 place-items-center bg-work text-[13px] text-ink-3">{tr('gacha.gachaPage.loading')}</div>
       </div>
     )
   return (
@@ -100,11 +105,12 @@ export function GachaPage() {
 }
 
 export function GachaHint() {
+  useTranslation()
   const state = useGachaRun((s) => (s.selTags.length ? 'tags' : s.selPools.length ? 'pools' : 'none'))
   const text = {
-    none: 'Space 抽一组 · 单击 tag / 池子选中 · Ctrl / Shift+点击 多选 · 右键 tag 打开菜单',
-    tags: 'R 重抽选中项 · L 锁定 / 解锁 · Del 本次移除 · Ctrl / Shift+点击 加选 · Esc 返回池子',
-    pools: 'R 重抽选中的池子 · L 锁定 / 解锁 · Ctrl+点击 加选池子 · Esc 取消选中',
+    none: tr('gacha.gachaPage.spaceDrawASetClickSelectTagPoolCtrl'),
+    tags: tr('gacha.gachaPage.rRerollSelectedLLockUnlockDelRemoveFrom'),
+    pools: tr('gacha.gachaPage.rRerollSelectedPoolsLLockUnlockCtrlClick'),
   }[state]
   return (
     <span className="truncate max-sm:hidden" data-testid="status-hint" data-state={`gacha-${state}`}>

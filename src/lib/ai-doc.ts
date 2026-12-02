@@ -1,15 +1,18 @@
 // pe-doc-ai/2 tags are indivisible chips, including embedded commas; v1 text is comma-separated NAI syntax.
+import { t as tr } from '@/i18n'
 import { characterLabel } from '@/lib/character-label'
-import { produce } from 'immer'
+import { current, produce } from 'immer'
 import JSON5 from 'json5'
-import { QUALITY_LABEL, UC_LABEL } from '@/components/editor/labels'
+import { colorLabel, QUALITY_LABEL, UC_LABEL } from '@/components/editor/labels'
+import { agentRefs } from './agent-refs'
 import { cleanGenderExtra, genderLabel, sameGender, type GenderValue } from './gender'
-import { GEN_LIMITS, NSFW_TAG, V5_SAMPLERS, V5_SIZES, basePrompt, chipLiteral, formatWeight, newId, parsePrompt, parseTagItem, toChip, type ParsedChip } from './nai'
+import { GEN_LIMITS, NSFW_TAG, V5_SIZES, basePrompt, chipLiteral, formatWeight, newId, parsePrompt, parseTagItem, toChip, type ParsedChip } from './nai'
 import { SAMPLER_NAMES, TRANSPARENT } from './nai-image'
-import { MODEL_IDS, MODELS as MODEL_INFO, maxCharacters, modelName, qualityText, switchModel, ucText } from './nai-models'
-import { composePrompt, composeUc, effectiveSettings } from './nai-write'
+import { MODEL_IDS, MODELS as MODEL_INFO, SAMPLERS as SAMPLER_GROUPS, maxCharacters, modelName, qualityText, switchModel, ucText } from './nai-models'
+import { promptWithQuality, composeUc, effectiveSettings } from './nai-write'
+import { ruleForAgent } from './agent-random'
 import { hasScope } from './random-block'
-import { applyParsedChips, sameChips } from './section-text'
+import { applyParsedChips, chipKey, sameChipWithId, sameChipsWithIds } from './section-text'
 import { allSections, nextCharColor } from '@/store/doc'
 import {
   MAX_CHARACTERS,
@@ -97,10 +100,9 @@ const UC_PRESETS = Object.keys(UC_LABEL) as UcPreset[]
 const GENDERS: readonly Gender[] = ['female', 'male', 'other']
 const COLORS = Object.keys(SECTION_COLORS) as SectionColor[]
 const colorOf = (v: unknown) => (COLORS.includes(v as SectionColor) ? (v as SectionColor) : undefined)
-const SAMPLERS = [...V5_SAMPLERS.recommended, ...V5_SAMPLERS.other]
+const SAMPLERS = [...SAMPLER_GROUPS.recommended, ...SAMPLER_GROUPS.other]
 
 export const chipWithWeight = (c: Chip) => (c.weight === 1 ? chipLiteral(c) : `${formatWeight(c.weight)}::${chipLiteral(c)}::`)
-const chipKey = (c: Pick<Chip, 'text' | 'type' | 'interaction'>) => chipLiteral(c).toLowerCase()
 
 export function toAiSection(s: Section): AiSection {
   const tags = s.chips.filter((c) => !c.disabled && c.text.trim()).map(chipWithWeight)
@@ -112,8 +114,8 @@ export function toAiSection(s: Section): AiSection {
 }
 
 export function toAiDoc(doc: Doc, opts: AiOptions = {}): AiDoc {
-  const { gen, nsfw, ...rest } = doc.settings
-  const s: Omit<AiSettings, keyof GenParams> = { ...rest, ...(opts.nsfw ? { nsfw: !!nsfw } : {}) }
+  const { gen, nsfw, model, mode, effort, qualityTags, ucPreset, transparent, useCoords } = doc.settings
+  const s = { model, mode, effort, qualityTags, ucPreset, transparent, useCoords, ...(opts.nsfw ? { nsfw: !!nsfw } : {}) }
   return {
     $schema: AI_DOC_SCHEMA_ID,
     title: doc.meta.title,
@@ -228,7 +230,7 @@ export function autoTagsRule(doc: Doc, opts: AiOptions = {}): string {
   const tailFrom = [s.transparent && 'transparent true', s.qualityTags !== 'none' && `qualityTags ${s.qualityTags}`].filter(Boolean).join(', ')
   if (tail) parts.push(`prompt end: ${tail} (${tailFrom})`)
   if (s.ucPreset !== 'none') {
-    const ucNsfw = !!opts.nsfw && !on && composeUc('', s, composePrompt(basePrompt(doc), { ...s, mode: 'anime' })).startsWith(`${NSFW_TAG}, `)
+    const ucNsfw = !!opts.nsfw && !on && composeUc('', s, promptWithQuality(basePrompt(doc), s)).startsWith(`${NSFW_TAG}, `)
     parts.push(`uc start: ${ucNsfw ? `${NSFW_TAG}, ` : ''}${ucText(s.model, s.ucPreset)} (ucPreset ${s.ucPreset}${ucNsfw ? '; NovelAI adds nsfw while the prompt has none, not when settings.nsfw is true' : ''})`)
   }
   return parts.length ? `\n- Added automatically at generation (don't add them to tags; change settings to drop them): ${parts.join('; ')}.` : ''
@@ -241,7 +243,7 @@ export const aiRules = (doc: Doc, opts: AiOptions = {}, to: 'reply' | 'agent' = 
 Structure
 - prompt (positive) and uc (negative) are each a list of sections. Sections just group tags; the user decides how (by content, by priority, …); name and color are only labels. On export, the enabled tags in enabled sections are joined in order with commas; that order is their order in the prompt.
 - tags: one tag per item (["long hair", "blue eyes"], not ["long hair, blue eyes"]); an item has commas only when it is one descriptive sentence. Syntax: 1.2::tag:: for weight (below 1 weakens, negative inverts); parentheses are part of tag names, as in fern (sousou no frieren), not weights; artist:name; year 2024; source#action / target#action / mutual#action for actions between characters (doer / receiver / both); Text: words to draw in the image (always put last on export).
-- characters: each has its own prompt / uc; this model allows up to ${maxCharacters(doc.settings.model)}. Tags for one character (identity, looks, clothing, expression, actions) go in that character; tags for the whole image (count such as 1girl / 2girls, composition, background, style, artists) go in the top-level prompt. gender adds girl / boy automatically, and genderExtra adds its tags; don't write them.${autoTagsRule(doc, opts)}
+- characters: each has its own prompt / uc; this model allows up to ${maxCharacters(doc.settings.model)}. Tags for one character (identity, looks, clothing, expression, actions) go in that character; tags for the whole image (count such as 1girl / 2girls, composition, background, style, artists) go in the top-level prompt. Keep who the character is (identity, fixed looks) and what is only for this image in different sections (the character's own sections may be saved as a reusable template); group them as you see fit. When editing an existing character, put tags only for this image outside the sections about who they are; change those only when the request changes how the character looks or a tag there conflicts with the request. gender adds girl / boy automatically, and genderExtra adds its tags; don't write them.${autoTagsRule(doc, opts)}
 
 Reply
 - ${to === 'agent' ? `Pass the JSON object, with "$schema": "${AI_DOC_SCHEMA_ID}", as \`reply\` to edit_document (an object, not a code block).` : `Exactly one \`\`\`json code block with "$schema": "${AI_DOC_SCHEMA_ID}", nothing outside it.`}
@@ -258,9 +260,14 @@ export function aiPromptText(doc: Doc, opts: AiOptions = {}): string {
   return [aiRules(doc, opts), SCHEMA_TEXT, docText(doc, opts), `${REQUEST_HEAD}\n`].join('\n\n')
 }
 
-export function aiAgentText(doc: Doc, opts: AiOptions = {}): string {
-  const tool = 'Write tag names exactly as search_tags / lookup_tags return them.'
-  return [aiRules(doc, opts, 'agent'), tool, SCHEMA_TEXT, docText(doc, opts), randomSectionsText(doc)].filter(Boolean).join('\n\n')
+export function aiAgentText(doc: Doc, opts: AiOptions = {}, encodedKeys: ReadonlySet<string> = new Set()): string {
+  const tool =
+    'Prefer library tags, written exactly as search_tags / lookup_tags return them. If the library has no tag for what is wanted, write an English phrase or a short description anyway; not found is not wrong, so do not change the meaning to match an existing tag. Say in comment what you wrote that the library lacks.'
+  const s = doc.settings
+  const refs = s.baseImage || s.vibes?.length || s.characterRefs?.length
+    ? ['## References (read-only, cost for next generate)', '```json', JSON.stringify(agentRefs(s, encodedKeys), null, 2), '```'].join('\n')
+    : ''
+  return [aiRules(doc, opts, 'agent'), tool, SCHEMA_TEXT, docText(doc, opts), randomSectionsText(doc), refs].filter(Boolean).join('\n\n')
 }
 
 export function randomLocked(s: Section): string[] {
@@ -281,13 +288,13 @@ export function randomSectionsText(doc: Doc): string {
       const draws = `draws ${lo === hi ? lo : `${lo}–${hi}`} ${noun}${hi === 1 ? '' : 's'}${r.kind === 'char' ? ' (with its work tag)' : ''}`
       const locked = randomLocked(s)
       const state = !hasScope(r)
-        ? 'no range chosen yet (the user chooses it in Tincture; reroll_random cannot draw)'
+        ? 'no range chosen yet (reroll_random cannot draw; edit_random can set one)'
         : r.lockAll
           ? 'the whole section is locked (reroll_random changes nothing)'
           : locked.length
             ? `locked: ${locked.join(', ')}`
             : 'nothing locked'
-      rows.push(`- ${s.id} "${s.name}" in ${place}: ${draws}; ${state}`)
+      rows.push(`- ${s.id} "${s.name}" in ${place}: ${draws}; ${state}; rule ${JSON.stringify(ruleForAgent(r))}`)
     }
   }
   visit(doc.base.prompt, 'prompt')
@@ -297,14 +304,14 @@ export function randomSectionsText(doc: Doc): string {
     visit(c.uc, `character ${c.id} uc`)
   }
   if (!rows.length) return ''
-  return ['## Random sections', "Tincture draws these sections' tags from a range the user chose; reroll_random draws a section again (locked tags stay).", ...rows].join('\n')
+  return ['## Random sections', "Tincture draws these sections' tags from the range in their rule; reroll_random draws a section again, edit_random changes its rule (locked tags stay). A rule has the shape insert_random and edit_random take.", ...rows].join('\n')
 }
 
-export const AI_ANALYSIS_ASK = '请附带分析。'
+export const aiAnalysisAsk = () => tr('ai.pleaseIncludeAnAnalysis')
 
 export function aiAskMessages(doc: Doc, opts: AiOptions, ask: { rules: string[]; request: string; analysis: boolean }): { system: string; user: string } {
   const rules = ask.rules.map((r) => r.trim()).filter(Boolean)
-  const request = [ask.request.trim(), ask.analysis ? AI_ANALYSIS_ASK : ''].filter(Boolean).join('\n\n')
+  const request = [ask.request.trim(), ask.analysis ? aiAnalysisAsk() : ''].filter(Boolean).join('\n\n')
   return { system: [...rules, aiRules(doc, opts), SCHEMA_TEXT].join('\n\n'), user: [docText(doc, opts), `${REQUEST_HEAD}\n${request}`].join('\n\n') }
 }
 
@@ -330,7 +337,7 @@ export function aiPromptFile(doc: Doc, opts: AiOptions = {}): string {
   return JSON.stringify({ instructions: aiRules(doc, opts), schema: AI_DOC_SCHEMA, document: toAiDoc(doc, opts) }, null, 2)
 }
 
-export const aiFileName = (title: string) => `${title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || '未命名'}.json`
+export const aiFileName = (title: string) => `${title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || tr('common.untitled')}.json`
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
@@ -417,30 +424,36 @@ export interface AiPlan {
   comment?: string
 }
 
-export function markedChips(d: SectionDiff): Set<string> {
-  return new Set([...d.added, ...d.reweighted.map((r) => r.chip), ...d.enabled, ...d.disabled].map((c) => c.id))
-}
-
 const list = (chips: Chip[], max = 8) => {
   const names = chips.map((c) => chipLiteral(c))
-  return names.length > max ? `${names.slice(0, max).join('、')} 等 ${names.length} 个` : names.join('、')
+  return names.length > max ? tr('ai.andOthersTotal', { v0: names.slice(0, max).join(tr('ai.separators.list')), v1: names.length }) : names.join(tr('ai.separators.list'))
 }
 
-export function diffSection(before: Section, after: Section): SectionDiff {
+/** Pairs each kept after-chip with the before-chip it came from (same tag written the same way). */
+function matchChips(before: Section, after: Section): Map<string, Chip> {
   const pool = new Map<string, Chip[]>()
   for (const c of before.chips) pool.set(chipKey(c), [...(pool.get(chipKey(c)) ?? []), c])
-  const d: SectionDiff = { added: [], removed: [], reweighted: [], enabled: [], disabled: [], reordered: false }
-  const kept: string[] = []
-  const keptBefore = new Set<string>()
+  const pair = new Map<string, Chip>()
   for (const c of after.chips) {
     const cands = pool.get(chipKey(c)) ?? []
     const i = cands.findIndex((x) => x.disabled === c.disabled)
     const j = i >= 0 ? i : cands.length ? 0 : -1
-    if (j < 0) {
+    if (j >= 0) pair.set(c.id, cands.splice(j, 1)[0])
+  }
+  return pair
+}
+
+export function diffSection(before: Section, after: Section): SectionDiff {
+  const pair = matchChips(before, after)
+  const d: SectionDiff = { added: [], removed: [], reweighted: [], enabled: [], disabled: [], reordered: false }
+  const kept: string[] = []
+  const keptBefore = new Set<string>()
+  for (const c of after.chips) {
+    const b = pair.get(c.id)
+    if (!b) {
       d.added.push(c)
       continue
     }
-    const [b] = cands.splice(j, 1)
     keptBefore.add(b.id)
     if (b.disabled !== c.disabled) (c.disabled ? d.disabled : d.enabled).push(c)
     else {
@@ -457,32 +470,161 @@ export function diffSection(before: Section, after: Section): SectionDiff {
   return d
 }
 
-const colorChange = ([a, b]: [SectionColor, SectionColor]) => `颜色 ${SECTION_COLORS[a].label} → ${SECTION_COLORS[b].label}`
+const colorChange = ([a, b]: [SectionColor, SectionColor]) => tr('ai.color', { v0: colorLabel(a), v1: colorLabel(b) })
 const diffParts = (d: SectionDiff) => {
   const p: string[] = []
-  if (d.added.length) p.push(`添加 ${list(d.added)}`)
-  if (d.removed.length) p.push(`移除 ${list(d.removed)}`)
+  if (d.added.length) p.push(tr('editor.editor.add', { v0: list(d.added) }))
+  if (d.removed.length) p.push(tr('discover.cart.removeTag', { v0: list(d.removed) }))
   for (const r of d.reweighted) p.push(`${chipLiteral(r.chip)} ${formatWeight(r.from)} → ${formatWeight(r.chip.weight)}`)
-  if (d.disabled.length) p.push(`禁用 ${list(d.disabled)}`)
-  if (d.enabled.length) p.push(`启用 ${list(d.enabled)}`)
-  if (d.rename) p.push(`重命名「${d.rename[0]}」→「${d.rename[1]}」`)
+  if (d.disabled.length) p.push(tr('ai.disable', { v0: list(d.disabled) }))
+  if (d.enabled.length) p.push(tr('ai.enable', { v0: list(d.enabled) }))
+  if (d.rename) p.push(tr('ai.rename', { v0: d.rename[0], v1: d.rename[1] }))
   if (d.color) p.push(colorChange(d.color))
-  if (d.muted !== undefined) p.push(d.muted ? '停用此区块' : '启用此区块')
-  if (d.reordered && !d.added.length && !d.removed.length) p.push('调整顺序')
+  if (d.muted !== undefined) p.push(d.muted ? tr('editor.sectionCard.disableThisBlock') : tr('editor.sectionCard.enableThisBlock'))
+  if (d.reordered && !d.added.length && !d.removed.length) p.push(tr('ai.reorder'))
   return p
 }
 const diffCounts = (d: SectionDiff) => {
   const p: string[] = []
-  if (d.added.length) p.push(`添加 ${d.added.length}`)
-  if (d.removed.length) p.push(`移除 ${d.removed.length}`)
-  if (d.reweighted.length) p.push(`调整权重 ${d.reweighted.length}`)
-  if (d.disabled.length) p.push(`禁用 ${d.disabled.length}`)
-  if (d.enabled.length) p.push(`启用 ${d.enabled.length}`)
-  if (d.rename) p.push('重命名')
+  if (d.added.length) p.push(tr('editor.editor.add', { v0: d.added.length }))
+  if (d.removed.length) p.push(tr('discover.cart.removeTag', { v0: d.removed.length }))
+  if (d.reweighted.length) p.push(tr('ai.changeWeight', { v0: d.reweighted.length }))
+  if (d.disabled.length) p.push(tr('ai.disable', { v0: d.disabled.length }))
+  if (d.enabled.length) p.push(tr('ai.enable', { v0: d.enabled.length }))
+  if (d.rename) p.push(tr('common.rename'))
   if (d.color) p.push(colorChange(d.color))
-  if (d.muted !== undefined) p.push(d.muted ? '停用' : '启用')
-  if (d.reordered && !d.added.length && !d.removed.length) p.push('调整顺序')
+  if (d.muted !== undefined) p.push(d.muted ? tr('editor.refImages.disable') : tr('editor.chipItem.enable'))
+  if (d.reordered && !d.added.length && !d.removed.length) p.push(tr('ai.reorder'))
   return p.join(' · ')
+}
+
+export type TagMark = 'add' | 'rm' | 'w' | 'on' | 'off'
+export interface TagChange {
+  /** `${change key}|${chip id}`; removed chips use `|-${chip id}`. */
+  key: string
+  chip: Chip
+  mark?: TagMark
+  /** The chip before the edit (rm / w / on / off). */
+  old?: Chip
+}
+/** Rejected keys (a tag key, or a change key for a whole change) → reason ('' = none). */
+export type Rejected = ReadonlyMap<string, string>
+type KeySet = { has(key: string): boolean }
+
+export const canRejectTags = (c: AiChange) => c.kind === 'section' || c.kind === 'newSection'
+
+/** A change's chips in display order: the edited section with removed chips back at their old place. */
+export function tagChanges(c: AiChange): TagChange[] {
+  if (c.kind === 'newSection') return c.section.chips.map((chip) => ({ key: `${c.key}|${chip.id}`, chip, mark: 'add' }))
+  if (c.kind !== 'section') return []
+  const pair = matchChips(c.before, c.after)
+  const afterOf = new Map([...pair].map(([a, b]) => [b.id, a]))
+  const out: TagChange[] = c.after.chips.map((chip) => {
+    const old = pair.get(chip.id)
+    const mark: TagMark | undefined = !old ? 'add' : old.disabled !== chip.disabled ? (chip.disabled ? 'off' : 'on') : old.weight !== chip.weight ? 'w' : undefined
+    return { key: `${c.key}|${chip.id}`, chip, mark, old }
+  })
+  c.before.chips.forEach((b, j) => {
+    if (afterOf.has(b.id)) return
+    let at = 0
+    for (let k = j - 1; k >= 0; k--) {
+      const a = afterOf.get(c.before.chips[k].id)
+      if (a) {
+        at = out.findIndex((t) => t.chip.id === a) + 1
+        break
+      }
+    }
+    while (at < out.length && out[at].mark === 'rm') at++
+    out.splice(at, 0, { key: `${c.key}|-${b.id}`, chip: b, mark: 'rm', old: b })
+  })
+  return out
+}
+
+/** The chips to apply when the given tag changes are rejected. */
+export function keptChips(changes: readonly TagChange[], rejected: KeySet): Chip[] {
+  const out: Chip[] = []
+  for (const t of changes) {
+    const r = rejected.has(t.key)
+    if (t.mark === 'add') {
+      if (!r) out.push(t.chip)
+    } else if (t.mark === 'rm') {
+      if (r) out.push(t.chip)
+    } else if (r && t.old) out.push({ ...t.chip, weight: t.old.weight, disabled: t.old.disabled })
+    else out.push(t.chip)
+  }
+  return out
+}
+
+function mergePreviewChips(before: Chip[], live: Chip[], planned: Chip[], changes: TagChange[]): Chip[] {
+  const baseline = new Map(before.map((chip) => [chip.id, chip]))
+  const plannedIds = new Set(planned.map((chip) => chip.id))
+  // Enabling a disabled tag can give it a fresh ID. Prefer stable IDs for duplicate tags.
+  for (const { chip, old } of changes) {
+    if (old && !baseline.has(chip.id) && !plannedIds.has(old.id)) baseline.set(chip.id, old)
+  }
+
+  const remaining = new Map(live.map((chip) => [chip.id, chip]))
+  const result: Chip[] = []
+  for (const chip of planned) {
+    const old = baseline.get(chip.id)
+    const now = remaining.get(chip.id) ?? (old && remaining.get(old.id))
+    if (now) {
+      result.push(old && sameChipWithId(now, old) ? chip : now)
+      remaining.delete(now.id)
+    } else if (!old) result.push(chip)
+  }
+  // A preview may remove an unchanged original. Keep later additions and edits in their live order.
+  for (const chip of remaining.values()) {
+    const old = baseline.get(chip.id)
+    if (!old || !sameChipWithId(chip, old)) result.push(chip)
+  }
+  return result
+}
+
+/** True when every tag change of a change is rejected and nothing else (name, colour, order…) is left to apply. */
+export function nothingLeft(c: AiChange, rejected: KeySet): boolean {
+  if (!canRejectTags(c)) return false
+  if (c.kind === 'section') {
+    const d = c.diff
+    if (d.rename || d.color || d.muted !== undefined || d.reordered) return false
+  }
+  return tagChanges(c).every((t) => !t.mark || rejected.has(t.key))
+}
+
+/** The section head's counts after rejections, plus how many were rejected. */
+export function rejectedCounts(c: AiChange, rejected: KeySet): string {
+  const ts = tagChanges(c)
+  const n = ts.filter((t) => t.mark && rejected.has(t.key)).length
+  const base = c.kind === 'section' ? (n ? diffCounts(diffSection(c.before, { ...c.after, chips: keptChips(ts, rejected) })) : c.counts) : ''
+  return [base, n ? tr('ai.rejected3', { v0: n }) : ''].filter(Boolean).join(' · ')
+}
+
+const lit = (c: Chip) => `"${chipLiteral(c)}"`
+function tagLine(t: TagChange): string {
+  if (t.mark === 'add') return `adding ${lit(t.chip)}`
+  if (t.mark === 'rm') return `removing ${lit(t.chip)} (kept)`
+  if (t.mark === 'off') return `switching off ${lit(t.chip)}`
+  if (t.mark === 'on') return `switching on ${lit(t.chip)}`
+  const from = formatWeight(t.old!.weight)
+  return `${lit(t.chip)} weight ${from} → ${formatWeight(t.chip.weight)} (kept ${from})`
+}
+
+/** What the user rejected in a review, for the AI: unchecked changes and rejected tags, with reasons. */
+export function rejectLines(plan: AiPlan, picks: ReadonlySet<string>, rejected: Rejected): string[] {
+  const why = (k: string) => {
+    const r = rejected.get(k)?.trim()
+    return r ? ` (reason: ${r})` : ''
+  }
+  const out: string[] = []
+  for (const c of plan.changes) {
+    if (!picks.has(c.key)) {
+      out.push(`${c.line}${why(c.key)}`)
+      continue
+    }
+    const where = c.kind === 'newSection' ? `new section "${c.title}"` : c.title
+    for (const t of tagChanges(c)) if (t.mark && rejected.has(t.key)) out.push(`${where}: ${tagLine(t)}${why(t.key)}`)
+  }
+  return out
 }
 
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
@@ -549,7 +691,7 @@ function patchSection(old: Section, p: Record<string, unknown>, charColor: Secti
   const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : old.name
   const muted = typeof p.enabled === 'boolean' ? !p.enabled : old.muted
   const color = colorOf(p.color) ?? old.color
-  const next = { ...old, name, muted, chips: sameChips(old.chips, chips) ? old.chips : chips }
+  const next = { ...old, name, muted, chips: sameChipsWithIds(old.chips, chips) ? old.chips : chips }
   return color === old.color ? next : withColor(next, color, charColor)
 }
 
@@ -558,7 +700,7 @@ function newSectionOf(p: Record<string, unknown>, charColor: SectionColor | null
   const dis = strs(p.disabled)
   const all = dis ? applyDisabled(chips, dis) : chips
   if (!all.length) return null
-  const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : '新区块'
+  const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : tr('storage.newBlock')
   return withColor({ id: newId('s'), name, color: 'slate', muted: p.enabled === false, chips: all }, colorOf(p.color) ?? charColor ?? 'slate', charColor)
 }
 
@@ -633,7 +775,7 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
         if (hit.owner && deletedChars.has(hit.owner.id)) continue
         const { box, section: old, owner: o } = hit
         if (p.delete === true) {
-          changes.push({ kind: 'deleteSection', key: key(), group: groupOf(o, box.field), title: titleOf(o, old.name), line: `${o ? `${characterLabel(doc, o)} › ` : ''}删除区块「${old.name}」`, defaultOn: true, box, section: old })
+          changes.push({ kind: 'deleteSection', key: key(), group: groupOf(o, box.field), title: titleOf(o, old.name), line: tr('ai.deleteBlock', { v0: o ? `${characterLabel(doc, o)} › ` : '', v1: old.name }), defaultOn: true, box, section: old })
           continue
         }
         const next = patchSection(old, p, o?.color ?? null)
@@ -644,7 +786,7 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
           key: key(),
           group: groupOf(o, box.field),
           title: titleOf(o, old.name),
-          line: `${titleOf(o, old.name)}：${diffParts(diff).join('，')}`,
+          line: `${titleOf(o, old.name)}${tr('ai.separators.colon')}${diffParts(diff).join(tr('ai.separators.comma'))}`,
           defaultOn: true,
           box,
           before: old,
@@ -663,7 +805,7 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
         key: key(),
         group: groupOf(owner, field),
         title: sec.name,
-        line: `${owner ? `${characterLabel(doc, owner)} › ` : ''}新区块「${sec.name}」：${list(sec.chips)}`,
+        line: tr('ai.newBlock2', { v0: owner ? `${characterLabel(doc, owner)} › ` : '', v1: sec.name, v2: list(sec.chips) }),
         defaultOn: true,
         box: boxOf(owner, field),
         section: sec,
@@ -676,7 +818,11 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
   handleBox(raw.prompt, null, 'prompt')
   handleBox(raw.uc, null, 'uc')
 
-  let room = maxCharacters(doc.settings.model) - doc.characters.length
+  const requestedModel = isObj(raw.settings) ? raw.settings.model : undefined
+  const limit = maxCharacters(MODELS.find((model) => model === requestedModel) ?? doc.settings.model)
+  // A model downgrade can be unchecked in the preview.
+  const selectableLimit = Math.max(limit, maxCharacters(doc.settings.model))
+  let characterCount = doc.characters.length - deletedChars.size
   const newColors: SectionColor[] = []
   for (const rc of rawChars) {
     if (looksLikeOurId(rc.id, 'ch')) idsWritten++
@@ -684,34 +830,34 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
     if (c) {
       idHits++
       if (deletedChars.has(c.id)) {
-        changes.push({ kind: 'deleteChar', key: key(), group: 'char', title: characterLabel(doc, c), line: `删除角色「${characterLabel(doc, c)}」`, defaultOn: true, character: c })
+        changes.push({ kind: 'deleteChar', key: key(), group: 'char', title: characterLabel(doc, c), line: tr('gen.versions.deleteCharacter', { v0: characterLabel(doc, c) }), defaultOn: true, character: c })
         continue
       }
       const patch: Partial<Pick<Character, 'name' | 'gender' | 'genderExtra' | 'enabled' | 'center'>> = {}
       const parts: string[] = []
       if (typeof rc.name === 'string' && rc.name.trim() !== c.name.trim()) {
         patch.name = rc.name.trim()
-        parts.push(`重命名「${characterLabel(doc, c)}」→「${patch.name || '（空）'}」`)
+        parts.push(tr('ai.rename', { v0: characterLabel(doc, c), v1: patch.name || tr('ai.empty') }))
       }
       const g = GENDERS.includes(rc.gender as Gender) ? (rc.gender as Gender) : c.gender
       const next: GenderValue = { gender: g, genderExtra: 'genderExtra' in rc ? cleanGenderExtra(rc.genderExtra) : g === c.gender ? c.genderExtra : undefined }
       if (!sameGender(next, c)) {
         patch.gender = next.gender
         patch.genderExtra = next.genderExtra
-        parts.push(`性别 ${genderLabel(c)} → ${genderLabel(next)}`)
+        parts.push(tr('gen.versions.gender', { v0: genderLabel(c), v1: genderLabel(next) }))
       }
       if (typeof rc.enabled === 'boolean' && rc.enabled !== c.enabled) {
         patch.enabled = rc.enabled
-        parts.push(rc.enabled ? '启用' : '停用')
+        parts.push(rc.enabled ? tr('editor.chipItem.enable') : tr('editor.refImages.disable'))
       }
       if (rc.center !== undefined) {
-        if (!validCenter(rc.center)) skipped.push(`${characterLabel(doc, c)} 的位置 ${JSON.stringify(rc.center)} 超出 0–1，未修改`)
+        if (!validCenter(rc.center)) skipped.push(tr('ai.positionForIsOutside01Unchanged', { v0: characterLabel(doc, c), v1: JSON.stringify(rc.center) }))
         else if (rc.center.x !== c.center.x || rc.center.y !== c.center.y) {
           patch.center = { x: rc.center.x, y: rc.center.y }
-          parts.push(`位置 ${fmtCenter(c.center)} → ${fmtCenter(patch.center)}`)
+          parts.push(tr('gen.versions.position', { v0: fmtCenter(c.center), v1: fmtCenter(patch.center) }))
         }
       }
-      if (parts.length) changes.push({ kind: 'char', key: key(), group: 'char', title: characterLabel(doc, c), line: `${characterLabel(doc, c)}：${parts.join('，')}`, defaultOn: true, charId: c.id, patch, parts })
+      if (parts.length) changes.push({ kind: 'char', key: key(), group: 'char', title: characterLabel(doc, c), line: `${characterLabel(doc, c)}${tr('ai.separators.colon')}${parts.join(tr('ai.separators.comma'))}`, defaultOn: true, charId: c.id, patch, parts })
       handleBox(rc.prompt, c, 'prompt')
       handleBox(rc.uc, c, 'uc')
       continue
@@ -726,11 +872,10 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
     const uc = secs(rc.uc)
     const name = typeof rc.name === 'string' ? rc.name.trim() : ''
     if (!prompt.length && !uc.length && !name) continue
-    if (room <= 0) {
-      skipped.push(`角色数已达上限（${maxCharacters(doc.settings.model)}），未添加新角色「${name || '未命名'}」`)
+    if (characterCount >= selectableLimit) {
+      skipped.push(tr('ai.characterLimitReachedNewCharacterNotAdded', { v0: limit, v1: name || tr('common.untitled') }))
       continue
     }
-    room--
     const character: Character = {
       id: newId('ch'),
       name,
@@ -742,25 +887,26 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
       enabled: rc.enabled !== false,
       center: validCenter(rc.center) ? { x: rc.center.x, y: rc.center.y } : { x: 0.5, y: 0.5 },
     }
-    const label = name || '未命名'
+    const label = name || tr('common.untitled')
     changes.push({
       kind: 'newChar',
       key: key(),
       group: 'char',
       title: label,
-      line: `新角色「${label}」（${genderLabel(character)}）：${[...prompt, ...uc].length} 个区块`,
-      defaultOn: true,
+      line: tr('ai.newCharacterBlocks', { v0: label, v1: genderLabel(character), v2: [...prompt, ...uc].length, count: [...prompt, ...uc].length }),
+      defaultOn: characterCount < limit,
       character,
     })
+    characterCount++
   }
 
   if (complete) {
-    for (const c of omittedChars) changes.push({ kind: 'deleteChar', key: key(), group: 'char', title: characterLabel(doc, c), line: `删除角色「${characterLabel(doc, c)}」`, defaultOn: true, character: c })
+    for (const c of omittedChars) changes.push({ kind: 'deleteChar', key: key(), group: 'char', title: characterLabel(doc, c), line: tr('gen.versions.deleteCharacter', { v0: characterLabel(doc, c) }), defaultOn: true, character: c })
     for (const { box, section: s, owner: o } of sections.values()) {
       if (seen.has(s.id) || (o && deletedChars.has(o.id))) continue
       const listed = o ? rawCharById.get(o.id)?.[box.field] : raw[box.field]
       if (!Array.isArray(listed)) continue
-      changes.push({ kind: 'deleteSection', key: key(), group: groupOf(o, box.field), title: titleOf(o, s.name), line: `${o ? `${characterLabel(doc, o)} › ` : ''}删除区块「${s.name}」`, defaultOn: true, box, section: s })
+      changes.push({ kind: 'deleteSection', key: key(), group: groupOf(o, box.field), title: titleOf(o, s.name), line: tr('ai.deleteBlock', { v0: o ? `${characterLabel(doc, o)} › ` : '', v1: s.name }), defaultOn: true, box, section: s })
     }
   }
 
@@ -770,35 +916,37 @@ export function planReply(doc: Doc, raw: Record<string, unknown>, opts: AiOption
   return { changes, skipped, ...(comment ? { comment } : {}) }
 }
 
-const ON_OFF = (v: boolean) => (v ? '开' : '关')
+const ON_OFF = (v: boolean) => (v ? tr('editor.naiImport.on') : tr('editor.naiImport.off'))
 
 function planSettings(doc: Doc, s: Record<string, unknown>, changes: AiChange[], skipped: string[], key: () => string, opts: AiOptions) {
-  const cur = doc.settings
+  let cur = doc.settings
   const push = (title: string, from: string, to: string, patch: Partial<Omit<DocSettings, 'gen'>>, gen: Partial<GenParams> = {}) =>
-    changes.push({ kind: 'setting', key: key(), group: 'settings', title, line: `${title}：${from} → ${to}`, defaultOn: true, patch, gen, from, to })
+    changes.push({ kind: 'setting', key: key(), group: 'settings', title, line: `${title}${tr('ai.separators.colon')}${from} → ${to}`, defaultOn: true, patch, gen, from, to })
   const pick = <T extends string>(k: keyof Omit<DocSettings, 'gen'>, title: string, options: readonly T[], label: (v: T) => string) => {
     if (s[k] === undefined) return
     const v = s[k] as T
-    if (!options.includes(v)) return void skipped.push(`${title}「${String(s[k])}」不是 NAI 的可选值，未修改`)
+    if (!options.includes(v)) return void skipped.push(tr('ai.isNotANaiOptionUnchanged', { v0: title, v1: String(s[k]) }))
     if (v !== cur[k]) push(title, label(cur[k] as T), label(v), { [k]: v } as Partial<Omit<DocSettings, 'gen'>>)
+    return v
   }
-  pick('model', '模型', MODELS, modelName)
+  const model = pick('model', tr('common.model'), MODELS, modelName)
+  if (model) cur = switchModel(cur, model)
   pick('effort', 'Effort', EFFORTS, (v) => (v === 'high' ? 'High' : 'Medium'))
-  pick('mode', '模式', MODES, (v) => (v === 'anime' ? 'Anime' : 'Furry'))
-  pick('qualityTags', '质量', QUALITIES, (v) => QUALITY_LABEL[v])
-  pick('ucPreset', 'UC 预设', UC_PRESETS, (v) => UC_LABEL[v])
+  pick('mode', tr('parameters.mode'), MODES, (v) => (v === 'anime' ? 'Anime' : 'Furry'))
+  pick('qualityTags', tr('ai.quality'), QUALITIES, (v) => QUALITY_LABEL[v])
+  pick('ucPreset', tr('ai.ucPreset'), UC_PRESETS, (v) => UC_LABEL[v])
   for (const [k, title, label] of [
-    ['transparent', '透明背景', ON_OFF],
-    ['useCoords', '角色位置', (v: boolean) => (v ? 'Custom' : "AI's Choice")],
+    ['transparent', tr('ai.transparentBackground'), ON_OFF],
+    ['useCoords', tr('ai.characterPositions'), (v: boolean) => (v ? 'Custom' : "AI's Choice")],
   ] as const) {
     if (s[k] === undefined) continue
-    if (typeof s[k] !== 'boolean') skipped.push(`${title}「${String(s[k])}」不是 NAI 的可选值，未修改`)
+    if (typeof s[k] !== 'boolean') skipped.push(tr('ai.isNotANaiOptionUnchanged', { v0: title, v1: String(s[k]) }))
     else if (s[k] !== cur[k]) push(title, label(cur[k]), label(s[k] as boolean), { [k]: s[k] } as Partial<Omit<DocSettings, 'gen'>>)
   }
   if (s.nsfw !== undefined) {
     const was = !!cur.nsfw
-    if (typeof s.nsfw !== 'boolean') skipped.push(`NSFW「${String(s.nsfw)}」不是可选值，未修改`)
-    else if (s.nsfw !== was && !opts.nsfw) skipped.push(`NSFW ${ON_OFF(was)} → ${ON_OFF(s.nsfw)}：设置中未开启「显示 NSFW 内容」，未修改`)
+    if (typeof s.nsfw !== 'boolean') skipped.push(tr('ai.nsfwIsNotAnOptionUnchanged', { v0: String(s.nsfw) }))
+    else if (s.nsfw !== was && !opts.nsfw) skipped.push(tr('ai.nsfwShowNsfwContentIsOffIn', { v0: ON_OFF(was), v1: ON_OFF(s.nsfw) }))
     else if (s.nsfw !== was) push('NSFW', ON_OFF(was), ON_OFF(s.nsfw), { nsfw: s.nsfw })
   }
 
@@ -808,49 +956,59 @@ function planSettings(doc: Doc, s: Record<string, unknown>, changes: AiChange[],
     const h = s.height ?? g.height
     const st = GEN_LIMITS.sizeStep
     const ok = Number.isInteger(w) && Number.isInteger(h) && (w as number) >= st && (h as number) >= st && (w as number) % st === 0 && (h as number) % st === 0 && (w as number) * (h as number) <= GEN_LIMITS.maxPixels
-    if (!ok) skipped.push(`尺寸 ${String(w)} × ${String(h)} 不符合 NAI 要求（64 的倍数，宽 × 高不超过 ${GEN_LIMITS.maxPixels.toLocaleString('en')}），未修改`)
-    else if (w !== g.width || h !== g.height) push('尺寸', `${g.width} × ${g.height}`, `${w} × ${h}`, {}, { width: w as number, height: h as number })
+    if (!ok) skipped.push(tr('ai.sizeDoesNotMeetNaiRequirementsMultiples', { v0: String(w), v1: String(h), v2: GEN_LIMITS.maxPixels.toLocaleString('en') }))
+    else if (w !== g.width || h !== g.height) push(tr('ai.size'), `${g.width} × ${g.height}`, `${w} × ${h}`, {}, {
+      ...(typeof s.width === 'number' && { width: s.width }),
+      ...(typeof s.height === 'number' && { height: s.height }),
+    })
   }
   const num = (k: 'steps' | 'scale' | 'cfgRescale', title: string, lim: { min: number; max: number }, int = false) => {
     if (s[k] === undefined) return
     const v = s[k]
     if (typeof v !== 'number' || !Number.isFinite(v) || (int && !Number.isInteger(v)) || v < lim.min || v > lim.max)
-      return void skipped.push(`${title} ${String(v)} 超出 NAI 的范围（${lim.min}–${lim.max}），未修改`)
+      return void skipped.push(tr('ai.isOutsideTheNaiRangeUnchanged', { v0: title, v1: String(v), v2: lim.min, v3: lim.max }))
     if (v !== g[k]) push(title, String(g[k]), String(v), {}, { [k]: v })
   }
-  num('steps', '步数', GEN_LIMITS.steps, true)
-  num('scale', '引导', GEN_LIMITS.scale)
+  num('steps', tr('parameters.steps'), GEN_LIMITS.steps, true)
+  num('scale', tr('parameters.guidance'), GEN_LIMITS.scale)
   num('cfgRescale', 'Rescale', GEN_LIMITS.cfgRescale)
   if (s.sampler !== undefined) {
     const v = s.sampler
-    if (typeof v !== 'string' || !SAMPLERS.includes(v)) skipped.push(`采样「${String(v)}」不是 NAI V5 的可选值，未修改`)
-    else if (v !== g.sampler) push('采样', SAMPLER_NAMES[g.sampler] ?? g.sampler, SAMPLER_NAMES[v] ?? v, {}, { sampler: v })
+    if (typeof v !== 'string' || !SAMPLERS.includes(v)) skipped.push(tr('ai.samplerIsNotANaiV5Option', { v0: String(v) }))
+    else if (v !== g.sampler) push(tr('parameters.sampler'), SAMPLER_NAMES[g.sampler] ?? g.sampler, SAMPLER_NAMES[v] ?? v, {}, { sampler: v })
   }
   if (s.seed !== undefined) {
     const v = s.seed
-    if (v !== null && (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > GEN_LIMITS.seedMax)) skipped.push(`Seed ${String(v)} 超出 0–${GEN_LIMITS.seedMax}，未修改`)
-    else if (v !== g.seed) push('Seed', g.seed === null ? '随机' : String(g.seed), v === null ? '随机' : String(v), {}, { seed: v as number | null })
+    if (v !== null && (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > GEN_LIMITS.seedMax)) skipped.push(tr('ai.seedIsOutside0Unchanged', { v0: String(v), v1: GEN_LIMITS.seedMax }))
+    else if (v !== g.seed) push('Seed', g.seed === null ? tr('gacha.controls.random') : String(g.seed), v === null ? tr('gacha.controls.random') : String(v), {}, { seed: v as number | null })
   }
 }
 
-export const planTitle = (p: AiPlan) => (p.changes.length ? `AI 修改了 ${p.changes.length} 处` : 'AI 未修改任何内容')
+export const planTitle = (p: AiPlan) => (p.changes.length ? tr('ai.aiMadeChanges', { v0: p.changes.length, count: p.changes.length }) : tr('ai.aiMadeNoChanges'))
 
-export function applyPlan(doc: Doc, plan: AiPlan, picked: ReadonlySet<string>): Doc {
+export function applyPlan(doc: Doc, plan: AiPlan, picked: ReadonlySet<string>, rejected: KeySet = new Set()): Doc {
   const on = plan.changes.filter((c) => picked.has(c.key))
   if (!on.length) return doc
   return produce(doc, (d) => {
     const boxList = (b: BoxRef): Section[] | null => (b.kind === 'base' ? d.base[b.field] : (d.characters.find((c) => c.id === b.charId)?.[b.field] ?? null))
     for (const c of on)
       if (c.kind === 'section') {
-        const l = boxList(c.box)
-        const i = l?.findIndex((s) => s.id === c.before.id) ?? -1
-        if (!l || i < 0) continue
-        l[i].name = c.after.name
-        l[i].muted = c.after.muted
-        l[i].color = c.after.color
-        if (c.after.ownColor) l[i].ownColor = true
-        else delete l[i].ownColor
-        l[i].chips = structuredClone(c.after.chips)
+        const section = boxList(c.box)?.find((s) => s.id === c.before.id)
+        if (!section) continue
+        if (c.diff.rename) section.name = c.after.name
+        if (c.diff.muted !== undefined) section.muted = c.after.muted
+        if (c.diff.color) {
+          section.color = c.after.color
+          if (c.after.ownColor) section.ownColor = true
+          else delete section.ownColor
+        }
+        if (sameChipsWithIds(c.before.chips, c.after.chips)) continue
+        const changes = tagChanges(c)
+        const planned = keptChips(changes, rejected)
+        if (sameChipsWithIds(c.before.chips, planned)) continue
+        const live = current(section.chips)
+        const next = sameChipsWithIds(live, c.before.chips) ? planned : mergePreviewChips(c.before.chips, live, planned, changes)
+        if (!sameChipsWithIds(live, next)) section.chips = structuredClone(next)
       }
     const lastAfter = new Map<string, string>()
     const have = new Set(allSections(d).map((s) => s.id))
@@ -860,7 +1018,7 @@ export function applyPlan(doc: Doc, plan: AiPlan, picked: ReadonlySet<string>): 
         if (!l || have.has(c.section.id)) continue
         const anchor = c.afterId ? (lastAfter.get(c.afterId) ?? c.afterId) : null
         const i = anchor ? l.findIndex((s) => s.id === anchor) : -1
-        const sec = structuredClone(c.section)
+        const sec = structuredClone({ ...c.section, chips: keptChips(tagChanges(c), rejected) })
         if (i >= 0) l.splice(i + 1, 0, sec)
         else l.push(sec)
         if (c.afterId) lastAfter.set(c.afterId, c.section.id)
@@ -878,11 +1036,11 @@ export function applyPlan(doc: Doc, plan: AiPlan, picked: ReadonlySet<string>): 
         Object.assign(ch, structuredClone(c.patch))
         if ('genderExtra' in c.patch && !c.patch.genderExtra) delete ch.genderExtra
       }
-    for (const c of on)
-      if (c.kind === 'newChar' && d.characters.length < maxCharacters(d.settings.model) && !d.characters.some((x) => x.id === c.character.id)) d.characters.push(structuredClone(c.character))
     const gone = new Set(on.filter((c) => c.kind === 'deleteChar').map((c) => c.character.id))
     if (gone.size) d.characters = d.characters.filter((c) => !gone.has(c.id))
     for (const c of on) if (c.kind === 'setting' && c.patch.model) d.settings = switchModel(d.settings, c.patch.model)
+    for (const c of on)
+      if (c.kind === 'newChar' && d.characters.length < maxCharacters(d.settings.model) && !d.characters.some((x) => x.id === c.character.id)) d.characters.push(structuredClone(c.character))
     for (const c of on)
       if (c.kind === 'setting') {
         const { model: _, ...patch } = c.patch
@@ -904,9 +1062,9 @@ export function pickedSummary(plan: AiPlan, picked: ReadonlySet<string>): string
   const n = (g: AiGroup) => on.filter((c) => c.group === g).length
   const chars = new Set(on.filter((c) => c.group === 'char').map(charOf))
   const out: string[] = []
-  if (n('prompt')) out.push(`正面 ${n('prompt')} 个区块`)
-  if (n('uc')) out.push(`负面 ${n('uc')} 个区块`)
-  if (chars.size) out.push(`${chars.size} 个角色`)
-  if (n('settings')) out.push(`参数 ${n('settings')} 项`)
+  if (n('prompt')) out.push(tr('ai.positiveBlocks', { v0: n('prompt'), count: n('prompt') }))
+  if (n('uc')) out.push(tr('ai.negativeBlocks', { v0: n('uc'), count: n('uc') }))
+  if (chars.size) out.push(tr('ai.characters2', { v0: chars.size, count: chars.size }))
+  if (n('settings')) out.push(tr('ai.parameters', { v0: n('settings'), count: n('settings') }))
   return out.join(' · ')
 }

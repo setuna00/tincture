@@ -1,6 +1,7 @@
 import { TooLargeError } from './inflate'
+import { IMAGE_FILE_LIMIT } from './ref-file-limits'
 
-export const IMAGE_FILE_LIMIT = 32 * 1024 * 1024
+export { IMAGE_FILE_LIMIT }
 export const ZIP_FILE_LIMIT = 128 * 1024 * 1024
 export const IMAGE_MAX_PIXELS = 16_777_216
 

@@ -1,0 +1,959 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`release introduction > preserves the complete en document 1`] = `
+{
+  "base": {
+    "prompt": [
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "2girls",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "multiple girls",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "looking at viewer",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "smile",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "cowboy shot",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "sky",
+        "muted": false,
+        "name": "Subject",
+        "note": "Click a tag to select, scroll to adjust weight, or double-click to edit; use “+ tag” to search in Chinese, pinyin or English.",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "outdoors",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "cherry blossoms",
+            "type": "tag",
+            "weight": 1.2,
+          },
+          {
+            "disabled": false,
+            "text": "petals",
+            "type": "tag",
+            "weight": 1.2,
+          },
+          {
+            "disabled": false,
+            "text": "blue sky",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": true,
+            "text": "cloud",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "day",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "depth of field",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "light particles",
+            "type": "tag",
+            "weight": 0.8,
+          },
+        ],
+        "color": "teal",
+        "muted": false,
+        "name": "Scene",
+        "note": "Numbers before tags are weights (1.2 strengthens, 0.8 weakens), exported as NAI's 1.2::tag:: syntax; right-click to disable a tag. cloud is disabled and excluded from export.",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "mika pikazo",
+            "type": "artist",
+            "weight": 1.1,
+          },
+          {
+            "disabled": false,
+            "text": "ciloranko",
+            "type": "artist",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "kantoku",
+            "type": "artist",
+            "weight": 0.7,
+          },
+        ],
+        "color": "rose",
+        "muted": false,
+        "name": "Random artists",
+        "note": "Click the block header's reroll button for another set of artists; select an artist and press L or click “Lock” in the left panel to keep it when rerolling.",
+        "random": {
+          "count": [
+            3,
+            3,
+          ],
+          "kind": "artist",
+          "popularity": 0,
+          "source": [
+            {
+              "by": "rep",
+              "kind": "artists",
+              "top": 1000,
+            },
+          ],
+          "sourceTags": [
+            [],
+          ],
+          "weight": "none",
+        },
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "best quality",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "high complexity",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "absurdres",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "amber",
+        "muted": false,
+        "name": "Quality Tags",
+        "note": "Click “Generate” in “Image generation”; without an NAI token, copy text or use “Copy as NAI image” in “Copy prompts”.",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "sunlight",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "dappled sunlight",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "amber",
+        "muted": true,
+        "name": "Lighting",
+        "note": "Turn off the block header's switch to exclude the whole block from export; this block is disabled.",
+      },
+    ],
+    "uc": [
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "bad anatomy",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "bad hands",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "extra digits",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "signature",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "watermark",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "username",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "blurry",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "slate",
+        "muted": false,
+        "name": "General negative",
+        "note": "Negative prompts use the same syntax as positive prompts to describe unwanted content.",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "monochrome",
+            "type": "tag",
+            "weight": -1,
+          },
+          {
+            "disabled": false,
+            "text": "sketch",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "3d",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "violet",
+        "muted": false,
+        "name": "Excluded styles",
+        "note": "Negative prompts use the same syntax as positive prompts to describe unwanted content.",
+      },
+    ],
+  },
+  "characters": [
+    {
+      "center": {
+        "x": 0.5,
+        "y": 0.5,
+      },
+      "color": "lime",
+      "enabled": true,
+      "gender": "female",
+      "name": "frieren",
+      "note": "Character boxes correspond to NAI character prompts; girl / boy is prepended on export. Click ♀ / ♂ in the header to change gender.",
+      "prompt": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "frieren",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "elf",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "pointy ears",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "white hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "bangs",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "twintails",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "green eyes",
+              "type": "tag",
+              "weight": 1.15,
+            },
+            {
+              "disabled": false,
+              "text": "earrings",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "white capelet",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "hair blowing",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "interaction": "mutual",
+              "text": "hug",
+              "type": "interaction",
+              "weight": 1,
+            },
+          ],
+          "color": "lime",
+          "muted": false,
+          "name": "Appearance",
+          "note": "Appearance tags apply only to the current character.",
+        },
+      ],
+      "uc": [],
+      "work": "sousou no frieren",
+    },
+    {
+      "center": {
+        "x": 0.5,
+        "y": 0.5,
+      },
+      "color": "violet",
+      "enabled": true,
+      "gender": "female",
+      "name": "fern (sousou no frieren)",
+      "note": "Each character can have a separate negative prompt: “Prevent color bleed” excludes frieren's white hair and pointy ears.",
+      "prompt": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "fern (sousou no frieren)",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "purple hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "long hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "hime cut",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "purple eyes",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "black coat",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "smile",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "interaction": "mutual",
+              "text": "hug",
+              "type": "interaction",
+              "weight": 1,
+            },
+          ],
+          "color": "violet",
+          "muted": false,
+          "name": "Appearance",
+          "note": "Appearance tags apply only to the current character.",
+        },
+      ],
+      "uc": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "white hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "pointy ears",
+              "type": "tag",
+              "weight": 1,
+            },
+          ],
+          "color": "violet",
+          "muted": false,
+          "name": "Prevent color bleed",
+          "note": "Negative prompt for the current character only.",
+        },
+      ],
+      "work": "sousou no frieren",
+    },
+  ],
+  "meta": {
+    "title": "Mentor and apprentice under cherry blossoms",
+  },
+  "settings": {
+    "effort": "high",
+    "gen": {
+      "cfgRescale": 0,
+      "height": 1216,
+      "sampler": "k_euler_ancestral",
+      "scale": 7,
+      "seed": null,
+      "steps": 23,
+      "width": 832,
+    },
+    "mode": "anime",
+    "model": "v5-full",
+    "nsfw": false,
+    "qualityTags": "standard",
+    "transparent": false,
+    "ucPreset": "heavy",
+    "useCoords": false,
+  },
+}
+`;
+
+exports[`release introduction > preserves the complete zh document 1`] = `
+{
+  "base": {
+    "prompt": [
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "2girls",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "multiple girls",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "looking at viewer",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "smile",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "cowboy shot",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "sky",
+        "muted": false,
+        "name": "主体",
+        "note": "单击 tag 选中，滚轮调整权重，双击编辑；末尾的「+ tag」输入中文、拼音或英文搜索添加。",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "outdoors",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "cherry blossoms",
+            "type": "tag",
+            "weight": 1.2,
+          },
+          {
+            "disabled": false,
+            "text": "petals",
+            "type": "tag",
+            "weight": 1.2,
+          },
+          {
+            "disabled": false,
+            "text": "blue sky",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": true,
+            "text": "cloud",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "day",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "depth of field",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "light particles",
+            "type": "tag",
+            "weight": 0.8,
+          },
+        ],
+        "color": "teal",
+        "muted": false,
+        "name": "场景",
+        "note": "tag 前的数字是权重（1.2 加强、0.8 减弱），导出为 NAI 的 1.2::tag:: 写法；右键 tag 可禁用，cloud 已禁用，留在原位、不导出。",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "mika pikazo",
+            "type": "artist",
+            "weight": 1.1,
+          },
+          {
+            "disabled": false,
+            "text": "ciloranko",
+            "type": "artist",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "kantoku",
+            "type": "artist",
+            "weight": 0.7,
+          },
+        ],
+        "color": "rose",
+        "muted": false,
+        "name": "画师随机",
+        "note": "点击区块头的重抽按钮换一组画师；选中画师后按 L（或左栏「锁定」）保留，重抽时不换。",
+        "random": {
+          "count": [
+            3,
+            3,
+          ],
+          "kind": "artist",
+          "popularity": 0,
+          "source": [
+            {
+              "by": "rep",
+              "kind": "artists",
+              "top": 1000,
+            },
+          ],
+          "sourceTags": [
+            [],
+          ],
+          "weight": "none",
+        },
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "best quality",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "high complexity",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "absurdres",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "amber",
+        "muted": false,
+        "name": "质量",
+        "note": "右栏「图片生成」点击「生成」出图；未设置 NAI 令牌时，在「提示词复制」页复制文本或复制为 NAI 图。",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "sunlight",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "dappled sunlight",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "amber",
+        "muted": true,
+        "name": "光照",
+        "note": "区块头右侧的开关关闭后整块不导出；此区块已停用。",
+      },
+    ],
+    "uc": [
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "bad anatomy",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "bad hands",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "extra digits",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "signature",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "watermark",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "username",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "blurry",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "slate",
+        "muted": false,
+        "name": "通用负面",
+        "note": "负面 Prompt 与正面写法相同，写不想出现的内容。",
+      },
+      {
+        "chips": [
+          {
+            "disabled": false,
+            "text": "monochrome",
+            "type": "tag",
+            "weight": -1,
+          },
+          {
+            "disabled": false,
+            "text": "sketch",
+            "type": "tag",
+            "weight": 1,
+          },
+          {
+            "disabled": false,
+            "text": "3d",
+            "type": "tag",
+            "weight": 1,
+          },
+        ],
+        "color": "violet",
+        "muted": false,
+        "name": "风格排除",
+        "note": "负面 Prompt 与正面写法相同，写不想出现的内容。",
+      },
+    ],
+  },
+  "characters": [
+    {
+      "center": {
+        "x": 0.5,
+        "y": 0.5,
+      },
+      "color": "lime",
+      "enabled": true,
+      "gender": "female",
+      "name": "芙莉莲",
+      "note": "角色框对应 NAI 的角色 Prompt，导出时最前面自动加 girl / boy；点击卡片头部的 ♀ / ♂ 切换性别。",
+      "prompt": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "frieren",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "elf",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "pointy ears",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "white hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "bangs",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "twintails",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "green eyes",
+              "type": "tag",
+              "weight": 1.15,
+            },
+            {
+              "disabled": false,
+              "text": "earrings",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "white capelet",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "hair blowing",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "interaction": "mutual",
+              "text": "hug",
+              "type": "interaction",
+              "weight": 1,
+            },
+          ],
+          "color": "lime",
+          "muted": false,
+          "name": "外观",
+          "note": "外观 tag 只作用于当前角色。",
+        },
+      ],
+      "uc": [],
+      "work": "葬送的芙莉莲",
+    },
+    {
+      "center": {
+        "x": 0.5,
+        "y": 0.5,
+      },
+      "color": "violet",
+      "enabled": true,
+      "gender": "female",
+      "name": "菲伦",
+      "note": "每个角色可以单独写负面 Prompt：「防串色」排除芙莉莲的白发和尖耳朵。",
+      "prompt": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "fern (sousou no frieren)",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "purple hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "long hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "hime cut",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "purple eyes",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "black coat",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "smile",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "interaction": "mutual",
+              "text": "hug",
+              "type": "interaction",
+              "weight": 1,
+            },
+          ],
+          "color": "violet",
+          "muted": false,
+          "name": "外观",
+          "note": "外观 tag 只作用于当前角色。",
+        },
+      ],
+      "uc": [
+        {
+          "chips": [
+            {
+              "disabled": false,
+              "text": "white hair",
+              "type": "tag",
+              "weight": 1,
+            },
+            {
+              "disabled": false,
+              "text": "pointy ears",
+              "type": "tag",
+              "weight": 1,
+            },
+          ],
+          "color": "violet",
+          "muted": false,
+          "name": "防串色",
+          "note": "只作用于当前角色的负面 Prompt。",
+        },
+      ],
+      "work": "葬送的芙莉莲",
+    },
+  ],
+  "meta": {
+    "title": "樱花下的师徒",
+  },
+  "settings": {
+    "effort": "high",
+    "gen": {
+      "cfgRescale": 0,
+      "height": 1216,
+      "sampler": "k_euler_ancestral",
+      "scale": 7,
+      "seed": null,
+      "steps": 23,
+      "width": 832,
+    },
+    "mode": "anime",
+    "model": "v5-full",
+    "nsfw": false,
+    "qualityTags": "standard",
+    "transparent": false,
+    "ucPreset": "heavy",
+    "useCoords": false,
+  },
+}
+`;

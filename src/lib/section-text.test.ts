@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Chip } from '@/types'
-import { applySectionText, sameChips, sectionText } from './section-text'
+import { applySectionText, sameChipsWithIds, sectionText } from './section-text'
 
 const chip = (text: string, weight = 1, extra: Partial<Chip> = {}): Chip => ({ id: text, text, type: 'tag', weight, disabled: false, ...extra })
 const view = (chips: Chip[]) => chips.map((c) => `${c.disabled ? '~' : ''}${c.text}${c.weight !== 1 ? `@${c.weight}` : ''}`).join(' | ')
@@ -50,6 +50,6 @@ describe('applySectionText', () => {
   })
   it('原样切回来 = 没改动', () => {
     const chips = [chip('2girls'), chip('smile', 1.2), chip('hat', -1), chip('wlop', 1, { type: 'artist' }), chip('off', 1, { disabled: true })]
-    expect(sameChips(applySectionText(chips, sectionText(chips)), chips)).toBe(true)
+    expect(sameChipsWithIds(applySectionText(chips, sectionText(chips)), chips)).toBe(true)
   })
 })

@@ -1,5 +1,6 @@
 import { _electron as electron } from '@playwright/test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { flipFuses, FuseVersion, FuseV1Options } from '@electron/fuses'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { routeDanbooru } from './danbooru-mock.mjs'
@@ -12,8 +13,15 @@ mkdirSync(out, { recursive: true })
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'pe-app-shots-'))
 const exe = process.env.EXE
+let automationExe
+if (exe) {
+  const copy = path.join(root, 'automation')
+  cpSync(path.dirname(exe), copy, { recursive: true })
+  automationExe = path.join(copy, path.basename(exe))
+  await flipFuses(automationExe, { version: FuseVersion.V1, [FuseV1Options.EnableNodeCliInspectArguments]: true })
+}
 const app = await electron.launch({
-  ...(exe ? { executablePath: exe, args: [] } : { args: ['electron/main.ts'] }),
+  ...(exe ? { executablePath: automationExe, args: [] } : { args: ['electron/main.ts'] }),
   env: { ...process.env, PE_TEST: '1', PE_NO_FOCUS: '1', PE_APP_DIR: path.join(root, 'app'), PE_LIBRARY_DIR: path.join(root, 'library'), PE_PORT: process.env.PE_PORT ?? '4562', ...(exe ? {} : { PE_WWW: 'dist' }) },
 })
 const page = await app.firstWindow()
@@ -125,3 +133,5 @@ await shot('gallery-collapsed')
 
 console.log(errors.length ? `console 报错 ${errors.length} 条：\n${errors.join('\n')}` : 'console 无报错')
 await app.close()
+// The temp dir holds a full copy of the release folder when EXE is set; don't leave it behind.
+rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

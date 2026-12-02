@@ -1,5 +1,6 @@
 // Match NovelAI filename syntax: {token|filter:value}, '{{' for a literal '{', and an 80-character default prompt prefix.
 
+import { t as tr } from '@/i18n'
 export const DEFAULT_FILENAME_TEMPLATE = '{prompt} s-{seed}'
 
 export const FILENAME_TOKENS = ['prompt', 'name', 'seed', 'date', 'time', 'model', 'modelname', 'resolution', 'width', 'height', 'index', 'id', 'type', 'characters'] as const
@@ -21,16 +22,16 @@ type Part = { kind: 'text'; text: string } | { kind: 'token'; name: TokenName; f
 const int = (s: string | undefined) => (s !== undefined && /^-?\d+$/.test(s.trim()) ? Number.parseInt(s.trim(), 10) : undefined)
 
 function checkArg(name: string, kind: ArgKind, arg: string | undefined) {
-  if (kind === 'none' && arg !== undefined) throw new TemplateError(`过滤器「${name}」不接受值`)
-  if (kind === 'text' && arg === undefined) throw new TemplateError(`过滤器「${name}」需要一个值，如「${name}:-」`)
-  if (kind === 'positiveInt' && !((int(arg) ?? 0) > 0)) throw new TemplateError(`过滤器「${name}」需要正整数`)
-  if (kind === 'nonzeroInt' && !int(arg)) throw new TemplateError(`过滤器「${name}」需要非零整数`)
+  if (kind === 'none' && arg !== undefined) throw new TemplateError(tr('gen.filename.noValue', { v0: name }))
+  if (kind === 'text' && arg === undefined) throw new TemplateError(tr('gen.filename.needsValue', { v0: name, v1: name }))
+  if (kind === 'positiveInt' && !((int(arg) ?? 0) > 0)) throw new TemplateError(tr('gen.filename.positiveInt', { v0: name }))
+  if (kind === 'nonzeroInt' && !int(arg)) throw new TemplateError(tr('gen.filename.nonzeroInt', { v0: name }))
 }
 
 function parseToken(body: string): Part {
   const [head, ...rest] = body.split('|')
   const name = head.trim()
-  if (!(FILENAME_TOKENS as readonly string[]).includes(name)) throw new TemplateError(`未知的 token「{${name}}」`)
+  if (!(FILENAME_TOKENS as readonly string[]).includes(name)) throw new TemplateError(tr('gen.filename.unknownToken', { token: `{${name}}` }))
   const chars = name === 'characters'
   let textStarted = !chars
   const filters: Filter[] = []
@@ -40,10 +41,10 @@ function parseToken(body: string): Part {
     const arg = at < 0 ? undefined : f.slice(at + 1)
     const tk = TEXT_FILTERS[fname as keyof typeof TEXT_FILTERS] as ArgKind | undefined
     const ck = CHAR_FILTERS[fname as keyof typeof CHAR_FILTERS] as ArgKind | undefined
-    if (!tk && !ck) throw new TemplateError(`未知的过滤器「${fname}」`)
+    if (!tk && !ck) throw new TemplateError(tr('gen.filename.unknownFilter', { v0: fname }))
     if (!tk) {
-      if (!chars) throw new TemplateError(`过滤器「${fname}」仅用于 {characters}`)
-      if (textStarted) throw new TemplateError(`过滤器「${fname}」需写在 first、pre 等文字过滤器前面`)
+      if (!chars) throw new TemplateError(tr('gen.filename.charactersOnly', { v0: fname }))
+      if (textStarted) throw new TemplateError(tr('gen.filename.filterOrder', { v0: fname }))
     } else textStarted = true
     checkArg(fname, (tk ?? ck)!, arg)
     filters.push({ name: fname, arg })
@@ -64,7 +65,7 @@ export function parseTemplate(t: string): Part[] {
         continue
       }
       const end = t.indexOf('}', i)
-      if (end < 0) throw new TemplateError(`第 ${i + 1} 个字符处的「{」未闭合`)
+      if (end < 0) throw new TemplateError(tr('gen.filename.unclosed', { v0: i + 1 }))
       if (text) {
         out.push({ kind: 'text', text })
         text = ''

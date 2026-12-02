@@ -1,7 +1,35 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
+import * as artistDb from '@/lib/artist-db'
+import * as charWorks from '@/lib/char-works'
+import { defaultRule } from '@/lib/random-block'
 import { introDoc } from '@/store/sample'
 import { createDocStore } from '@/store/doc'
-import { lockSelected } from './random-ops'
+import { lockSelected, rerollRandom } from './random-ops'
+
+describe('random block reroll', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each(['artist', 'char'] as const)('reports unavailable %s data and preserves the draw', async (kind) => {
+    const doc = introDoc()
+    const section = doc.base.prompt[2]
+    section.random = defaultRule(kind)
+    const store = createDocStore(doc)
+    const error = vi.spyOn(toast, 'error').mockReturnValue('toast')
+    if (kind === 'artist') {
+      vi.spyOn(artistDb, 'loadArtistList').mockRejectedValue(new Error('offline'))
+      vi.spyOn(artistDb, 'loadArtistPopularity').mockReturnValue(new Promise(() => {}))
+    } else {
+      vi.spyOn(charWorks, 'loadCharWorks').mockResolvedValue(undefined)
+    }
+
+    await rerollRandom(store, section.id)
+
+    expect(error).toHaveBeenCalledExactlyOnceWith('无法加载随机区块数据')
+    expect(store.getState().doc).toEqual(doc)
+    expect(store.temporal.getState().pastStates).toHaveLength(0)
+  })
+})
 
 describe('selected random locks', () => {
   it('locks selections across sections in one undo step', () => {

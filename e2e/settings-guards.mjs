@@ -1,4 +1,4 @@
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 import { E2E_URL, isolate, resetStore } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
@@ -6,6 +6,8 @@ const browser = await chromium.launch()
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 await isolate(context)
 await context.route(/novelai\.net|deepseek\.com|openai\.com|anthropic\.com/, (r) => r.abort())
+await context.route('**/api/ai/models', (r) => r.fulfill({ json: { models: [] } }))
+await context.route('https://image.novelai.net/user/subscription', (r) => r.fulfill({ json: { active: true, tier: 3 } }))
 const page = await context.newPage()
 const errors = []
 page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|deepseek|openai|novelai/.test(m.text()) && errors.push(m.text()))
@@ -71,8 +73,33 @@ check((await toastEl.count()) === 1 && (await tid('ai-service-key').inputValue()
 await toastEl.getByRole('button', { name: '撤销' }).click()
 await page.waitForTimeout(400)
 const after = await stored()
-check((await preset()) === p0 && (await tid('ai-service-key').inputValue()) === 'sk-test-1234567890' && after[0]?.preset !== 'openai' && after[0]?.key === 'sk-test-1234567890', `撤销：回到 ${p0}，key 回来（${JSON.stringify(after)}）`)
+check((await preset()) === p0 && (await tid('ai-service-key').inputValue()) === 'sk-test-1234567890' && after[0]?.preset !== 'openai' && after[0]?.key === 'sk-test-1234567890', `撤销：回到 ${p0}，恢复原 API Key`)
+
+async function checkCredential(field, original, replacement, label, readSaved) {
+  await field.fill(replacement)
+  const notice = page.locator('[data-sonner-toast]').filter({ hasText: label })
+  await expect(notice).toBeVisible()
+  await expect.poll(async () => (await readSaved()) === replacement).toBe(true)
+  await notice.getByRole('button', { name: '撤销' }).click()
+  await expect.poll(async () => (await field.inputValue()) === original && (await readSaved()) === original).toBe(true)
+  await expect(notice).toHaveCount(0)
+  check(true, `${label}：撤销后输入框和已保存的值均已恢复`)
+}
+
+const apiKey = tid('ai-service-key')
+const savedKey = async () => (await stored())[0].key
+await checkCredential(apiKey, 'sk-test-1234567890', 'test-replacement', '已更新 API Key', savedKey)
+await checkCredential(apiKey, 'sk-test-1234567890', '', '已清空 API Key', savedKey)
+await tid('settings-nav-account').click()
+const token = tid('set-token')
+const savedToken = () => page.evaluate(async () => (await window.__peImport('/src/store/nai.ts')).useNai.getState().token)
+await token.fill('pst-test-original')
+await expect.poll(async () => (await savedToken()) === 'pst-test-original').toBe(true)
+await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+check(true, '首次填写 NAI 令牌：自动保存，无撤销提示')
+await checkCredential(token, 'pst-test-original', '', '已清空 NAI 令牌', savedToken)
+await checkCredential(token, 'pst-test-original', 'pst-test-replacement', '已更新 NAI 令牌', savedToken)
 
 console.log(fails.length ? `\n${fails.length} FAIL` : '\nall ok', 'errors', errors.length ? errors : 'none')
 await browser.close()
-process.exit(fails.length ? 1 : 0)
+process.exit(fails.length || errors.length ? 1 : 0)

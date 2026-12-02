@@ -150,6 +150,9 @@ function framesFor({ finals, inter }, steps = 23) {
   return fs
 }
 const mock = (m) => page.evaluate((m) => (window.__naiMock = m), m)
+const setConfirmSpend = (confirmSpend) => page.evaluate(async (confirmSpend) => {
+  (await window.__peImport('/src/store/nai.ts')).useNai.getState().set({ confirmSpend })
+}, confirmSpend)
 const openParams = async () => {
   await page.getByTestId('params-button').click()
   await page.waitForSelector('[data-testid=params-panel]')
@@ -259,6 +262,14 @@ if (!only || only.includes('layout')) {
   check((await page.getByTestId('gen-button').innerText()).includes('无法生成') && (await page.getByTestId('gen-button').isDisabled()), '耗时过长：无法生成、按钮不能点')
   await clip(page.getByTestId('gen-footer'), '1f-too-long')
 
+  await setConfirmSpend(false)
+  await openParams()
+  await page.getByTestId('set-size').click()
+  await page.getByRole('option', { name: 'Small', exact: true }).click()
+  check(await page.getByTestId('gen-price').isVisible() && await page.getByTestId('gen-button').isEnabled(), '从耗时过长恢复时已显示新价，按钮立即可点')
+  await closeParams()
+  await setConfirmSpend(true)
+
   await page.getByTestId('rail-settings').click()
   await page.waitForSelector('[data-testid=app-settings][data-page=account]')
   check((await page.getByTestId('token-status').innerText()).includes('已连接 · Opus · 2,340 Anlas'), '设置页：已连接 · Opus · Anlas')
@@ -333,7 +344,13 @@ if ((!only || only.includes('gen')) && width >= 1600) {
   await openParams()
   await page.getByTestId('set-size').click()
   await page.getByRole('option', { name: 'Small', exact: true }).click()
+  await setConfirmSpend(false)
+  const priceBeforeCount = await page.getByTestId('gen-price').innerText()
   await page.getByTestId('set-count-seg-3').click()
+  check(await page.getByTestId('gen-button').isDisabled() && await page.getByTestId('gen-price').innerText() === priceBeforeCount, '关闭扣费确认后改张数：显示旧价时生成按钮停用')
+  await page.waitForFunction((old) => document.querySelector('[data-testid=gen-price]')?.innerText !== old && document.querySelector('[data-testid=gen-button]')?.disabled === false, priceBeforeCount)
+  check(await page.getByTestId('gen-button').isEnabled(), '新价显示后生成按钮恢复')
+  await setConfirmSpend(true)
   check((await page.getByTestId('set-count-seg').locator('[role=tab]').count()) === 6, 'Small：张数 1–6')
   await clip(page.getByTestId('settings-image'), '4-params-card', 4)
   await closeParams()
@@ -511,6 +528,7 @@ if ((!only || only.includes('gen')) && width >= 1600) {
     await page.getByTestId('gen-confirm-run').click()
     check(await waitToast(text), `${status}：toast「${text}」`)
     await page.waitForSelector('[data-testid=gen-button]:not([disabled])')
+    await page.getByTestId('gen-confirm').waitFor({ state: 'detached' })
   }
 }
 
@@ -652,3 +670,4 @@ if ((!only || only.includes('narrow')) && width >= 1600) {
 
 console.log(fails.length ? `\n${fails.length} FAIL` : '\nall ok', 'errors', errors.length ? errors : 'none', 'nai hits', naiHits)
 await browser.close()
+process.exitCode = fails.length || errors.length ? 1 : 0

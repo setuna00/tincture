@@ -33,6 +33,7 @@ describe('真实数据补的规则', () => {
   it('英文别名至少 3 个字母才算前缀命中', () => expect(top('cf')).not.toContain('clothed female nude male'))
   it('元信息噪声不进补全，打全了照样有', () => {
     expect(top('comm')).not.toContain('commentary request')
+    expect(top('commentary reques')).not.toContain('commentary request')
     expect(top('commentary request')[0]).toBe('commentary request')
   })
   it('已弃用的旧词：NAI 认的补上了旧作品数照常排；还是 0 的打全了排第一，前缀命中往后排', () => {

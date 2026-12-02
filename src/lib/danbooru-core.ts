@@ -1,4 +1,4 @@
-/** Danbooru rating codes: g = general, s = sensitive, q = questionable, e = explicit; sfw includes g/s. */
+import { t as tr } from '@/i18n'
 export type Rating = 'g' | 's' | 'q' | 'e'
 export type RatingMode = 'sfw' | 'all'
 
@@ -235,7 +235,7 @@ const SITES: { label: string; match: RegExp; icon: string }[] = [
   { label: 'Bluesky', match: /bsky\.app\/profile\//, icon: 'https://bsky.app/static/favicon-32x32.png' },
   { label: 'FANBOX', match: /\/\/(?!www\.)[\w-]+\.fanbox\.cc/, icon: 'https://www.fanbox.cc/favicon.ico' },
   { label: 'Patreon', match: /patreon\.com\/(?!user\?)[^/?#]+/, icon: 'https://www.patreon.com/favicon.ico' },
-  { label: '微博', match: /weibo\.(com|cn)\/(?!n\/)/, icon: 'https://weibo.com/favicon.ico' },
+  { get label() { return tr('artists.danbooruCore.weibo') }, match: /weibo\.(com|cn)\/(?!n\/)/, icon: 'https://weibo.com/favicon.ico' },
   { label: 'LOFTER', match: /\/\/(?!www\.)[\w-]+\.lofter\.com/, icon: 'https://www.lofter.com/favicon.ico' },
   { label: 'ArtStation', match: /artstation\.com\/(?!artwork)[^/?#]+/, icon: 'https://www.artstation.com/favicon.ico' },
 ]

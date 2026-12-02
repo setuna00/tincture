@@ -14,9 +14,10 @@ const SIZES = [
   [1024, 1024],
 ]
 
-export async function seed(page, n, { scale = 1, start = Date.UTC(2026, 9, 30, 6, 0), tab = '' } = {}) {
+/** Without `tab`, each seeded document is also saved to 我的文档 (same docId), since 按文档 lists only documents that still exist; `keep: false` leaves them closed without saving. */
+export async function seed(page, n, { scale = 1, start = Date.UTC(2026, 9, 30, 6, 0), tab = '', keep = true } = {}) {
   return page.evaluate(
-    async ({ n, scale, start, tab, DOCS, SIZES, browserOnly }) => {
+    async ({ n, scale, start, tab, keep, DOCS, SIZES, browserOnly }) => {
       const { imageStore, settleWrites } = await window.__peImport('/src/store/storage.ts')
       const { blankDoc } = await import('/src/store/sample.ts')
       const { parsePrompt, toChip } = await import('/src/lib/nai.ts')
@@ -47,6 +48,7 @@ export async function seed(page, n, { scale = 1, start = Date.UTC(2026, 9, 30, 6
         return blob
       }
       const ids = []
+      const kept = new Map()
       let i = 0
       let b = 0
       while (i < n) {
@@ -59,6 +61,7 @@ export async function seed(page, n, { scale = 1, start = Date.UTC(2026, 9, 30, 6
         doc.settings.gen.height = h
         doc.base.prompt[0].chips = chips([...d.artists.map((a) => `artist:${a}`), d.tags].filter(Boolean).join(', '))
         doc.base.uc[0].chips = chips('lowres, bad anatomy, blurry')
+        if (!kept.has(d.tab)) kept.set(d.tab, doc)
         const batch = `b_${b}`
         const createdAt = start - b * 7 * 60_000
         for (let k = 0; k < count; k++, i++) {
@@ -71,10 +74,15 @@ export async function seed(page, n, { scale = 1, start = Date.UTC(2026, 9, 30, 6
         }
         b++
       }
+      if (!tab && keep) {
+        const { useLibrary } = await window.__peImport('/src/store/library.ts')
+        const lib = useLibrary.getState()
+        for (const [docId, doc] of kept) if (!lib.docs.some((x) => x.doc.meta.docId === docId)) lib.saveDoc({ ...doc, meta: { ...doc.meta, docId } })
+      }
       await settleWrites()
       if (!browserOnly) await fetch('/api/test/reopen', { method: 'POST' })
       return ids
     },
-    { n, scale, start, tab, DOCS, SIZES, browserOnly: !!process.env.PREVIEW },
+    { n, scale, start, tab, keep, DOCS, SIZES, browserOnly: !!process.env.PREVIEW },
   )
 }

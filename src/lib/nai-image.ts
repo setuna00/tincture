@@ -1,5 +1,7 @@
+import { t as tr } from '@/i18n'
 import { makeSection, nextCharColor } from '@/store/doc'
 import type { Character, Doc, Effort, GenParams, ModelId, ModelMode, NoiseSchedule, QualityPreset, Section, UcPreset } from '@/types'
+import { emptyDoc } from './empty-doc'
 import { takeGender, type GenderDef } from './gender'
 import { inflate, inflateBudget, TooLargeError, type InflateBudget } from './inflate'
 import { checkImageFile, checkImageSize } from './import-budget'
@@ -415,10 +417,10 @@ export type ImportItem =
 
 export type ImportType = 'prompt' | 'uc' | 'chars' | 'settings' | 'seed'
 export const IMPORT_TYPES: { type: ImportType; label: string }[] = [
-  { type: 'prompt', label: '正面' },
-  { type: 'uc', label: '负面' },
-  { type: 'chars', label: '角色' },
-  { type: 'settings', label: '参数' },
+  { type: 'prompt', get label() { return tr('editor.labels.positive') } },
+  { type: 'uc', get label() { return tr('storage.negative') } },
+  { type: 'chars', get label() { return tr('settings.characters') } },
+  { type: 'settings', get label() { return tr('editor.paramsPanel.parameters') } },
   { type: 'seed', label: 'Seed' },
 ]
 export const SETTINGS_ITEMS: ImportItem[] = ['mode', 'quality', 'coords', 'model', 'size', 'steps', 'scale', 'rescale', 'sampler', 'noise', 'variety']
@@ -453,7 +455,7 @@ export function defaultPicks(p: ParsedNaiImage): Set<ImportItem> {
 
 export function importSections(text: string): Section[] {
   const chips = parsePrompt(text).map(toChip)
-  return chips.length ? [makeSection('导入', chips, 'slate')] : []
+  return chips.length ? [makeSection(tr('editor.naiImport.import2'), chips, 'slate')] : []
 }
 
 export function takeNsfw(sections: Section[]): { nsfw: boolean; sections: Section[] } {
@@ -474,7 +476,7 @@ export interface ImportTarget {
 export function buildImportedDoc(p: ParsedNaiImage, picks: Set<ImportItem>, { base, appendChars, genders, nsfw }: ImportTarget, defaults: Doc['settings']): { doc: Doc; dropped: number } {
   const doc: Doc = base
     ? structuredClone(base)
-    : { base: { prompt: [], uc: [] }, characters: [], settings: structuredClone(defaults), meta: { title: '未命名', createdAt: Date.now() } }
+    : emptyDoc(tr('common.untitled'), structuredClone(defaults))
   const has = (it: ImportItem) => picks.has(it)
   if (has('prompt')) {
     // Imported positive text controls the NSFW switch, preventing an extra nsfw tag on re-export.

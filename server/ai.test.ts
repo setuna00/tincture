@@ -25,6 +25,11 @@ let base: string
 let seen: Seen[] = []
 let handler: Handler = (_req, res) => res.end()
 
+const listen = (server: http.Server) => fetchablePort(
+  () => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok((server.address() as AddressInfo).port))),
+  () => new Promise((ok) => server.close(() => ok())),
+)
+
 beforeAll(async () => {
   upstream = http.createServer(async (req, res) => {
     const chunks: Buffer[] = []
@@ -35,10 +40,7 @@ beforeAll(async () => {
     res.on('close', () => (s.cut = !res.writableFinished))
     handler(req, res, s)
   })
-  const port = await fetchablePort(
-    () => new Promise((ok) => upstream.listen(0, '127.0.0.1', () => ok((upstream.address() as AddressInfo).port))),
-    () => new Promise((ok) => upstream.close(() => ok())),
-  )
+  const port = await listen(upstream)
   base = `http://127.0.0.1:${port}`
 })
 afterAll(() => new Promise<void>((ok) => upstream.close(() => ok())))
@@ -300,6 +302,27 @@ describe('/api/ai/ask', () => {
 
 describe('/api/ai/models', () => {
   const models = (o: object) => app.inject({ method: 'POST', url: '/api/ai/models', headers: H, payload: o }).then((r) => r.json())
+
+  it('带 Key 的模型列表和 SDK 对话遇到跳转时，第二个服务收不到请求', async () => {
+    let requests = 0
+    const destination = http.createServer((_req, res) => {
+      requests++
+      res.end('{}')
+    })
+    const port = await listen(destination)
+    try {
+      handler = (_req, res) => res.writeHead(307, { location: `http://127.0.0.1:${port}/` }).end()
+      for (const kind of ['anthropic', 'google', 'openai', 'compatible']) {
+        const payload = { service: service({ kind }), key: KEY }
+        expect(await models(payload)).toMatchObject({ models: [], error: 'network' })
+        expect((await ask(payload)).ev).toEqual([expect.objectContaining({ type: 'error', error: 'network' })])
+      }
+      expect(seen).toHaveLength(8)
+      expect(requests).toBe(0)
+    } finally {
+      await new Promise<void>((ok) => destination.close(() => ok()))
+    }
+  })
 
   it('OpenAI 兼容：GET /models 的 id；没填 key 不带 Authorization', async () => {
     handler = (_req, res) => res.end(JSON.stringify({ object: 'list', data: [{ id: 'glm-4-6' }, { id: 'glm-4-5' }] }))

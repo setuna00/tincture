@@ -379,7 +379,7 @@ if (!only || only.includes('flow')) {
   check((await chip('cherry blossoms').count()) === 1 && (await chip('snow').count()) === 0, '导入 v1：cherry blossoms 回来了、snow 没了')
   check((await page.getByTestId('doc-title').inputValue()) === doc.meta.title, '标题不变')
   check((await page.getByTestId('version-revert').count()) === 0 && (await dotOn()) === '1', '导入以后：● 到 v1、「导入 prompt」不显示')
-  await page.mouse.click(700, 900)
+  await page.getByTestId('history-head').focus()
   await page.keyboard.press('Control+z')
   await page.waitForTimeout(200)
   check((await chip('snow').count()) === 1 && (await dotOn()) === '3', 'Ctrl+Z 一步撤回（● 回到 v3）')
@@ -515,8 +515,14 @@ if (!only || only.includes('flow')) {
   const th = await page.evaluate(() => window.__th)
   check((await stripH()) === 124 && (await histPref()) === 124 && th.some(([h, an]) => an && h > 125), `双击回 124，过渡中（${[...new Set(th.map(([h]) => h))].slice(0, 8).join(' ')}）`)
 
+  await page.evaluate(async (docId) => {
+    const { useVersions } = await window.__peImport('/src/store/versions.ts')
+    useVersions.setState((s) => ({ byDoc: { ...s.byDoc, [docId]: undefined } }))
+  }, doc.meta.docId)
   await page.getByTestId('history-expand').click()
   await page.waitForSelector('[data-testid=history-grid]')
+  check((await page.getByTestId('history-grid-count').count()) === 0, '版本未加载时网格内容等待')
+  await page.evaluate(async (docId) => (await window.__peImport('/src/store/versions.ts')).loadVersions(docId), doc.meta.docId)
   await page.waitForTimeout(300)
   const gb = await page.getByTestId('history-grid').boundingBox()
   const sb2 = await page.getByTestId('gen-scroll').boundingBox()
@@ -606,17 +612,16 @@ if (!only || only.includes('flow')) {
   await page.waitForSelector('[data-testid=history-item]')
   check((await items().count()) === nItems, '我的文档那份：历史还在')
   const firstDocId = (await activeDoc()).meta.docId
-  await page.getByTestId('new-tab').click()
-  await page.getByTestId('start-recent').first().getByRole('button').first().click()
-  await page.waitForTimeout(400)
-  const second = await activeDoc()
-  check(second.meta.docId !== firstDocId && second.meta.forkedFrom?.docId === firstDocId, `同一 docId 开两份：后开的换新 docId、记 forkedFrom（${second.meta.docId}）`)
-  check((await items().count()) === 0, '后开的那份：历史为空')
-  await page.getByTestId('tab').last().getByTestId('close-tab').click()
+  await removeTag('cherry blossoms')
+  await page.getByTestId('tab').first().getByTestId('close-tab').click()
   await page.getByTestId('confirm-dialog').waitFor()
   await page.getByTestId('confirm-discard').click()
+  await page.getByTestId('start-page').waitFor()
+  // Earlier toasts stay stacked over the newest (first in the DOM) and keep it moving: fire its button directly.
+  await page.locator('[data-sonner-toast]').filter({ hasText: '已丢弃对' }).first().locator('button', { hasText: '撤销' }).dispatchEvent('click')
+  await page.waitForSelector('[data-testid=history-item]')
   await page.waitForTimeout(300)
-  await removeTag('cherry blossoms')
+  check((await activeDoc()).meta.docId === firstDocId && (await items().count()) === nItems && (await page.locator('[data-testid=tab][data-unsaved]').count()) === 1, '不保存后撤销：同一个 docId、历史还在、改动还在')
   await page.getByTestId('tab').first().getByTestId('close-tab').click()
   await page.getByTestId('confirm-dialog').waitFor()
   await page.getByTestId('confirm-discard').click()
@@ -624,7 +629,7 @@ if (!only || only.includes('flow')) {
   await page.waitForTimeout(300)
   await page.getByTestId('start-recent').first().getByRole('button').first().click()
   await page.waitForSelector('[data-testid=history-item]')
-  check((await activeDoc()).meta.docId === firstDocId && (await items().count()) === nItems, '从最近关闭重开：同一个 docId、历史还在')
+  check((await activeDoc()).meta.docId === firstDocId && (await items().count()) === nItems, '从最近关闭重开（指向我的文档那份）：同一个 docId、历史还在')
 
   const title = (await activeDoc()).meta.title
   await page.getByTestId('fork-tab').click()
@@ -784,5 +789,21 @@ if (!only || only.includes('legacy')) {
   await settled(page)
 }
 
+if (!only || only.includes('toggle')) {
+  await open()
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T12:00:01Z'))
+  const head = page.getByTestId('history-head')
+  const split = page.locator('.hist-split')
+  await head.dispatchEvent('click')
+  await page.clock.runFor(180)
+  await head.dispatchEvent('click')
+  await page.clock.runFor(160)
+  check(await split.getAttribute('data-animate') !== null, '快速收起再展开：第一次的计时结束时仍在展开')
+  await page.clock.runFor(160)
+  check(await split.getAttribute('data-animate') === null, '第二次动画正常结束')
+}
+
 console.log(fails.length ? `\n${fails.length} FAIL` : '\nall ok', 'errors', errors.length ? errors : 'none', 'nai hits', naiHits.filter((h) => !h.endsWith('/user/subscription')))
 await browser.close()
+process.exit(fails.length || errors.length ? 1 : 0)

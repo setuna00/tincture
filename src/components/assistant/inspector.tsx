@@ -1,24 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { currentLang, t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Cancel01Icon, Delete02Icon, PinIcon, PinOffIcon, Redo02Icon, Search01Icon, Undo02Icon, ViewIcon, ViewOffSlashIcon } from '@hugeicons/core-free-icons'
+import { ArrowDataTransferHorizontalIcon, ArrowRight01Icon, Cancel01Icon, Delete02Icon, PaintBoardIcon, PinIcon, PinOffIcon, Redo02Icon, Search01Icon, Undo02Icon, ViewIcon, ViewOffSlashIcon } from '@hugeicons/core-free-icons'
 import { useSelectedLock } from '@/components/editor/random-ops'
 import { useDraftField } from '@/components/draft-field'
 import { Icon } from '@/components/icon'
 import { Button } from '@/components/ui/button'
 import { CommandItem } from '@/components/ui/command'
+import { HoverCard, HoverCardTrigger } from '@/components/ui/hover-card'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Seg } from '@/components/seg'
 import { Slider } from '@/components/ui/slider'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ChipFace, chipAttrs } from '@/components/editor/chip-face'
 import { ArtistMedia, CollectionsButton, FavButton, Lightbox } from '@/components/artist-media'
 import { useArtistData, useArtistPosts } from '@/lib/artist-db'
+import { loadArtistSimilar, peekArtistSimilar, similarArtists, type SimilarAlgo, type SimilarIndex } from '@/lib/artist-similar'
 import { placeholderStyle, useArtistImage } from '@/lib/artist-images'
 import { coverFirstPosts, type RatingMode } from '@/lib/danbooru-core'
-import { chipLiteral, clampWeight, NAI_SPECIAL_TAGS, parsePrompt, WEIGHT_STEP, WEIGHT_STEP_COARSE } from '@/lib/nai'
+import { chipLiteral, clampWeight, NAI_SPECIAL_TAGS, WEIGHT_STEP, WEIGHT_STEP_COARSE } from '@/lib/nai'
+import { replaceChipText } from '@/components/editor/replace-chip'
 import { useGuesses } from '@/components/editor/guesses'
 import { TagSuggest, useTagSuggest } from '@/components/editor/tag-suggest'
-import { aliasOf, chipCategory, chipZh, countLabel, lookupTag, relatedTags } from '@/lib/tagdb'
+import { aliasOf, chipCategory, chipZh, countLabel, formatCount, lookupTag, relatedTags } from '@/lib/tagdb'
 import { useActions, useDoc, useDocStore } from '@/store/context'
+import type { DocStore } from '@/store/doc'
 import { findChip, findSection } from '@/store/doc'
 import { newCollectionInArtistLibrary, openInArtistLibrary } from '@/store/artist-nav'
 import { toast } from 'sonner'
@@ -28,32 +35,34 @@ import { useUi } from '@/store/ui'
 import type { Chip, ChipCategory, ChipType, TagEntry } from '@/types'
 import { sectionVars } from '@/components/editor/labels'
 import { Tip } from '@/components/tip'
+import { ArtistPeekCard, useArtistPeek } from './artist-folder'
 import { useSelectedChip } from './focus'
 import { AssistCollapse, PaneHeader, ShowMore, SubSection, useShowMore } from './panel'
 import { useRenamedCatalog } from './renamed-catalog'
 import { TagGloss } from './tag-gloss'
-import { PRESETS, weightText } from './weight'
+import { PANEL_WEIGHT_PRESETS, weightText } from './weight'
 
 const SLIDER_MIN = -1
 const SLIDER_MAX = 3
 const ALT_VISIBLE = 8
 
 const CATEGORY_LABEL: Record<ChipCategory, string> = {
-  general: '通用',
-  artist: '画师',
-  copyright: '作品',
-  character: '角色',
-  meta: '元信息',
-  text: '自然语言',
+  get general() { return tr('settings.general') },
+  get artist() { return tr('editor.inspector.artist') },
+  get copyright() { return tr('editor.inspector.work') },
+  get character() { return tr('settings.characters') },
+  get meta() { return tr('editor.inspector.metadata') },
+  get text() { return tr('editor.inspector.naturalLanguage') },
 }
 
 export function Inspector() {
+  useTranslation()
   const sel = useSelectedChip()
   const select = useUi((s) => s.select)
   if (!sel) return null
   return (
     <section className="flex h-full min-h-0 flex-col bg-shell" data-testid="inspector-panel">
-      <InspectorHeader label="选中的 tag" onClose={() => select(null)} testId="inspector-close" />
+      <InspectorHeader label={tr('editor.inspector.selectedTag')} onClose={() => select(null)} testId="inspector-close" />
       <ScrollArea className="min-h-0 flex-1" data-testid="inspector">
         <div className="px-3 pt-1 pb-4">
           <Selected key={sel.chip.id} chip={sel.chip} />
@@ -65,10 +74,11 @@ export function Inspector() {
 }
 
 export function InspectorHeader({ label, onClose, testId }: { label: string; onClose: () => void; testId: string }) {
+  useTranslation()
   return (
     <PaneHeader title={label}>
       <HistoryButtons />
-      <Button variant="ghost" size="icon-xs" className="ml-1 text-ink-2" onClick={onClose} aria-label="取消选中" data-testid={testId}>
+      <Button variant="ghost" size="icon-xs" className="ml-1 text-ink-2" onClick={onClose} aria-label={tr('editor.inspector.deselect')} data-testid={testId}>
         <Icon icon={Cancel01Icon} size={16} />
       </Button>
       <AssistCollapse />
@@ -77,6 +87,7 @@ export function InspectorHeader({ label, onClose, testId }: { label: string; onC
 }
 
 function HistoryButtons() {
+  useTranslation()
   const store = useDocStore()
   const past = useStore(store.temporal, (s) => s.pastStates.length)
   const future = useStore(store.temporal, (s) => s.futureStates.length)
@@ -84,25 +95,26 @@ function HistoryButtons() {
     <>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-xs" className="text-ink-2" disabled={!past} onClick={() => store.temporal.getState().undo()} aria-label="撤销" data-testid="inspector-undo">
+          <Button variant="ghost" size="icon-xs" className="text-ink-2" disabled={!past} onClick={() => store.temporal.getState().undo()} aria-label={tr('common.undo')} data-testid="inspector-undo">
             <Icon icon={Undo02Icon} size={16} />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>撤销 Ctrl+Z</TooltipContent>
+        <TooltipContent>{tr('editor.inspector.undoCtrlZ')}</TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-xs" className="text-ink-2" disabled={!future} onClick={() => store.temporal.getState().redo()} aria-label="重做" data-testid="inspector-redo">
+          <Button variant="ghost" size="icon-xs" className="text-ink-2" disabled={!future} onClick={() => store.temporal.getState().redo()} aria-label={tr('editor.inspector.redo')} data-testid="inspector-redo">
             <Icon icon={Redo02Icon} size={16} />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>重做 Ctrl+Shift+Z</TooltipContent>
+        <TooltipContent>{tr('editor.inspector.redoCtrlShiftZ')}</TooltipContent>
       </Tooltip>
     </>
   )
 }
 
 function Selected({ chip }: { chip: Chip }) {
+  useTranslation()
   const base = useBase(chip)
   // NovelAI treats Text: as rendered text, without tag weights or replacement candidates.
   if (chip.type === 'textrender')
@@ -111,12 +123,11 @@ function Selected({ chip }: { chip: Chip }) {
         <Title chip={chip} />
         <div className="mt-2.5 flex">
           <span className="meta-chip" data-testid="inspector-category">
-            文字渲染
-          </span>
+            {tr('editor.inspector.textRendering')}</span>
         </div>
         <div className="mt-4 flex flex-col gap-1 text-[12px] leading-relaxed text-ink-2" data-testid="inspector-textrender-hint">
-          <p>导出时排在此框末尾，不带权重</p>
-          <p>双击 chip 编辑：↵ 完成，Shift+↵ 换行</p>
+          <p>{tr('editor.inspector.placedAtTheEndOfThisBox')}</p>
+          <p>{tr('editor.inspector.doubleClickAChipToEditFinish')}</p>
         </div>
       </div>
     )
@@ -145,6 +156,7 @@ function useAlias(chip: Chip) {
 }
 
 function Title({ chip }: { chip: Chip }) {
+  useTranslation()
   const literal = chipLiteral(chip)
   const prefix = literal.endsWith(chip.text) ? literal.slice(0, literal.length - chip.text.length) : ''
   return (
@@ -156,14 +168,15 @@ function Title({ chip }: { chip: Chip }) {
 }
 
 function MetaChips({ chip, base, alias, count }: { chip: Chip; base: string | null; alias?: string; count?: string }) {
+  useTranslation()
   const name = base ?? chip.text
   const cat = chipCategory(base ? { ...chip, text: base } : chip)
   const nai = chip.type === 'year' || NAI_SPECIAL_TAGS.has(name) || !!lookupTag(name)?.nai
-  const catLabel = chip.type === 'year' ? '年份' : nai ? 'NAI 特殊' : CATEGORY_LABEL[cat]
-  const catHint = nai ? 'NAI 专用 tag（质量、美学、复杂度、年份等），非 Danbooru tag' : `Danbooru 类别：${CATEGORY_LABEL[cat]}`
+  const catLabel = chip.type === 'year' ? tr('editor.inspector.year') : nai ? tr('editor.inspector.naiSpecial') : CATEGORY_LABEL[cat]
+  const catHint = nai ? tr('editor.inspector.naiSpecificTagQualityAestheticsComplexityYear') : tr('editor.inspector.danbooruCategory', { v0: CATEGORY_LABEL[cat] })
   const official = chip.type === 'year' || !!lookupTag(chip.text)
   const unknown = !official && !base && (chip.type === 'tag' || chip.type === 'interaction')
-  const sourceHint = official ? '官方 tag（Danbooru / NAI）' : alias ? `Danbooru 别名，正式写法为「${alias}」` : base ? `「${base}」的自定义写法` : '不在 tag 库中，也不是已保存的自定义写法'
+  const sourceHint = official ? tr('editor.inspector.officialTagDanbooruNai') : alias ? tr('editor.inspector.danbooruAliasFor', { v0: alias }) : base ? tr('editor.inspector.customVariantOf', { v0: base }) : tr('editor.inspector.notInTheTagLibraryOrSaved')
   return (
     <div className="flex items-center gap-1.5">
       {!unknown && (
@@ -175,11 +188,11 @@ function MetaChips({ chip, base, alias, count }: { chip: Chip; base: string | nu
       )}
       <Tip label={sourceHint}>
         <span className="meta-chip" data-testid="inspector-source">
-          {official ? '官方' : unknown ? '未识别' : alias ? '别名' : '自定义'}
+          {official ? tr('editor.inspector.official') : unknown ? tr('editor.inspector.unrecognized') : alias ? tr('editor.inspector.alias') : tr('settings.customService')}
         </span>
       </Tip>
       {count && (
-        <Tip label={count === 'NAI' ? 'NAI 专用 tag，Danbooru 无作品数' : 'Danbooru 作品数'}>
+        <Tip label={count === 'NAI' ? tr('editor.inspector.naiSpecificTagNoDanbooruPostCount') : tr('editor.inspector.danbooruPostCount')}>
           <span className="ml-auto text-[11px] text-ink-2 tabular-nums">
             {count}
           </span>
@@ -190,11 +203,12 @@ function MetaChips({ chip, base, alias, count }: { chip: Chip; base: string | nu
 }
 
 function TagHead({ chip }: { chip: Chip }) {
+  useTranslation()
   const base = useBase(chip)
   const alias = useAlias(chip)
   const tag = lookupTag(chip.text)
-  const zh = chipZh(chip)
-  const baseZh = !zh && base && base !== chip.text ? chipZh({ ...chip, text: base }) : undefined
+  const zh = currentLang() === 'zh' ? chipZh(chip) : undefined
+  const baseZh = currentLang() === 'zh' && !zh && base && base !== chip.text ? chipZh({ ...chip, text: base }) : undefined
   return (
     <div className="flex flex-col">
       <div className="tn-stack" data-has-zh={zh ? '' : undefined}>
@@ -208,11 +222,10 @@ function TagHead({ chip }: { chip: Chip }) {
         )}
       </div>
       {zh ? null : (
-        base &&
+        currentLang() === 'zh' && base &&
         base !== chip.text && (
           <p className="mt-0.5 text-[12px] leading-snug text-ink-2" data-testid="inspector-zh">
-            「{base}」{baseZh ? ` ${baseZh}` : ''} 的写法
-          </p>
+            「{base}」{baseZh ? ` ${baseZh}` : ''}{tr('editor.inspector.variant')}</p>
         )
       )}
       <div className="mt-2.5">
@@ -229,6 +242,7 @@ function useRenamedSwap(chip: Chip) {
 }
 
 function SwapHint({ chip, to }: { chip: Chip; to?: string }) {
+  useTranslation()
   const actions = useActions()
   const [last, setLast] = useState(to)
   if (to && to !== last) setLast(to)
@@ -240,11 +254,10 @@ function SwapHint({ chip, to }: { chip: Chip; to?: string }) {
           <div className="flex items-center gap-2 pl-0.5 text-[12px] leading-snug text-ink-2" data-testid="alias-hint">
             <Icon icon={ArrowDataTransferHorizontalIcon} size={14} className="shrink-0 text-ink-2" />
             <span className="min-w-0 flex-1 break-words">
-              正式写法 <span className="font-medium text-ink-1">{shown}</span>
+              {tr('editor.inspector.officialTag')}<span className="font-medium text-ink-1">{shown}</span>
             </span>
             <Button size="sm" variant="outline" className="shrink-0" onClick={() => actions.updateChip(chip.id, { text: shown, type: replacedType(chip, lookupTag(shown)) })} data-testid="alias-replace">
-              替换为正式写法
-            </Button>
+              {tr('editor.inspector.replaceWithOfficialTag')}</Button>
           </div>
         )}
       </div>
@@ -253,6 +266,7 @@ function SwapHint({ chip, to }: { chip: Chip; to?: string }) {
 }
 
 function ArtistHead({ chip }: { chip: Chip }) {
+  useTranslation()
   const listed = useArtistData((s) => !!s.list?.index.has(chip.text))
   return listed ? <ListedArtistHead chip={chip} /> : <PlainArtistHead chip={chip} />
 }
@@ -260,13 +274,14 @@ function ArtistHead({ chip }: { chip: Chip }) {
 const ARTIST_MEDIA_W = 272
 
 function ListedArtistHead({ chip }: { chip: Chip }) {
+  useTranslation()
   const name = chip.text
   const mode: RatingMode = usePrefs((s) => s.nsfw !== 'off') ? 'all' : 'sfw'
   const got = useArtistPosts(name, mode, true, 0)
   const posts = Array.isArray(got) ? coverFirstPosts(name, mode, got) : []
   const [zoom, setZoom] = useState<number | null>(null)
   const tag = lookupTag(name)
-  const zh = chipZh(chip)
+  const zh = currentLang() === 'zh' ? chipZh(chip) : undefined
   return (
     <div className="flex flex-col" data-testid="inspector-artist">
       <ArtistMedia name={name} posts={posts.slice(0, 3)} pool={Array.isArray(got) ? got : undefined} loading={got === undefined} failed={got === 'failed'} width={ARTIST_MEDIA_W} onOpen={setZoom} className="rounded-md" />
@@ -283,7 +298,7 @@ function ListedArtistHead({ chip }: { chip: Chip }) {
         </div>
       </div>
       <div className="mt-2.5">
-        <MetaChips chip={chip} base={null} count={tag ? `${countLabel(tag)} 张作品` : undefined} />
+        <MetaChips chip={chip} base={null} count={tag ? tr('editor.inspector.posts', { v0: countLabel(tag) }) : undefined} />
       </div>
       <button
         type="button"
@@ -291,8 +306,7 @@ function ListedArtistHead({ chip }: { chip: Chip }) {
         onClick={() => openInArtistLibrary(name)}
         data-testid="inspector-artist-open"
       >
-        在画师库中查看
-        <Icon icon={ArrowRight01Icon} size={14} />
+        {tr('editor.inspector.viewInArtistLibrary')}<Icon icon={ArrowRight01Icon} size={14} />
       </button>
       {zoom !== null && <Lightbox name={name} posts={posts} start={zoom} onClose={() => setZoom(null)} />}
     </div>
@@ -300,6 +314,7 @@ function ListedArtistHead({ chip }: { chip: Chip }) {
 }
 
 function PlainArtistHead({ chip }: { chip: Chip }) {
+  useTranslation()
   const img = useArtistImage(chip.text)
   const tag = lookupTag(chip.text)
   return (
@@ -316,12 +331,12 @@ function PlainArtistHead({ chip }: { chip: Chip }) {
           <div className="tn-stack-en">
             <Title chip={chip} />
           </div>
-          {chipZh(chip) && <p className="tn-stack-zh mt-0.5 text-[13px] leading-snug text-ink-2">{chipZh(chip)}</p>}
+          {currentLang() === 'zh' && chipZh(chip) && <p className="tn-stack-zh mt-0.5 text-[13px] leading-snug text-ink-2">{chipZh(chip)}</p>}
         </div>
         <div className="mt-2.5">
           <MetaChips chip={chip} base={null} />
         </div>
-        {tag && <span className="mt-auto pt-2 text-[11px] text-ink-2 tabular-nums">{countLabel(tag)} 张作品</span>}
+        {tag && <span className="mt-auto pt-2 text-[11px] text-ink-2 tabular-nums">{countLabel(tag)}{tr('editor.inspector.posts2')}</span>}
       </div>
     </div>
   )
@@ -330,6 +345,7 @@ function PlainArtistHead({ chip }: { chip: Chip }) {
 const pos = (w: number) => ((Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, w)) - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * 100
 
 function WeightControl({ chip }: { chip: Chip }) {
+  useTranslation()
   const actions = useActions()
   const w = chip.weight
   const field = useDraftField({
@@ -349,9 +365,9 @@ function WeightControl({ chip }: { chip: Chip }) {
   return (
     <div className="flex flex-col" data-testid="inspector-weight">
       <div className="flex items-center">
-        <span className="text-[12px] font-medium text-ink-2">权重</span>
+        <span className="text-[12px] font-medium text-ink-2">{tr('editor.inspector.weight')}</span>
         <div className="ml-auto flex items-center gap-1">
-          <Button variant="outline" size="icon" className="text-[13px] text-ink-2" onClick={() => step(-WEIGHT_STEP)} aria-label="降低权重">
+          <Button variant="outline" size="icon" className="text-[13px] text-ink-2" onClick={() => step(-WEIGHT_STEP)} aria-label={tr('editor.inspector.decreaseWeight')}>
             −
           </Button>
           <input
@@ -364,10 +380,10 @@ function WeightControl({ chip }: { chip: Chip }) {
                 step((e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? WEIGHT_STEP_COARSE : WEIGHT_STEP))
               } else field.props.onKeyDown(e)
             }}
-            aria-label="权重数值"
+            aria-label={tr('editor.inspector.weightValue')}
             data-testid="inspector-weight-input"
           />
-          <Button variant="outline" size="icon" className="text-[13px] text-ink-2" onClick={() => step(WEIGHT_STEP)} aria-label="提高权重">
+          <Button variant="outline" size="icon" className="text-[13px] text-ink-2" onClick={() => step(WEIGHT_STEP)} aria-label={tr('editor.inspector.increaseWeight')}>
             +
           </Button>
         </div>
@@ -392,13 +408,13 @@ function WeightControl({ chip }: { chip: Chip }) {
             field.reset()
             actions.setWeight([chip.id], 1)
           }}
-          aria-label="权重滑杆"
+          aria-label={tr('editor.inspector.weightSlider')}
           data-testid="weight-slider"
         />
       </div>
 
-      <div className="mt-3 grid grid-cols-6 gap-1" role="group" aria-label="常用权重">
-        {PRESETS.map((p) => (
+      <div className="mt-3 grid grid-cols-6 gap-1" role="group" aria-label={tr('editor.inspector.commonWeights')}>
+        {PANEL_WEIGHT_PRESETS.map((p) => (
           <button
             key={p}
             type="button"
@@ -426,6 +442,7 @@ export function replacedType(chip: Chip, tag?: TagEntry): ChipType {
 }
 
 function Replace({ chip }: { chip: Chip }) {
+  useTranslation()
   const actions = useActions()
   const base = useBase(chip)
   const alias = useAlias(chip)
@@ -452,7 +469,7 @@ function Replace({ chip }: { chip: Chip }) {
     const index = lib.variants[base]?.indexOf(text) ?? -1
     if (index < 0) return
     lib.removeVariant(base, text)
-    toast(`已删除写法「${text}」`, { action: { label: '撤销', onClick: () => lib.restoreVariant(base, text, index) } })
+    toast(tr('editor.inspector.deletedVariant', { v0: text }), { action: { label: tr('common.undo'), onClick: () => lib.restoreVariant(base, text, index) } })
   }
   const replace = (text: string) => actions.updateChip(chip.id, { text, type: replacedType(chip, lookupTag(text)) })
   const rel = useShowMore(related, ALT_VISIBLE, chip.id)
@@ -461,13 +478,15 @@ function Replace({ chip }: { chip: Chip }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12px] font-medium text-ink-2">替换 tag</span>
+        <span className="text-[12px] font-medium text-ink-2">{tr('editor.inspector.replaceTag')}</span>
         <ReplaceSearch chip={chip} />
         <SwapHint chip={chip} to={alias ?? renamedSwap} />
       </div>
 
+      {chipCategory(chip) === 'artist' && <SimilarArtists chip={chip} exclude={exclude} />}
+
       {showAlts && (
-        <SubSection id="related" title={base ? '官方替换候选' : '可能是'} hint={related.length ? (base ? '同档在前 · 点击替换' : '字面相近的官方 tag · 点击替换') : undefined}>
+        <SubSection id="related" title={base ? tr('editor.inspector.officialAlternatives') : tr('editor.inspector.possibleMatches')} hint={related.length ? (base ? tr('editor.inspector.similarLevelsFirstClickToReplace') : tr('editor.inspector.officialTagsWithSimilarSpellingClickTo')) : undefined}>
           {related.length ? (
             <div className="flex flex-col items-start gap-1.5" style={sectionColor && sectionVars(sectionColor)}>
               <div className="flex flex-wrap gap-1.5">
@@ -483,20 +502,20 @@ function Replace({ chip }: { chip: Chip }) {
               <ShowMore hidden={rel.hidden} onClick={rel.expand} testId="related-more" />
             </div>
           ) : (
-            <p className="text-[11px] text-ink-2">{base ? '暂无同组的官方 tag' : '未找到相近的官方 tag'}</p>
+            <p className="text-[11px] text-ink-2">{base ? tr('editor.inspector.noOfficialTagsInTheSameGroup') : tr('editor.inspector.noSimilarOfficialTagsFound')}</p>
           )}
         </SubSection>
       )}
 
       {showAlts && (
-        <SubSection id="custom" title="自定义写法" hint={base ? `「${base}」· 点击替换` : undefined}>
+        <SubSection id="custom" title={tr('editor.inspector.customVariants')} hint={base ? tr('editor.inspector.clickToReplace', { v0: base }) : undefined}>
           {base ? (
             <div className="flex flex-col items-start gap-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 {base !== chip.text && (
                   <button type="button" className="variant-chip" data-official="" onClick={() => replace(base)} data-testid="variant-base">
                     {base}
-                    <span className="text-[11px] text-ink-2">官方</span>
+                    <span className="text-[11px] text-ink-2">{tr('editor.inspector.official')}</span>
                   </button>
                 )}
                 {cus.shown.map((v) => (
@@ -504,14 +523,14 @@ function Replace({ chip }: { chip: Chip }) {
                     <button type="button" onClick={() => replace(v)}>
                       {v}
                     </button>
-                    <button type="button" className="variant-x" aria-label={`删除写法 ${v}`} onClick={() => removeVariant(base, v)}>
+                    <button type="button" className="variant-x" aria-label={tr('editor.inspector.deleteVariant', { v0: v })} onClick={() => removeVariant(base, v)}>
                       ×
                     </button>
                   </span>
                 ))}
                 <input
                   className="tag-input"
-                  placeholder="+ 写法"
+                  placeholder={tr('editor.inspector.variant2')}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -526,7 +545,7 @@ function Replace({ chip }: { chip: Chip }) {
               <ShowMore hidden={cus.hidden} onClick={cus.expand} testId="custom-more" />
             </div>
           ) : (
-            <p className="text-[11px] leading-relaxed text-ink-2">「{chip.text}」不在 tag 库中，也不是官方 tag 的写法</p>
+            <p className="text-[11px] leading-relaxed text-ink-2">「{chip.text}{tr('editor.inspector.isNotInTheTagLibraryOr')}</p>
           )}
         </SubSection>
       )}
@@ -534,9 +553,103 @@ function Replace({ chip }: { chip: Chip }) {
   )
 }
 
-const CUSTOM = '自定义：'
+const SIMILAR_LABEL: Record<SimilarAlgo, string> = { get mix() { return tr('editor.inspector.similarMix') }, get tag() { return tr('editor.inspector.similarTag') }, get img() { return tr('editor.inspector.similarImg') } }
+const SIMILAR_TIP: Record<SimilarAlgo, string> = { get mix() { return tr('editor.inspector.similarMixTip') }, get tag() { return tr('editor.inspector.similarTagTip') }, get img() { return tr('editor.inspector.similarImgTip') } }
+
+function useSimilarIndex(): SimilarIndex | null {
+  const [index, setIndex] = useState(peekArtistSimilar)
+  useEffect(() => {
+    if (!index) loadArtistSimilar().then(setIndex, () => undefined)
+  }, [index])
+  return index
+}
+
+/** Swap the artist in place; a locked random-block slot stays locked under the new name, in one undo step. */
+function replaceArtist(store: DocStore, chip: Chip, text: string) {
+  const s = store.getState()
+  const f = findChip(s.doc, chip.id)
+  const rule = f?.section.random
+  if (f && rule?.locked?.includes(chip.text)) {
+    const chips = f.section.chips.map((c) => (c.id === chip.id ? { ...c, text } : c))
+    s.setRandom(f.section.id, { rule: { ...rule, locked: rule.locked.map((t) => (t === chip.text ? text : t)) }, chips })
+  } else s.updateChip(chip.id, { text, type: chip.type })
+}
+
+function SimilarArtists({ chip, exclude }: { chip: Chip; exclude: readonly string[] }) {
+  useTranslation()
+  const store = useDocStore()
+  const index = useSimilarIndex()
+  const algo = usePrefs((s) => s.similarAlgo)
+  const nsfw = usePrefs((s) => s.nsfw !== 'off')
+  const list = useArtistData((s) => s.list)
+  const names = useMemo(() => (index ? similarArtists(index, chip.text, algo) : undefined), [index, chip.text, algo])
+  const items = useMemo(
+    () =>
+      (names ?? []).flatMap((name) => {
+        const i = list?.index.get(name)
+        if (exclude.includes(name) || (i !== undefined && !nsfw && list!.nsfwOnly.has(i))) return []
+        return [{ name, count: i !== undefined ? list!.counts[i] : 0 }]
+      }),
+    [names, list, nsfw, exclude],
+  )
+  const more = useShowMore(items, ALT_VISIBLE, `${chip.id}:${chip.text}:${algo}`)
+  if (!names) return null
+  return (
+    <SubSection id="similar" title={tr('editor.inspector.similarArtists')} hint={tr('editor.inspector.similarClickToReplace')}>
+      <Seg
+        value={algo}
+        onChange={(similarAlgo) => usePrefs.getState().set({ similarAlgo })}
+        options={Object.fromEntries((Object.keys(SIMILAR_LABEL) as SimilarAlgo[]).map((k) => [k, <Tip key={k} label={SIMILAR_TIP[k]}><span>{SIMILAR_LABEL[k]}</span></Tip>])) as Record<SimilarAlgo, ReactNode>}
+        aria-label={tr('editor.inspector.similarArtists')}
+        testId="similar-algo"
+      />
+      {items.length ? (
+        <div className="-mx-1 flex flex-col" data-testid="similar-list">
+          {more.shown.map((a) => (
+            <SimilarRow key={a.name} name={a.name} count={a.count} onPick={() => replaceArtist(store, chip, a.name)} />
+          ))}
+          <div className="px-1 pt-1">
+            <ShowMore hidden={more.hidden} onClick={more.expand} testId="similar-more" />
+          </div>
+        </div>
+      ) : (
+        <p className="text-[11px] text-ink-2">{tr('editor.inspector.noSimilarArtists')}</p>
+      )}
+    </SubSection>
+  )
+}
+
+function SimilarRow({ name, count, onPick }: { name: string; count: number; onPick: () => void }) {
+  const { shown, enter, leave, clear } = useArtistPeek(`sim:${name}`)
+  return (
+    <HoverCard open={shown}>
+      <HoverCardTrigger asChild>
+        <button
+          type="button"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors duration-(--dur-fast) hover:bg-surface-2"
+          onPointerEnter={enter}
+          onPointerLeave={leave}
+          onClick={() => {
+            clear()
+            onPick()
+          }}
+          data-testid="similar-row"
+          data-name={name}
+        >
+          <Icon icon={PaintBoardIcon} size={14} className="shrink-0 text-ink-2" />
+          <span className="min-w-0 flex-1 truncate text-[13px] text-ink-1">{name}</span>
+          <span className="shrink-0 text-[11px] text-ink-2 tabular-nums">{count ? formatCount(count) : ''}</span>
+        </button>
+      </HoverCardTrigger>
+      <ArtistPeekCard name={name} count={count} dragHint={false} />
+    </HoverCard>
+  )
+}
+
+const CUSTOM = 'custom:'
 
 function ReplaceSearch({ chip }: { chip: Chip }) {
+  useTranslation()
   const actions = useActions()
   const variants = useLibrary((s) => s.variants)
   const [q, setQ] = useState('')
@@ -571,15 +684,7 @@ function ReplaceSearch({ chip }: { chip: Chip }) {
     done()
   }
   const replaceRaw = () => {
-    const p = parsePrompt(query)[0]
-    if (!p) return
-    actions.updateChip(chip.id, {
-      text: p.text,
-      type: p.type,
-      interaction: p.interaction ?? (p.type === 'interaction' ? chip.interaction : undefined),
-      ...(p.type === 'textrender' && { weight: 1 }),
-    })
-    done()
+    if (replaceChipText(actions, chip, query, 'inspector')) done()
   }
   const confirm = () => {
     if (!query) return
@@ -602,15 +707,15 @@ function ReplaceSearch({ chip }: { chip: Chip }) {
           <CommandItem value={CUSTOM + h.text} onSelect={() => replaceCustom(h.text)} className="gap-2 [&>svg:last-child]:hidden">
             <span className="size-2 shrink-0 rounded-full border border-dashed border-ink-3" />
             <span className="truncate">{h.text}</span>
-            <span className="ml-auto shrink-0 rounded bg-surface-2 px-1 text-[11px] text-ink-2">自定义</span>
+            <span className="ml-auto shrink-0 rounded bg-surface-2 px-1 text-[11px] text-ink-2">{tr('settings.customService')}</span>
           </CommandItem>
         ),
       }))}
       hints={
         <>
-          <span>↵ 替换</span>
-          <span>⇧↵ 保留原文</span>
-          <span>权重不变</span>
+          <span>{tr('editor.inspector.replace')}</span>
+          <span>{tr('editor.inspector.keepOriginalText')}</span>
+          <span>{tr('editor.inspector.weightUnchanged')}</span>
         </>
       }
       contentClassName="w-(--radix-popover-trigger-width) min-w-64"
@@ -622,7 +727,7 @@ function ReplaceSearch({ chip }: { chip: Chip }) {
         <input
           ref={inputRef}
           className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-1 outline-none placeholder:text-ink-3"
-          placeholder="搜索官方 / 自定义 tag…"
+          placeholder={tr('editor.inspector.searchOfficialCustomTags')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => setFocused(true)}
@@ -647,6 +752,7 @@ function ReplaceSearch({ chip }: { chip: Chip }) {
 }
 
 function ChipActions({ chip }: { chip: Chip }) {
+  useTranslation()
   const lock = useSelectedLock([chip.id])
   const actions = useActions()
   const select = useUi((s) => s.select)
@@ -654,13 +760,13 @@ function ChipActions({ chip }: { chip: Chip }) {
     <footer className="@container flex shrink-0 items-center gap-1.5 border-t border-line px-3 py-2.5">
       <Button variant="outline" onClick={() => actions.toggleDisabled([chip.id])} data-testid="inspector-toggle-disabled">
         <Icon icon={chip.disabled ? ViewIcon : ViewOffSlashIcon} size={14} />
-        {chip.disabled ? '启用' : '禁用'}
+        {chip.disabled ? tr('editor.inspector.enable') : tr('editor.inspector.disable')}
       </Button>
       {lock.visible && (
         <Button variant="outline" onClick={lock.toggle} data-testid="inspector-lock">
           <Icon icon={lock.locked ? PinOffIcon : PinIcon} size={14} />
           <span>
-            {lock.locked ? '解锁' : '锁定'}
+            {lock.locked ? tr('editor.inspector.unlock') : tr('editor.inspector.lock')}
             <span className="@max-[15.75rem]:hidden">（L）</span>
           </span>
         </Button>
@@ -675,8 +781,7 @@ function ChipActions({ chip }: { chip: Chip }) {
         data-testid="inspector-delete"
       >
         <Icon icon={Delete02Icon} size={14} />
-        删除
-      </Button>
+        {tr('common.delete')}</Button>
     </footer>
   )
 }

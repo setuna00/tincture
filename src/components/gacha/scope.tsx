@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -9,7 +11,7 @@ import { Icon } from '@/components/icon'
 import { Seg } from '@/components/seg'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { canonGender, charsOfWork, useCharWorks } from '@/lib/char-works'
+import { charsOfWork, useCharWorks } from '@/lib/char-works'
 import {
   addPicked,
   addSources,
@@ -34,15 +36,15 @@ import { cn } from '@/lib/utils'
 import { FAV_COLLECTION, useLibrary } from '@/store/library'
 import { useLists } from '@/store/lists'
 import type { SectionColor, TagEntry } from '@/types'
-import { AddCategoryDialog, AddWorksDialog } from './add-dialogs'
+import { AddCategoryDialog } from './add-dialogs'
 import { RuleChip } from './controls'
 import { artistMin, charMin, fmtN, resolveLiveSource, sameSource, sourceName, sourceTag } from './data'
 
-const minLabels = (opts: readonly number[]) => Object.fromEntries(opts.map((n) => [String(n), n ? `≥${n}` : '全部'])) as Record<string, string>
-const ARTIST_MIN_LABEL = minLabels(ARTIST_MIN_OPTIONS)
-const CHAR_MIN_LABEL = minLabels(CHAR_MIN_OPTIONS)
+const minLabels = (opts: readonly number[]) => Object.fromEntries(opts.map((n) => [String(n), n ? `≥${n}` : tr('gacha.scope.all')])) as Record<string, string>
+const ARTIST_MIN_LABEL = () => minLabels(ARTIST_MIN_OPTIONS)
+const CHAR_MIN_LABEL = () => minLabels(CHAR_MIN_OPTIONS)
 /** Prefix numeric option keys because JavaScript enumerates integer keys numerically rather than in insertion order. */
-const ARTIST_TOP_LABEL = Object.fromEntries(ARTIST_TOP_OPTIONS.map((n) => [`t${n}`, n ? `前 ${n}` : '全部'])) as Record<string, string>
+const ARTIST_TOP_LABEL = () => Object.fromEntries(ARTIST_TOP_OPTIONS.map((n) => [`t${n}`, n ? tr('gacha.scope.top', { v0: n }) : tr('gacha.scope.all')])) as Record<string, string>
 type ArtistsSource = Extract<PoolSource, { kind: 'artists' }>
 function withAlgo(s: ArtistsSource, algo: ArtistAlgo): ArtistsSource {
   const all = artistAlgoOf(s) === 'count' ? artistMin(s) === 0 : artistTopOf(s) === 0
@@ -50,6 +52,7 @@ function withAlgo(s: ArtistsSource, algo: ArtistAlgo): ArtistsSource {
 }
 
 function AlgoMenu({ value, onChange }: { value: ArtistAlgo; onChange: (a: ArtistAlgo) => void }) {
+  useTranslation()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -57,8 +60,9 @@ function AlgoMenu({ value, onChange }: { value: ArtistAlgo; onChange: (a: Artist
           type="button"
           className="flex h-6 shrink-0 items-center gap-0.5 rounded-md pr-0.5 pl-1.5 text-[12px] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1 data-[state=open]:bg-surface-2 data-[state=open]:text-ink-1"
           data-testid="scope-algo"
+          aria-label={ARTIST_ALGO_LABEL[value]}
         >
-          {ARTIST_ALGO_LABEL[value]}
+          {value === 'rep' ? tr('gacha.scope.representativePopularityShort') : ARTIST_ALGO_LABEL[value]}
           <Icon icon={ArrowDown01Icon} size={12} />
         </button>
       </DropdownMenuTrigger>
@@ -74,7 +78,6 @@ function AlgoMenu({ value, onChange }: { value: ArtistAlgo; onChange: (a: Artist
     </DropdownMenu>
   )
 }
-const isCharEntry = (t: TagEntry) => t.category === 'character'
 const isArtistEntry = (t: TagEntry) => t.category === 'artist'
 
 const CollIcon = ({ id }: { id: string }) =>
@@ -82,6 +85,7 @@ const CollIcon = ({ id }: { id: string }) =>
 
 const BATCH = 600
 function ChipList({ tags, render }: { tags: readonly string[]; render: (t: string) => ReactNode }) {
+  useTranslation()
   const [limit, setLimit] = useState(BATCH)
   const more = useRef<HTMLSpanElement>(null)
   useEffect(() => {
@@ -100,6 +104,7 @@ function ChipList({ tags, render }: { tags: readonly string[]; render: (t: strin
 }
 
 function Sub({ title, n, right }: { title: string; n: number; right?: ReactNode }) {
+  useTranslation()
   return (
     <div className="mt-3.5 mb-2 flex items-center gap-2">
       <span className="text-[12px] font-semibold text-ink-2">{title}</span>
@@ -120,6 +125,7 @@ export interface ScopeProps {
 }
 
 export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: ScopeProps) {
+  useTranslation()
   useCharWorks()
   const lists = useLists((s) => s.lists)
   const colls = useLibrary((s) => s.artistCollections)
@@ -128,8 +134,7 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
   const [adding, setAdding] = useState(false)
   const off = new Set(excluded)
   const offN = p.tags.filter((t) => off.has(t)).length
-  const isChar = p.kind === 'char'
-  const unit = p.kind === 'artist' ? '位' : '个'
+  const unit = (count: number) => p.kind === 'artist' ? tr('gacha.scope.artists', { count }) : tr('gacha.scope.entries', { count })
   const toggleOff = (t: string) => onOff(off.has(t) ? excluded.filter((x) => x !== t) : [...excluded, t])
   const toggleOpen = (i: number) => {
     setOpen((s) => (s.has(i) ? new Set([...s].filter((x) => x !== i)) : new Set([...s, i])))
@@ -140,7 +145,7 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
     onPool(removeSource(p, i))
     setOpen(new Set())
     setMounted(new Set())
-    toast(`已移除「${sourceName(p.source[i], lists)}」`, { action: { label: '撤销', onClick: undo } })
+    toast(tr('gacha.scope.removed', { v0: sourceName(p.source[i], lists) }), { action: { label: tr('gacha.scope.undo'), onClick: undo } })
   }
   const addLive = (s: PoolSource) => onPool(addSources(p, [{ source: s, tags: resolveLiveSource(s) ?? [] }], sameSource))
   const setMin = (i: number, s: PoolSource) => onPool(withContent(p, { source: p.source.map((x, k) => (k === i ? s : x)), sourceTags: (p.sourceTags ?? []).map((x, k) => (k === i ? (resolveLiveSource(s) ?? []) : x)) }))
@@ -150,13 +155,13 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
       <>
         {!has('artists') && (
           <Button variant="outline" size="sm" onClick={() => addLive(DEFAULT_ARTIST_SOURCE)} data-testid="scope-add-artists">
-            + 画师库
+            {tr('gacha.scope.artistLibrary')}
           </Button>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" data-testid="scope-add-coll">
-              + 画师库合集
+              {tr('gacha.scope.artistCollection')}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[240px]" data-testid="scope-coll-menu">
@@ -165,9 +170,9 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
               return (
                 <DropdownMenuItem key={col.id} disabled={added} onSelect={() => addLive({ kind: 'artistColl', coll: col.id })} data-testid="scope-coll-opt" data-coll={col.id}>
                   <CollIcon id={col.id} />
-                  <span className="truncate">{col.title}</span>
+                  <span className="truncate">{col.id === FAV_COLLECTION ? tr('gacha.data.favorites') : col.title}</span>
                   <span className="ml-auto shrink-0 text-[11px] text-ink-2 tabular-nums">
-                    {col.items.length} 位{added ? ' · 已加' : ''}
+                    {col.items.length} {tr('gacha.scope.artists', { count: col.items.length })}{added ? tr('gacha.scope.added') : ''}
                   </span>
                 </DropdownMenuItem>
               )
@@ -176,26 +181,19 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
         </DropdownMenu>
       </>
     ) : (
-      <>
-        {isChar && !has('chars') && (
-          <Button variant="outline" size="sm" onClick={() => addLive({ kind: 'chars', minCount: 0 })} data-testid="scope-add-chars">
-            + 角色库
-          </Button>
-        )}
-        <Button variant="outline" size="sm" onClick={() => setAdding(true)} data-testid="scope-add-source">
-          {isChar ? '+ 添加作品' : '+ 添加分类'}
-        </Button>
-      </>
+      <Button variant="outline" size="sm" onClick={() => setAdding(true)} data-testid="scope-add-source">
+        {tr('gacha.scope.addCategory')}
+      </Button>
     )
   return (
     <div data-testid="scope">
       <div className="flex items-center gap-3">
-        <div className="flex-1 text-[13px] font-semibold text-ink-1">范围</div>
+        <div className="flex-1 text-[13px] font-semibold text-ink-1">{tr('gacha.scope.scope')}</div>
         <span className="text-[12px] text-ink-2" data-testid="scope-total">
-          共 <b className="font-semibold text-ink-1">{fmtN(p.tags.length - offN)}</b> {unit}
+          {tr('gacha.scope.total')} <b className="font-semibold text-ink-1">{fmtN(p.tags.length - offN)}</b> {unit(p.tags.length - offN)}
         </span>
       </div>
-      <Sub title={p.kind === 'tag' ? '分类' : '来源'} n={p.source.length} right={addBtn} />
+      <Sub title={p.kind === 'tag' ? tr('gacha.scope.categories') : tr('gacha.scope.sources')} n={p.source.length} right={addBtn} />
       <div className="flex flex-col gap-1.5">
         {p.source.map((s, i) => {
           const tags = p.sourceTags?.[i] ?? []
@@ -209,9 +207,9 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
                 <Icon icon={isOpen ? ArrowDown01Icon : ArrowRight01Icon} size={14} className="shrink-0 text-ink-2" />
                 {pre && <span className="shrink-0 text-[11px] text-ink-2">{pre}</span>}
                 {s.kind === 'artistColl' && <CollIcon id={s.coll} />}
-                <span className="min-w-0 truncate font-medium text-ink-1">{s.kind === 'artists' ? '画师库' : s.kind === 'chars' ? '角色库' : sourceName(s, lists)}</span>
+                <span className="min-w-0 truncate font-medium text-ink-1">{s.kind === 'artists' ? tr('gacha.scope.artistLibrary2') : s.kind === 'chars' ? tr('gacha.scope.characterLibrary2') : sourceName(s, lists)}</span>
                 <span className="shrink-0 text-[11px] text-ink-2" data-testid="scope-source-n">
-                  {fmtN(tags.length - sOff)} {unit}
+                  {fmtN(tags.length - sOff)} {unit(tags.length - sOff)}
                 </span>
                 {s.kind === 'artists' && (
                   <span className="ml-auto flex shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -222,7 +220,7 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
                   type="button"
                   className={cn('grid size-6 shrink-0 place-items-center rounded-md text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1', s.kind !== 'artists' && 'ml-auto')}
                   onClick={(e) => (e.stopPropagation(), removeSrc(i))}
-                  aria-label={`移除 ${sourceName(s, lists)}`}
+                  aria-label={tr('gacha.scope.remove', { v0: sourceName(s, lists) })}
                   data-testid="scope-source-remove"
                 >
                   <Icon icon={Cancel01Icon} size={14} />
@@ -230,13 +228,13 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
               </div>
               {tier && (
                 <div className="flex items-center gap-2 pr-2 pb-2 pl-2.5" onClick={(e) => e.stopPropagation()}>
-                  {s.kind === 'chars' && <span className="shrink-0 text-[12px] text-ink-2">作品数</span>}
+                  {s.kind === 'chars' && <span className="shrink-0 text-[12px] text-ink-2">{tr('gacha.scope.postCount')}</span>}
                   {s.kind === 'artists' && artistAlgoOf(s) !== 'count' ? (
-                    <Seg value={`t${artistTopOf(s)}`} onChange={(v) => setMin(i, { kind: 'artists', by: s.by, top: Number(v.slice(1)) })} options={ARTIST_TOP_LABEL} testId="scope-top" />
+                    <Seg value={`t${artistTopOf(s)}`} onChange={(v) => setMin(i, { kind: 'artists', by: s.by, top: Number(v.slice(1)) })} options={ARTIST_TOP_LABEL()} testId="scope-top" />
                   ) : s.kind === 'artists' ? (
-                    <Seg value={String(artistMin(s))} onChange={(v) => setMin(i, { kind: 'artists', minCount: Number(v) })} options={ARTIST_MIN_LABEL} testId="scope-min" />
+                    <Seg value={String(artistMin(s))} onChange={(v) => setMin(i, { kind: 'artists', minCount: Number(v) })} options={ARTIST_MIN_LABEL()} testId="scope-min" />
                   ) : s.kind === 'chars' ? (
-                    <Seg value={String(charMin(s))} onChange={(v) => setMin(i, { kind: 'chars', minCount: Number(v) })} options={CHAR_MIN_LABEL} testId="scope-min" />
+                    <Seg value={String(charMin(s))} onChange={(v) => setMin(i, { kind: 'chars', minCount: Number(v) })} options={CHAR_MIN_LABEL()} testId="scope-min" />
                   ) : null}
                 </div>
               )}
@@ -244,18 +242,18 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
                 <div className="min-h-0 overflow-hidden">
                   {(isOpen || mounted.has(i)) && (
                     <div className="flex max-h-[320px] flex-wrap gap-x-(--chip-gap-x) gap-y-(--chip-gap-y) overflow-auto px-2.5 pt-0.5 pb-3" style={sectionVars(color)} data-testid="scope-source-chips">
-                      <ChipList tags={tags} render={(t) => <RuleChip key={t} pool={p} tag={t} off={off.has(t)} gender={isChar ? canonGender(t) : undefined} onToggle={() => toggleOff(t)} />} />
+                      <ChipList tags={tags} render={(t) => <RuleChip key={t} pool={p} tag={t} off={off.has(t)} onToggle={() => toggleOff(t)} />} />
                       {!tags.length && (
                         <span className="text-[12px] text-ink-2">
                           {s.kind === 'work'
-                            ? '此作品中没有作品数达标的角色'
+                            ? tr('gacha.scope.noCharactersInThisWorkMeetThePostCount')
                             : s.kind === 'artistColl'
                               ? colls.some((x) => x.id === s.coll)
-                                ? '此合集为空，请在画师库中添加画师'
-                                : '画师库中已无此合集'
+                                ? tr('gacha.scope.thisCollectionIsEmptyAddArtistsInTheArtist')
+                                : tr('gacha.scope.thisCollectionIsNoLongerInTheArtistLibrary')
                               : tier
-                                ? '加载中…'
-                                : '此分类中暂无 tag'}
+                                ? tr('gacha.scope.loading')
+                                : tr('gacha.scope.noTagsInThisCategory')}
                         </span>
                       )}
                     </div>
@@ -267,27 +265,27 @@ export function Scope({ pool: p, color, off: excluded, onPool, onOff, undo }: Sc
         })}
         {!p.source.length && (
           <span className="text-[12px] text-ink-2" data-testid="scope-empty">
-            {isChar ? '暂无来源。点击「+ 添加作品」添加整部作品' : p.kind === 'artist' ? '无来源：仅从下方单独选择的画师中抽取' : '暂无分类。点击「+ 添加分类」添加整个分类'}
+            {p.kind === 'artist' ? tr('gacha.scope.noSourcesDrawOnlyFromTheArtistsSelectedBelow') : tr('gacha.scope.noCategories')}
           </span>
         )}
       </div>
-      <Sub title={isChar ? '单独选择的角色' : p.kind === 'artist' ? '单独选择的画师' : '单独选择的 tag'} n={p.picked?.length ?? 0} />
+      <Sub title={p.kind === 'artist' ? tr('gacha.scope.individuallySelectedArtists') : tr('gacha.scope.individuallySelectedTags')} n={p.picked?.length ?? 0} />
       <div className="flex flex-wrap items-center gap-x-(--chip-gap-x) gap-y-(--chip-gap-y)" style={sectionVars(color)} data-testid="scope-picked">
         {(p.picked ?? []).map((t) => (
-          <RuleChip key={t} pool={p} tag={t} gender={isChar ? canonGender(t) : undefined} onRemove={() => onPool(removePicked(p, t))} />
+          <RuleChip key={t} pool={p} tag={t} onRemove={() => onPool(removePicked(p, t))} />
         ))}
         <PickInput p={p} off={excluded} onPool={onPool} onOff={onOff} />
       </div>
-      {isChar ? <AddWorksDialog open={adding} onOpenChange={setAdding} p={p} onChange={onPool} /> : <AddCategoryDialog open={adding} onOpenChange={setAdding} p={p} onChange={onPool} />}
+      <AddCategoryDialog open={adding} onOpenChange={setAdding} p={p} onChange={onPool} />
     </div>
   )
 }
 
 function PickInput({ p, off, onPool, onOff }: { p: GachaPool; off: readonly string[]; onPool: (next: GachaPool) => void; onOff: (next: string[]) => void }) {
+  useTranslation()
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
-  const isChar = p.kind === 'char'
-  const s = useTagSuggest(q, undefined, isChar ? isCharEntry : p.kind === 'artist' ? isArtistEntry : undefined)
+  const s = useTagSuggest(q, undefined, p.kind === 'artist' ? isArtistEntry : undefined)
   const composing = useRef(false)
   const open = focused && s.searching && s.results.length > 0
   const lists = useLists((x) => x.lists)
@@ -306,16 +304,16 @@ function PickInput({ p, off, onPool, onOff }: { p: GachaPool; off: readonly stri
       }
       toast(
         r.inSource.length === 1
-          ? `「${r.inSource[0]}」已在「${where(r.inSource[0])}」中${lit.length ? '，已恢复' : '，不重复添加'}`
-          : `${r.inSource.length} 个已在来源中，不重复添加${lit.length ? `（已恢复 ${lit.length} 个）` : ''}`,
+          ? tr('gacha.scope.isAlreadyIn', { v0: r.inSource[0], v1: where(r.inSource[0]), v2: lit.length ? tr('gacha.scope.restored') : tr('gacha.scope.notAddedAgain') })
+          : tr('gacha.scope.alreadyInSourcesNotAddedAgain', { v0: r.inSource.length, v1: lit.length ? tr('gacha.scope.restored2', { v0: lit.length }) : '' }),
       )
-    } else if (r.dup.length && !r.added.length) toast(r.dup.length === 1 ? `「${r.dup[0]}」已选择` : '均已选择')
+    } else if (r.dup.length && !r.added.length) toast(r.dup.length === 1 ? tr('gacha.scope.isAlreadySelected', { v0: r.dup[0] }) : tr('gacha.scope.allAlreadySelected'))
   }
   const addRaw = () => add(parseNodeText(q))
-  const accept = (tag?: TagEntry) => (tag ? add([tag.name]) : isChar ? undefined : addRaw())
+  const accept = (tag?: TagEntry) => (tag ? add([tag.name]) : addRaw())
   const confirm = () => {
     if (!q.trim()) return
-    if (!s.searching) return isChar ? undefined : addRaw()
+    if (!s.searching) return addRaw()
     const r = s.enterPickLatest()
     if (r instanceof Promise) r.then(accept)
     else accept(r)
@@ -328,14 +326,14 @@ function PickInput({ p, off, onPool, onOff }: { p: GachaPool; off: readonly stri
       onPick={(tag) => accept(tag)}
       hints={
         <>
-          <span>Tab / ↓ 选择候选</span>
-          <span>{isChar ? '↵ 添加此角色' : '↵ 补全英文，否则保留原文'}</span>
+          <span>{tr('gacha.scope.tabSelectSuggestion')}</span>
+          <span>{tr('gacha.scope.completeEnglishNameOrKeepOriginalText')}</span>
         </>
       }
     >
       <input
-        className={cn('tag-input', isChar && 'min-w-[96px]')}
-        placeholder={isChar ? '+ 角色' : p.kind === 'artist' ? '+ 画师' : '+ tag'}
+        className="tag-input"
+        placeholder={p.kind === 'artist' ? tr('gacha.scope.artist') : '+ tag'}
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onFocus={() => setFocused(true)}
@@ -344,7 +342,7 @@ function PickInput({ p, off, onPool, onOff }: { p: GachaPool; off: readonly stri
         onCompositionEnd={() => (composing.current = false)}
         onPaste={(e) => {
           const text = e.clipboardData.getData('text')
-          if (isChar || !looksLikePromptString(text)) return
+          if (!looksLikePromptString(text)) return
           e.preventDefault()
           add(parseNodeText(text))
         }}
@@ -353,12 +351,12 @@ function PickInput({ p, off, onPool, onOff }: { p: GachaPool; off: readonly stri
           if (!isSuggestKey(e.key)) e.stopPropagation()
           if (e.key === 'Enter') {
             e.preventDefault()
-            if (e.shiftKey && !isChar) addRaw()
+            if (e.shiftKey) addRaw()
             else confirm()
           } else if (e.key === 'Tab' && open) {
             e.preventDefault()
             accept(s.pick())
-          } else if ((e.key === ',' || e.key === '，') && !isChar) {
+          } else if (e.key === ',' || e.key === '，') {
             e.preventDefault()
             confirm()
           } else if (e.key === 'Escape') {
@@ -376,13 +374,14 @@ const isWorkEntry = (t: TagEntry) => t.category === 'copyright' && charsOfWork(t
 const EASE = [0.2, 0, 0, 1] as const
 
 export function CharWorks({ works, total, color, onChange }: { works: readonly string[]; total: number | null; color: SectionColor; onChange: (works: string[]) => void }) {
+  useTranslation()
   return (
     <div className="flex flex-col gap-1.5" data-testid="random-works">
       <div className="flex min-h-[30px] items-center gap-3">
-        <span className="shrink-0 text-[12px] font-medium text-ink-2">作品</span>
+        <span className="shrink-0 text-[12px] font-medium text-ink-2">{tr('gacha.scope.works')}</span>
         <span className="ml-auto text-[12px] text-ink-2" data-testid="random-works-total">
-          {!works.length && <span className="text-ink-2">全部作品 · </span>}
-          <b className="font-semibold text-ink-1">{total === null ? '…' : fmtN(total)}</b> 个角色
+          {!works.length && <span className="text-ink-2">{tr('gacha.scope.allWorks')} </span>}
+          <b className="font-semibold text-ink-1">{total === null ? '…' : fmtN(total)}</b> {tr('gacha.scope.characters', { count: total ?? 0 })}
         </span>
       </div>
       <AnimatePresence initial={false}>
@@ -412,6 +411,7 @@ export function CharWorks({ works, total, color, onChange }: { works: readonly s
 }
 
 function WorkSearch({ works, onAdd }: { works: readonly string[]; onAdd: (work: string) => void }) {
+  useTranslation()
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
   const s = useTagSuggest(q, undefined, (t) => isWorkEntry(t) && !works.includes(t.name))
@@ -433,8 +433,8 @@ function WorkSearch({ works, onAdd }: { works: readonly string[]; onAdd: (work: 
       onPick={accept}
       hints={
         <>
-          <span>↑↓ 选择候选</span>
-          <span>↵ 添加此作品</span>
+          <span>{tr('gacha.scope.selectSuggestion')}</span>
+          <span>{tr('gacha.scope.addThisWork')}</span>
         </>
       }
       contentClassName="w-(--radix-popover-trigger-width) min-w-64"
@@ -445,7 +445,7 @@ function WorkSearch({ works, onAdd }: { works: readonly string[]; onAdd: (work: 
         <Icon icon={Search01Icon} size={14} className="shrink-0 text-ink-3" />
         <input
           className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-1 outline-none placeholder:text-ink-3"
-          placeholder="搜索作品（中 / 英 / 拼音）"
+          placeholder={tr('gacha.scope.searchWorksNameAlias')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => setFocused(true)}

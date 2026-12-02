@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 // Keep state exports outside component modules so React Fast Refresh does not reload the entire page.
 import { create } from 'zustand'
 import { toast } from 'sonner'
@@ -15,14 +16,14 @@ export const closeImport = () => useImport.setState({ open: false })
 export const isImage = (f: File) => f.type.startsWith('image/') || /\.(png|webp|jpe?g)$/i.test(f.name)
 
 const unsupportedSource = (name: string) => ({
-  title: `此图片由 ${name} 生成，不是 NAI 图片`,
-  description: '仅支持读取 NAI 生成的图片',
+  get title() { return tr('editor.import.thisImageWasGeneratedByNotNai', { v0: name }) },
+  get description() { return tr('editor.import.onlyImagesGeneratedByNaiAreSupported') },
 })
 export const IMPORT_ISSUE = {
-  other: { title: '未读取到图片信息', description: '请使用 NAI 下载的原图，或在 NAI 中点击「复制」' },
+  other: { get title() { return tr('editor.import.noImageMetadataFound') }, get description() { return tr('editor.import.useTheOriginalImageDownloadedFromNai') } },
   webui: unsupportedSource('WebUI（A1111 / Forge）'),
   comfyui: unsupportedSource('ComfyUI'),
-  large: { title: '无法读取图片信息', description: '文件过大' },
+  large: { get title() { return tr('editor.import.cannotReadImageMetadata') }, get description() { return tr('editor.import.fileTooLarge') } },
 }
 
 export async function readMetaOrLarge(file: Blob): Promise<ImageMeta | 'large' | null> {
@@ -36,8 +37,8 @@ export async function readMetaOrLarge(file: Blob): Promise<ImageMeta | 'large' |
 export async function importImageFiles(files: File[]) {
   const file = files[0]
   if (!file) return
-  if (files.length > 1) toast('一次只能导入一张图片，已读取第一张')
-  if (!isImage(file)) return void toast.error('不是图片文件', { description: '支持从 NAI 生成的 PNG（以及 WebP / JPG）导入 prompt 和参数' })
+  if (files.length > 1) toast(tr('editor.import.onlyOneImageCanBeImportedAt'))
+  if (!isImage(file)) return void toast.error(tr('editor.import.notAnImageFile'), { description: tr('editor.import.importPromptsAndParametersFromNaiGenerated') })
   const meta = await readMetaOrLarge(file)
   const src = meta === 'large' ? meta : meta && metaSource(meta)
   if (src !== 'nai' || !meta || meta === 'large') {

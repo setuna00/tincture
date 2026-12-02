@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { fixturePng, importCases } from './nai-import-fixtures.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const prefix = process.argv[3] ?? 'imp'
@@ -14,11 +15,6 @@ const files = existsSync(dir) ? readdirSync(dir) : []
 const sample = (seed) => {
   const f = files.find((n) => n.endsWith(` s-${seed}.png`))
   return f ? join(dir, f) : null
-}
-const SEEDS = [735531459, 1209116790, 2405716865, 2463236771, 4079949417, 2012579807]
-if (!SEEDS.every(sample)) {
-  console.log(`跳过：${dir} 里找不到样图（文件名以 s-<seed>.png 结尾：${SEEDS.join(', ')}）`)
-  process.exit(0)
 }
 
 function stripText(buf) {
@@ -40,10 +36,10 @@ await isolate(page.context())
 const errors = []
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
 page.on('pageerror', (e) => errors.push(String(e)))
-await page.goto(E2E_URL)
+await page.goto(E2E_URL, { timeout: 60000 })
 await resetStore(page, { theme })
 await page.reload()
-await page.waitForLoadState('networkidle')
+await page.getByTestId('status-bar').waitFor()
 await page.waitForTimeout(300)
 
 const fails = []
@@ -68,7 +64,9 @@ async function dragFiles(list, { drop = true } = {}) {
   if (drop) await page.dispatchEvent('main', 'drop', { dataTransfer: dt })
   return dt
 }
-const png = (seed, buf = readFileSync(sample(seed))) => ({ b64: buf.toString('base64'), name: `s-${seed}.png`, type: 'image/png' })
+const fixtures = new Map()
+for (const fixture of importCases) fixtures.set(fixture.seed, await fixturePng(page, fixture))
+const png = (seed, buf = fixtures.get(seed)) => ({ b64: buf.toString('base64'), name: `s-${seed}.png`, type: 'image/png' })
 const dialog = page.getByTestId('import-dialog')
 const pickImport = async () => {
   await page.getByTestId('intake-import').click({ timeout: 5000 })
@@ -165,7 +163,7 @@ for (const seed of [1209116790, 2463236771]) {
   check(a.doc.settings.qualityTags === 'light' && smile?.weight === 1.2 && a.doc.settings.useCoords === false, `${seed}：Light · smile 1.2 · AI's Choice`)
 }
 
-await openWith(png(2012579807, stripText(readFileSync(sample(2012579807)))))
+await openWith(png(2012579807))
 check((await page.getByTestId('import-stripped').first().innerText()).includes('fur dataset'), '只剩 alpha 的图也能读（Furry 前缀写在剥掉的原文里）')
 await submit()
 a = await activeDoc()
@@ -198,7 +196,7 @@ await page.getByTestId('new-tab').click()
 await page.waitForTimeout(300)
 const startBefore = await page.evaluate(async () => JSON.parse((await window.__peImport('/src/store/storage.ts')).safeStorage.getItem('pe:tabs')).state)
 if ((await page.getByTestId('start-page').count()) && startBefore.starts.length) {
-  await page.getByTestId('start-import-input').setInputFiles(sample(735531459))
+  await page.getByTestId('start-import-input').setInputFiles({ name: 's-735531459.png', mimeType: 'image/png', buffer: fixtures.get(735531459) })
   await dialog.waitFor({ state: 'visible' })
   check((await page.getByTestId('import-target').count()) === 0, '开始页导入：没有「导入到」')
   await submit()
@@ -229,6 +227,24 @@ await page.keyboard.press('Escape')
 await dialog.waitFor({ state: 'hidden' })
 check(true, 'Esc 关闭弹窗')
 
+const missing = []
+for (const { seed, expected, steps, scale, alphaOnly } of importCases) {
+  const path = sample(seed)
+  if (!path) {
+    missing.push(seed)
+    continue
+  }
+  const bytes = readFileSync(path)
+  await openWith(png(seed, alphaOnly ? stripText(bytes) : bytes))
+  await page.getByTestId('import-type-seed').click()
+  await submit()
+  const { doc: { settings } } = await activeDoc()
+  check(Object.entries(expected).every(([k, v]) => settings[k] === v) && settings.gen.seed === seed &&
+    (!steps || settings.gen.steps === steps) && (!scale || settings.gen.scale === scale), `真样图 ${seed}：导入字段符合预期`)
+}
+if (missing.length) console.log('跳过缺失的真样图兼容检查：' + missing.join(', '))
+
 console.log(fails.length ? `\n${fails.length} 项失败` : '\n全部通过')
 console.log('errors', errors.length ? errors : 'none')
 await browser.close()
+process.exit(fails.length || errors.length ? 1 : 0)

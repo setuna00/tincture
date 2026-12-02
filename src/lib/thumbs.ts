@@ -16,12 +16,21 @@ export const markShown = (id: string) => void shown.add(id)
 let worker: Worker | null = null
 let broken = false
 let seq = 0
-const jobs = new Map<number, (r: { blob?: Blob; error?: string }) => void>()
+const jobs = new Map<number, (r?: { blob?: Blob; error?: string }) => void>()
+
+function workerFailed() {
+  broken = true
+  worker?.terminate()
+  worker = null
+  for (const finish of jobs.values()) finish()
+  jobs.clear()
+}
 
 function shrink(blob: Blob): Promise<Blob> {
   if (!broken && !worker) {
     try {
       worker = new ThumbWorker()
+      worker.onerror = worker.onmessageerror = workerFailed
       worker.onmessage = (e: MessageEvent<{ id: number; blob?: Blob; error?: string }>) => {
         jobs.get(e.data.id)?.(e.data)
         jobs.delete(e.data.id)
@@ -33,8 +42,16 @@ function shrink(blob: Blob): Promise<Blob> {
   if (!worker) return makeThumb(blob)
   const id = ++seq
   return new Promise((resolve, reject) => {
-    jobs.set(id, (r) => (r.blob ? resolve(r.blob) : reject(new Error(r.error))))
-    worker!.postMessage({ id, blob })
+    jobs.set(id, (r) => {
+      if (!r) resolve(makeThumb(blob))
+      else if (r.blob) resolve(r.blob)
+      else reject(new Error(r.error))
+    })
+    try {
+      worker!.postMessage({ id, blob })
+    } catch {
+      workerFailed()
+    }
   })
 }
 

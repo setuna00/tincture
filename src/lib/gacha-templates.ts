@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { artistsSourceName, DEFAULT_ARTIST_SOURCE, DEFAULT_MIN_COUNT, withContent, type ArtistWeight, type Count, type GachaCollection, type GachaPool, type GenderPick, type PoolKind, type PoolSource } from './gacha'
 import type { SectionColor } from '@/types'
 
@@ -25,33 +26,33 @@ const list = (path: string): PoolSource => ({ kind: 'list', list: 'b', path, min
 const DEFS: { id: string; name: string; pools: PoolDef[] }[] = [
   {
     id: 'tpl:char',
-    name: '角色',
-    pools: [{ id: 'tpl-char', name: '角色', color: 'fuchsia', kind: 'char', source: { kind: 'chars', minCount: 0 }, count: [1, 1], popularity: 1, genders: ['canon'] }],
+    get name() { return tr('gacha.gachaTemplates.character') },
+    pools: [{ id: 'tpl-char', get name() { return tr('gacha.gachaTemplates.character') }, color: 'fuchsia', kind: 'char', source: { kind: 'chars', minCount: 0 }, count: [1, 1], popularity: 0.75, genders: ['canon'] }],
   },
   {
     id: 'tpl:artist',
-    name: '画师',
-    pools: [{ id: 'tpl-artist', name: '画师', color: 'rose', kind: 'artist', source: DEFAULT_ARTIST_SOURCE, count: [2, 2], popularity: 0, weight: 'main' }],
+    get name() { return tr('gacha.gachaTemplates.artist') },
+    pools: [{ id: 'tpl-artist', get name() { return tr('gacha.gachaTemplates.artist') }, color: 'rose', kind: 'artist', source: DEFAULT_ARTIST_SOURCE, count: [3, 3], popularity: 0, weight: 'none' }],
   },
   {
     id: 'tpl:scene',
-    name: '场景',
+    get name() { return tr('gacha.gachaTemplates.scene') },
     pools: [
-      { id: 'tpl-scene-place', name: '地点', color: 'teal', path: '场景/地点', count: [1, 1], popularity: 0.5 },
-      { id: 'tpl-scene-time', name: '天气时间', color: 'green', path: '场景/天气时间', count: [0, 1], popularity: 0.5 },
-      { id: 'tpl-scene-light', name: '光', color: 'indigo', path: '画面/光影色彩/光', count: [1, 1], popularity: 0.5 },
-      { id: 'tpl-scene-camera', name: '构图镜头', color: 'sky', path: '画面/构图镜头', count: [0, 1], popularity: 0.5 },
+      { id: 'tpl-scene-place', get name() { return tr('gacha.gachaTemplates.location') }, color: 'teal', path: '场景/地点', count: [1, 1], popularity: 0.5 },
+      { id: 'tpl-scene-time', get name() { return tr('gacha.gachaTemplates.weatherAndTime') }, color: 'green', path: '场景/天气时间', count: [0, 1], popularity: 0.5 },
+      { id: 'tpl-scene-light', get name() { return tr('gacha.gachaTemplates.light') }, color: 'indigo', path: '画面/光影色彩/光', count: [1, 1], popularity: 0.5 },
+      { id: 'tpl-scene-camera', get name() { return tr('gacha.gachaTemplates.compositionAndCamera') }, color: 'sky', path: '画面/构图镜头', count: [0, 1], popularity: 0.5 },
     ],
   },
   {
     id: 'tpl:people',
-    name: '人物',
+    get name() { return tr('gacha.gachaTemplates.people') },
     pools: [
-      { id: 'tpl-people-outfit', name: '服装', color: 'violet', path: '外观/服装/按类型/成套服装', count: [1, 1], popularity: 0.5 },
-      { id: 'tpl-people-hair', name: '发型', color: 'pink', path: '外观/头发/发型', count: [0, 1], popularity: 0.5 },
-      { id: 'tpl-people-face', name: '表情', color: 'amber', path: '表情动作/表情', count: [1, 1], popularity: 0.5 },
-      { id: 'tpl-people-pose', name: '姿势', color: 'orange', path: '表情动作/姿势', count: [1, 1], popularity: 0.5 },
-      { id: 'tpl-people-gaze', name: '视线', color: 'lime', path: '表情动作/视线', count: [0, 1], popularity: 0.5 },
+      { id: 'tpl-people-outfit', get name() { return tr('gacha.gachaTemplates.clothing') }, color: 'violet', path: '外观/服装/按类型/成套服装', count: [1, 1], popularity: 0.5 },
+      { id: 'tpl-people-hair', get name() { return tr('gacha.gachaTemplates.hairstyle') }, color: 'pink', path: '外观/头发/发型', count: [0, 1], popularity: 0.5 },
+      { id: 'tpl-people-face', get name() { return tr('gacha.gachaTemplates.expression') }, color: 'amber', path: '表情动作/表情', count: [1, 1], popularity: 0.5 },
+      { id: 'tpl-people-pose', get name() { return tr('gacha.gachaTemplates.pose') }, color: 'orange', path: '表情动作/姿势', count: [1, 1], popularity: 0.5 },
+      { id: 'tpl-people-gaze', get name() { return tr('gacha.gachaTemplates.gaze') }, color: 'lime', path: '表情动作/视线', count: [0, 1], popularity: 0.5 },
     ],
   },
 ]
@@ -83,7 +84,7 @@ export function gachaTemplates(resolve: Resolve): GachaTemplate[] {
       })
     })
     const one = pools.length === 1 ? pools[0] : null
-    const summary = one?.kind === 'char' ? `角色库全部 · ${fmt(one.tags.length)}` : one?.kind === 'artist' ? artistsSourceName(one.source[0] as Extract<PoolSource, { kind: 'artists' }>) : pools.map((p) => p.name).join(' · ')
+    const summary = one?.kind === 'char' ? tr('gacha.gachaTemplates.allCharacters', { v0: fmt(one.tags.length) }) : one?.kind === 'artist' ? artistsSourceName(one.source[0] as Extract<PoolSource, { kind: 'artists' }>) : pools.map((p) => p.name).join(' · ')
     return { id: d.id, name: d.name, createdAt: 0, pools, summary }
   })
 }

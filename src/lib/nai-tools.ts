@@ -1,3 +1,5 @@
+import { currentLang } from '@/i18n'
+import { GEN_LIMITS } from './nai'
 // NovelAI /ai/upscale fixes model=nai-diffusion-5-curated, declared_blur_sigma=0, and scale=2; it returns a ZIP.
 import {
   auth,
@@ -15,7 +17,7 @@ import {
   type GenerateBody,
   type NaiAccount,
 } from './nai-api'
-import { modelInfo } from './nai-models'
+import { isV5FullMedium, modelInfo } from './nai-models'
 import { activeRefs, refCost, refCostTotal, type RefCost } from './nai-refs'
 import { effectiveSettings } from './nai-write'
 import { readZip } from './zip'
@@ -30,7 +32,7 @@ export type GenLabel = 'upscale' | 'enhanced' | 'variations' | 'bg-removal' | 'd
 
 export const DIRECTOR_TOOLS: DirectorTool[] = ['bg-removal', 'lineart', 'sketch', 'colorize', 'emotion', 'declutter']
 
-const MAX_SIZE = 3_145_728
+const MAX_SIZE = GEN_LIMITS.maxPixels
 const OPUS_SIZE = 1_048_576
 const MAX_ENHANCE_AREA = 2_516_582.4
 const SIZE_STEP = 64
@@ -90,7 +92,7 @@ const UPSCALE_PRICES: [number, number][] = [
   [1_048_576, 1],
   [1_747_627, 2],
   [2_446_678, 3],
-  [3_145_728, 4],
+  [MAX_SIZE, 4],
 ]
 /** Match NovelAI checkUpscalePrice's pixel table; images above 1536x2048 cannot be upscaled. */
 export function upscalePrice(w: number, h: number): number {
@@ -99,10 +101,7 @@ export function upscalePrice(w: number, h: number): number {
 }
 
 const isV5 = (doc: Doc) => modelInfo(effectiveSettings(doc.settings).model).group === 'new'
-const isMedium = (doc: Doc) => {
-  const s = effectiveSettings(doc.settings)
-  return s.model === 'v5-full' && s.effort === 'medium'
-}
+const isMedium = (doc: Doc) => isV5FullMedium(effectiveSettings(doc.settings))
 
 export const actionRefSettings = (doc: Doc): DocSettings => {
   const s = effectiveSettings(doc.settings)
@@ -249,7 +248,17 @@ export const EMOTIONS = [
   ['playful', '俏皮'],
 ] as const
 export type Emotion = (typeof EMOTIONS)[number][0]
-export const DEFRY_LABELS = ['正常', '稍弱', '弱', '更弱', '很弱', '最弱']
+const DEFRY_LABELS = ['正常', '稍弱', '弱', '更弱', '很弱', '最弱']
+// Original labels from NovelAI's English frontend resources.
+const EMOTION_NAMES: Record<Emotion, string> = {
+  neutral: 'Neutral', happy: 'Happy', sad: 'Sad', angry: 'Angry', scared: 'Scared', surprised: 'Surprised',
+  tired: 'Tired', excited: 'Excited', nervous: 'Nervous', thinking: 'Thinking', confused: 'Confused', shy: 'Shy',
+  disgusted: 'Disgusted', smug: 'Smug', bored: 'Bored', laughing: 'Laughing', irritated: 'Irritated', aroused: 'Aroused',
+  embarrassed: 'Embarrassed', worried: 'Worried', love: 'Love', determined: 'Determined', hurt: 'Hurt', playful: 'Playful',
+}
+const DEFRY_NAMES = ['Normal', 'Slightly Weak', 'Weak', 'Even Weaker', 'Very Weak', 'Weakest']
+export const emotions = () => EMOTIONS.map(([id, zh]) => [id, currentLang() === 'en' ? EMOTION_NAMES[id] : zh] as const)
+export const defryLabel = (value: number) => (currentLang() === 'en' ? DEFRY_NAMES : DEFRY_LABELS)[value]
 
 async function zipRequest(url: string, token: string, body: object, image: Blob): Promise<Blob[]> {
   const ctl = new AbortController()
@@ -261,7 +270,7 @@ async function zipRequest(url: string, token: string, body: object, image: Blob)
   try {
     const res = await fetch(url, { method: 'POST', mode: 'cors', cache: 'no-store', headers: auth(token), body: requestForm(body, { image }), signal: ctl.signal })
     if (!res.ok) throw await errorOf(res)
-    const entries = await readZip(await res.arrayBuffer()).catch((e: Error) => {
+    const entries = await readZip(await res.arrayBuffer(), { strict: false }).catch((e: Error) => {
       throw new NaiError('server', e.message)
     })
     const files = entries.filter((f) => f.name.startsWith('image') && f.name.endsWith('.png')).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))

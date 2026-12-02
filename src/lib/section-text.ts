@@ -8,7 +8,7 @@ export function sectionText(chips: Chip[]): string {
   return chips.some((c) => c.type === 'textrender' && !c.disabled && c.text.trim()) ? s : `${s}, `
 }
 
-const chipKey = (c: Pick<Chip, 'text' | 'type' | 'interaction'>) => chipLiteral(c).toLowerCase()
+export const chipKey = (c: Pick<Chip, 'text' | 'type' | 'interaction'>) => chipLiteral(c).toLowerCase()
 
 /** Disabled chips are absent from editable text; preserve them when reconciling edits so hidden content is not lost. */
 export const applySectionText = (old: Chip[], text: string): Chip[] => applyParsedChips(old, parsePrompt(text))
@@ -39,12 +39,10 @@ export function applyParsedChips(old: Chip[], parsed: ParsedChip[]): Chip[] {
   return out
 }
 
-export function sameChips(a: Chip[], b: Chip[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((c, i) => {
-      const d = b[i]
-      return c.id === d.id && c.text === d.text && c.type === d.type && c.weight === d.weight && c.disabled === d.disabled && c.interaction === d.interaction
-    })
-  )
+export function sameChipWithId(a: Chip, b: Chip): boolean {
+  return a.id === b.id && a.text === b.text && a.type === b.type && a.weight === b.weight && a.disabled === b.disabled && a.interaction === b.interaction
+}
+
+export function sameChipsWithIds(a: Chip[], b: Chip[]): boolean {
+  return a === b || (a.length === b.length && a.every((chip, i) => sameChipWithId(chip, b[i])))
 }

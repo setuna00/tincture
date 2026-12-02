@@ -1,9 +1,12 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useState } from 'react'
-import { Add01Icon, Album02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, CloudOffIcon, FolderAddIcon, ImageNotFound01Icon, StarIcon } from '@hugeicons/core-free-icons'
+import { Add01Icon, Album02Icon, CloudOffIcon, FolderAddIcon, ImageNotFound01Icon, StarIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
+import { LightboxShell } from '@/components/lightbox-shell'
 import { Button } from '@/components/ui/button'
 import { ContextMenuCheckboxItem, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -42,14 +45,15 @@ export function FadeImg({
   onLoad?: () => void
   onError?: () => void
 }) {
+  useTranslation()
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
   const [failed, setFailed] = useState<string | null>(null)
   if (failed === src && fallback !== 'none')
     return (
-      <Tip label="无法加载图片">
+      <Tip label={tr('artists.artistMedia.cannotLoadImage')}>
         <span className={`fade-img-fail ${className}`} data-testid="img-fail">
           <Icon icon={ImageNotFound01Icon} size={fallback === 'text' ? 22 : 16} />
-          {fallback === 'text' && <span>无法加载图片</span>}
+          {fallback === 'text' && <span>{tr('artists.artistMedia.cannotLoadImage')}</span>}
         </span>
       </Tip>
     )
@@ -89,6 +93,7 @@ export function ArtistMedia({
   onOpen?: (i: number) => void
   className?: string
 }) {
+  useTranslation()
   const [down, setDown] = useState<number[]>([])
   const spares = useLocalSpares(pool ?? [], posts, down.length > 0)
   let k = 0
@@ -102,7 +107,7 @@ export function ArtistMedia({
           const img = <CardImg key={p.id} p={p} name={name} w={w} h={h} onDown={onDown} />
           if (!onOpen) return img
           return (
-            <button key={p.id} type="button" className="block cursor-zoom-in overflow-hidden transition-opacity duration-(--dur-fast) hover:opacity-85" onClick={() => onOpen(i)} aria-label={`放大第 ${i + 1} 张`} data-testid="artist-media-open">
+            <button key={p.id} type="button" className="block cursor-zoom-in overflow-hidden transition-opacity duration-(--dur-fast) hover:opacity-85" onClick={() => onOpen(i)} aria-label={tr('artists.artistMedia.enlargeImage', { v0: i + 1 })} data-testid="artist-media-open">
               {img}
             </button>
           )
@@ -112,7 +117,7 @@ export function ArtistMedia({
   if (loading) return <div className={`artist-media bg-surface-2 ${className}`} data-count={1} data-loading="" data-testid="artist-media" />
   if (failed)
     return (
-      <Tip label="无法连接 Danbooru">
+      <Tip label={tr('artists.artistMedia.cannotConnectToDanbooru')}>
         <div className={`artist-media ${className}`} data-count={1} data-failed="" data-testid="artist-media">
           <span className="fade-img-fail">
             <Icon icon={CloudOffIcon} size={18} />
@@ -128,6 +133,7 @@ export function ArtistMedia({
 }
 
 function CardImg({ p, name, w, h, onDown }: { p: DanbooruPost; name: string; w: number; h: number; onDown: (id: number) => void }) {
+  useTranslation()
   const shown = shownWidth(p, w, h, 'cover')
   const tier = cardTier(p, shown, window.devicePixelRatio || 1)
   const md5 = postMd5(p)
@@ -158,6 +164,7 @@ function CardImg({ p, name, w, h, onDown }: { p: DanbooruPost; name: string; w: 
 }
 
 export function GalleryImg({ p, name }: { p: DanbooruPost; name: string }) {
+  useTranslation()
   const md5 = postMd5(p)
   const ready = useLocalImages(md5 ? [imageId(md5, 720), imageId(md5, 360)] : [])
   const [cdnFailed, setCdnFailed] = useState(false)
@@ -180,79 +187,71 @@ export function GalleryImg({ p, name }: { p: DanbooruPost; name: string }) {
   return <FadeImg src={p.large} {...gallerySrc(p)} alt="" className={cls} fallback="text" onError={() => setCdnFailed(true)} />
 }
 
+function LightboxImages({ p }: { p: DanbooruPost }) {
+  const md5 = postMd5(p)
+  const ready = useLocalImages(md5 ? [imageId(md5, 720), imageId(md5, 360)] : [])
+  // The underlay prefers the local copy; the sharp layer stays on the CDN and falls back to it only when the CDN fails.
+  const local = ready && md5 ? pickLocal(md5, [720, 360])?.url : undefined
+  const [cdnFailed, setCdnFailed] = useState(false)
+  const offline = cdnFailed && !!local
+  const frameW = Math.round(Math.min(window.innerWidth * 0.88, window.innerHeight * 0.88 * (p.w / p.h), p.w))
+  const cls = 'absolute inset-0 h-full w-full object-contain'
+  if (!ready) return null
+  return (
+    <>
+      <img src={local ?? p.large} {...(local ? {} : gallerySrc(p))} alt="" className={cls} draggable={false} onError={() => setCdnFailed(true)} />
+      <FadeImg
+        src={offline ? local : (p.sample ?? p.large)}
+        srcSet={offline ? undefined : postSrcSet(p, { large: true, sample: true, orig: true })}
+        sizes={`${frameW}px`}
+        alt=""
+        className={cls}
+        fallback="none"
+        onError={() => setCdnFailed(true)}
+      />
+    </>
+  )
+}
+
 export function Lightbox({ name, posts, start, onClose }: { name: string; posts: DanbooruPost[]; start: number; onClose: (i: number) => void }) {
+  useTranslation()
   const [i, setI] = useState(start)
   const n = posts.length
   const p = posts[i]
   const step = (d: number) => setI((x) => (x + d + n) % n)
-  const frameW = Math.round(Math.min(window.innerWidth * 0.88, window.innerHeight * 0.88 * (p.w / p.h), p.w))
-  useEffect(() => {
-    document.documentElement.dataset.dim = ''
-    return () => void delete document.documentElement.dataset.dim
-  }, [])
+  const close = () => onClose(i)
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose(i)}>
-      <DialogContent
-        showCloseButton={false}
-        overlayClassName="bg-black/80 supports-backdrop-filter:backdrop-blur-xs"
-        className="inset-0 top-0 left-0 grid h-dvh w-screen max-w-none translate-x-0 translate-y-0 place-items-center rounded-none bg-transparent p-0 ring-0 duration-200 sm:max-w-none"
-        onClick={(e) => e.target === e.currentTarget && onClose(i)}
-        onEscapeKeyDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') step(-1)
-          else if (e.key === 'ArrowRight') step(1)
-        }}
-        data-testid="artist-lightbox"
+    <Dialog open onOpenChange={(o) => !o && close()}>
+      <LightboxShell
+        testId="artist-lightbox"
+        title={tr('artists.artistMedia.artistPosts', { name })}
+        description={tr('artists.artistMedia.leftRightBrowseImagesEscClose')}
+        closeLabel={tr('artists.artistMedia.close')}
+        className="grid place-items-center"
+        onClick={(e) => e.target === e.currentTarget && close()}
+        onClose={close}
+        onStep={n > 1 ? step : undefined}
+        counter={
+          <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded bg-black/60 px-2 py-0.5 text-[12px] text-white tabular-nums" data-testid="lightbox-counter">
+            {i + 1} / {n}
+          </span>
+        }
       >
-        <DialogTitle className="sr-only">{name} 的作品</DialogTitle>
-        <DialogDescription className="sr-only">左右方向键翻页，Esc 关闭</DialogDescription>
         <div
           key={p.id}
           className="relative overflow-hidden rounded-md"
           style={{ aspectRatio: `${p.w} / ${p.h}`, width: `min(88vw, calc(88dvh * ${p.w / p.h}), ${p.w}px)` }}
           data-testid="lightbox-frame"
         >
-          <img src={p.large} {...gallerySrc(p)} alt="" className="absolute inset-0 h-full w-full object-contain" draggable={false} />
-          <FadeImg src={p.sample ?? p.large} srcSet={postSrcSet(p, { large: true, sample: true, orig: true })} sizes={`${frameW}px`} alt="" className="absolute inset-0 h-full w-full object-contain" fallback="none" />
+          <LightboxImages p={p} />
         </div>
-        {n > 1 && (
-          <>
-            <LightboxButton side="left" onClick={() => step(-1)} />
-            <LightboxButton side="right" onClick={() => step(1)} />
-          </>
-        )}
-        <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded bg-black/60 px-2 py-0.5 text-[12px] text-white tabular-nums" data-testid="lightbox-counter">
-          {i + 1} / {n}
-        </span>
-        <button
-          type="button"
-          className="absolute top-[calc(1rem+var(--wco-h))] right-4 grid size-9 place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/70"
-          onClick={() => onClose(i)}
-          aria-label="关闭"
-          data-testid="lightbox-close"
-        >
-          <Icon icon={Cancel01Icon} size={16} />
-        </button>
-      </DialogContent>
+      </LightboxShell>
     </Dialog>
   )
 }
 
-export function LightboxButton({ side, onClick }: { side: 'left' | 'right'; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className={`absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/70 ${side === 'left' ? 'left-4' : 'right-4'}`}
-      onClick={onClick}
-      aria-label={side === 'left' ? '上一张' : '下一张'}
-      data-testid={side === 'left' ? 'lightbox-prev' : 'lightbox-next'}
-    >
-      <Icon icon={side === 'left' ? ArrowLeft01Icon : ArrowRight01Icon} size={18} />
-    </button>
-  )
-}
-
 export function CollectionIcon({ id, size }: { id: string; size?: number }) {
+  useTranslation()
   return <Icon icon={id === FAV_COLLECTION ? StarIcon : Album02Icon} size={size} />
 }
 
@@ -269,6 +268,7 @@ export function CollectionChecklist({
   NewItem: typeof ContextMenuItem | typeof DropdownMenuItem
   onNew: () => void
 }) {
+  useTranslation()
   const collections = useLibrary((s) => s.artistCollections)
   return (
     <>
@@ -284,19 +284,20 @@ export function CollectionChecklist({
           data-testid="collection-check"
         >
           <CollectionIcon id={c.id} />
-          <span className="truncate">{c.title}</span>
+          <span className="truncate">{c.id === FAV_COLLECTION ? tr('artists.artistMedia.favorites') : c.title}</span>
         </Item>
       ))}
       <Separator />
       <NewItem onSelect={onNew} className="text-[13px]" data-testid="collection-check-new">
         <Icon size={14} icon={Add01Icon} />
-        新建合集
+        {tr('artists.artistMedia.newCollection')}
       </NewItem>
     </>
   )
 }
 
 export function FavButton({ name, testId, hotkey }: { name: string; testId: string; hotkey?: string }) {
+  useTranslation()
   const on = useLibrary((s) => isFavArtist(s, name))
   return (
     <Tooltip>
@@ -306,7 +307,7 @@ export function FavButton({ name, testId, hotkey }: { name: string; testId: stri
           size="icon"
           className={`size-7 ${on ? 'fav-on hover:text-(--fav)' : 'text-ink-2'}`}
           onClick={() => useLibrary.getState().toggleInCollection(FAV_COLLECTION, name)}
-          aria-label={on ? `取消收藏 ${name}` : `收藏 ${name}`}
+          aria-label={on ? tr('artists.artistMedia.removeFromFavorites', { v0: name }) : tr('artists.artistMedia.favorite', { v0: name })}
           aria-pressed={on}
           data-testid={testId}
         >
@@ -314,7 +315,7 @@ export function FavButton({ name, testId, hotkey }: { name: string; testId: stri
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {on ? '取消收藏' : '收藏'}
+        {on ? tr('artists.artistMedia.removeFromFavorites2') : tr('artists.artistMedia.favorites')}
         {hotkey && `（${hotkey}）`}
       </TooltipContent>
     </Tooltip>
@@ -322,21 +323,22 @@ export function FavButton({ name, testId, hotkey }: { name: string; testId: stri
 }
 
 export function CollectionsButton({ name, testId, onNewCollection }: { name: string; testId: string; onNewCollection: () => void }) {
+  useTranslation()
   const menu = useAfterMenu()
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon" className="size-7 text-ink-2" aria-label="加入合集" data-testid={testId}>
+            <Button variant="outline" size="icon" className="size-7 text-ink-2" aria-label={tr('artists.artistMedia.addToCollection')} data-testid={testId}>
               <Icon icon={FolderAddIcon} size={16} />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>加入合集</TooltipContent>
+        <TooltipContent>{tr('artists.artistMedia.addToCollection')}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-44" onCloseAutoFocus={menu.onCloseAutoFocus} onEscapeKeyDown={(e) => e.stopPropagation()}>
-        <DropdownMenuLabel className="text-ink-3">加入合集</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-ink-3">{tr('artists.artistMedia.addToCollection')}</DropdownMenuLabel>
         <CollectionChecklist name={name} Item={DropdownMenuCheckboxItem} Separator={DropdownMenuSeparator} NewItem={DropdownMenuItem} onNew={() => menu.later(onNewCollection)} />
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,3 +1,6 @@
+import { cn } from 'cn'
+import { useTranslation } from 'react-i18next'
+import { currentLang, t as tr } from '@/i18n'
 // Effort Medium locks effective parameters; update saved values separately so switching back to High restores them.
 import { characterLabel } from '@/lib/character-label'
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
@@ -18,7 +21,7 @@ import { fillDocDefaults } from '@/lib/doc-defaults'
 import { GEN_LIMITS, V5_SIZES, characterPrompt, fitSize, sizeShape } from '@/lib/nai'
 import { maxSamplesForSize } from '@/lib/nai-api'
 import { SAMPLER_NAMES } from '@/lib/nai-image'
-import { MODELS, SAMPLERS, canPosition, defaultGen, defaultNoise, effectiveNoise, modelInfo, noiseOptions, qualityOptions, snapCenter, switchModel, ucOptions } from '@/lib/nai-models'
+import { MODELS, SAMPLERS, canPosition, defaultGen, defaultNoise, effectiveNoise, isV5FullMedium, modelInfo, noiseOptions, qualityOptions, snapCenter, switchModel, ucOptions } from '@/lib/nai-models'
 import { MEDIUM_FIXED, effectiveSettings } from '@/lib/nai-write'
 import { useActions, useDoc } from '@/store/context'
 import { useDocId, useSelectedImage } from '@/store/gen'
@@ -112,32 +115,35 @@ function Card({ title, sub, action, children, testId }: { title: string; sub?: s
   )
 }
 
-const HINTS: Record<string, string> = {
-  模型: '生成所用的模型；各模型的参数分别保存',
-  Effort: 'Medium 花费的 Anlas 和 Opus 额度更少，部分参数不可调',
-  模式: 'Anime：动漫风格；Furry：兽人及其他非人类角色',
-  质量: '生成时在正面 prompt 末尾添加一组质量 tag',
-  'UC 预设': '生成时在负面 prompt 开头添加一组预设内容',
-  透明背景: '生成时在正面 prompt 中添加 transparent background',
-  NSFW: '在正面 prompt 最前面添加 nsfw，复制时包含',
-  尺寸: '宽 × 高，按 64 取整；Opus 订阅下超过 1024 × 1024 像素需花费 Anlas',
-  张数: '一次生成的张数；Opus 订阅下多于 1 张需花费 Anlas',
-  步数: '去噪的步数，步数越多细节越多、耗时越长；Opus 订阅下超过 28 步需花费 Anlas',
-  引导: '图像贴合 prompt 的程度，值越高越贴合',
-  'Variety+': '形体成形后才启用引导，提高多样性和饱和度，可能降低与 prompt 的相关性',
-  Rescale: '减轻引导过高造成的过饱和',
-  采样: '去噪所用的算法，画风和所需步数各不相同',
-  噪声调度: '各步去噪力度的分配方式',
-  'Legacy UC': '旧版的负面 prompt 处理方式，NAI 标注为不推荐',
-  Seed: '参数相同时，同一个 Seed 生成同一张图；留空为随机',
-  位置: "AI's Choice：由 AI 决定角色位置；Custom：手动指定每个角色的位置",
-}
+const hints = (): Record<string, string> => ({
+  [tr('common.model')]: tr('parameters.modelHint'),
+  'Effort': tr('parameters.effortHint'),
+  [tr('parameters.mode')]: tr('parameters.modeHint'),
+  [tr('parameters.quality')]: tr('parameters.qualityHint'),
+  [tr('parameters.ucPreset')]: tr('parameters.ucHint'),
+  [tr('parameters.transparentBackground')]: tr('parameters.transparentHint'),
+  'NSFW': tr('parameters.nsfwHint'),
+  [tr('parameters.size')]: tr('parameters.sizeHint'),
+  [tr('parameters.imageCount')]: tr('parameters.countHint'),
+  [tr('parameters.steps')]: tr('parameters.stepsHint'),
+  [tr('parameters.guidance')]: tr('parameters.guidanceHint'),
+  'Variety+': tr('parameters.varietyHint'),
+  [tr('parameters.rescale')]: tr('parameters.rescaleHint'),
+  [tr('parameters.sampler')]: tr('parameters.samplerHint'),
+  [tr('parameters.noiseSchedule')]: tr('parameters.noiseHint'),
+  'Legacy UC': tr('parameters.legacyHint'),
+  'Seed': tr('parameters.seedHint'),
+  [tr('parameters.position')]: tr('parameters.positionHint'),
+})
 
 function Row({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+  const { i18n } = useTranslation()
+  const hint = hints()[label]
   return (
     <div className="flex min-h-[30px] min-w-0 items-center gap-2 text-[12px]" data-testid={testId}>
-      <Tip label={HINTS[label]}>
-        <span className="w-[58px] shrink-0 cursor-default text-ink-2" data-hint={HINTS[label] ? '' : undefined}>
+      <Tip label={hint}>
+        {/* English NAI labels (Prompt Guidance, Quality Tags) need a wider label column than Chinese. */}
+        <span className={cn('shrink-0 cursor-default text-ink-2', i18n.language === 'en' ? 'w-[96px]' : 'w-[58px]')} data-hint={hint ? '' : undefined}>
           {label}
         </span>
       </Tip>
@@ -164,20 +170,21 @@ const TRIGGER = 'h-7 w-full min-w-0 text-[12px]'
 const settingsOf = (s: { doc: Doc }) => s.doc.settings
 
 const MODEL_GROUPS = [
-  { group: 'new', label: '新模型' },
-  { group: 'legacy', label: '旧模型' },
+  { group: 'new', get label() { return tr('parameters.newModels') } },
+  { group: 'legacy', get label() { return tr('parameters.legacyModels') } },
 ] as const
 
 function ModelCard() {
+  useTranslation()
   const { s, update } = useTarget()
   const full = s.model === 'v5-full'
-  const medium = full && s.effort === 'medium'
+  const medium = isV5FullMedium(s)
   const nsfwOn = usePrefs((p) => p.nsfw !== 'off')
   return (
-    <Card title="模型" testId="settings-model">
-      <Row label="模型">
+    <Card title={tr('common.model')} testId="settings-model">
+      <Row label={tr('common.model')}>
         <Select value={s.model} onValueChange={(v) => update({ model: v as ModelId })}>
-          <SelectTrigger size="sm" className={TRIGGER} aria-label="模型" data-testid="set-model">
+          <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('common.model')} data-testid="set-model">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -198,18 +205,16 @@ function ModelCard() {
       </Row>
       {/* NovelAI supports Effort only for Full models; disable it for Curated. */}
       <Row label="Effort">
-        <Tip label={full ? undefined : '仅 V5 Full 支持 Effort'}>
+        <Tip label={full ? undefined : tr('parameters.effortV5Only')}>
           <span>
             <Seg value={full ? s.effort : 'high'} onChange={(v) => update({ effort: v })} options={{ high: 'High', medium: 'Medium' }} disabled={!full} testId="set-effort" />
           </span>
         </Tip>
       </Row>
       {medium && (
-        <p className="mb-1 ml-[66px] text-[11px] leading-relaxed text-ink-2" data-testid="medium-hint">
-          Medium：步数固定为 {MEDIUM_FIXED.steps} · Euler Ancestral · UC 预设 Heavy · 无 Rescale；自定义 UC 和角色 UC 不生效
-        </p>
+        <p className="mb-1 ml-[66px] text-[11px] leading-relaxed text-ink-2" data-testid="medium-hint">{tr('parameters.mediumHint', { v0: MEDIUM_FIXED.steps })}</p>
       )}
-      <Row label="模式">
+      <Row label={tr('parameters.mode')}>
         <Seg value={s.mode} onChange={(v) => update({ mode: v })} options={{ anime: 'Anime', furry: 'Furry' }} testId="set-mode" />
       </Row>
       <Reveal open={nsfwOn} testId="doc-nsfw-row">
@@ -222,14 +227,15 @@ function ModelCard() {
 }
 
 function PresetCard() {
+  useTranslation()
   const { s, update } = useTarget()
   const eff = effectiveSettings(s)
-  const medium = eff.effort === 'medium'
+  const medium = isV5FullMedium(eff)
   return (
-    <Card title="Prompt 预设" sub="生成时由 NAI 添加至 prompt" testId="settings-preset">
-      <Row label="质量">
+    <Card title={tr('parameters.promptPresets')} sub={tr('parameters.presetHint')} testId="settings-preset">
+      <Row label={tr('parameters.quality')}>
         <Select value={eff.qualityTags} onValueChange={(v) => update({ qualityTags: v as QualityPreset })}>
-          <SelectTrigger size="sm" className={TRIGGER} aria-label="质量标签" data-testid="quality-preset">
+          <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('parameters.qualityTags')} data-testid="quality-preset">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -241,9 +247,9 @@ function PresetCard() {
           </SelectContent>
         </Select>
       </Row>
-      <Row label="UC 预设">
+      <Row label={tr('parameters.ucPreset')}>
         <Select value={eff.ucPreset} onValueChange={(v) => update({ ucPreset: v as UcPreset })} disabled={medium}>
-          <SelectTrigger size="sm" className={TRIGGER} aria-label="UC 预设" data-testid="uc-preset">
+          <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('parameters.ucPreset')} data-testid="uc-preset">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -257,8 +263,8 @@ function PresetCard() {
       </Row>
       {/* NovelAI supports transparency only in V5. */}
       <Reveal open={modelInfo(s.model).transparency} testId="transparent-row">
-        <Row label="透明背景">
-          <Switch checked={eff.transparent} onCheckedChange={(v) => update({ transparent: v })} aria-label="透明背景" data-testid="set-transparent" />
+        <Row label={tr('parameters.transparentBackground')}>
+          <Switch checked={eff.transparent} onCheckedChange={(v) => update({ transparent: v })} aria-label={tr('parameters.transparentBackground')} data-testid="set-transparent" />
         </Row>
       </Reveal>
     </Card>
@@ -272,13 +278,14 @@ const sizeKey = (w: number, h: number) => `${w}x${h}`
 const PRESET_OF = new Map(V5_SIZES.flatMap(({ group, sizes }) => sizes.map(([w, h]) => [sizeKey(w, h), group] as const)))
 type Shape = 'Landscape' | 'Portrait' | 'Square'
 const SHAPES: { k: Shape; label: string; icon: typeof SquareIcon }[] = [
-  { k: 'Landscape', label: '横图', icon: RectangleHorizontalIcon },
-  { k: 'Portrait', label: '竖图', icon: RectangleVerticalIcon },
-  { k: 'Square', label: '方图', icon: SquareIcon },
+  { k: 'Landscape', get label() { return tr('parameters.landscape') }, icon: RectangleHorizontalIcon },
+  { k: 'Portrait', get label() { return tr('parameters.portrait') }, icon: RectangleVerticalIcon },
+  { k: 'Square', get label() { return tr('parameters.square') }, icon: SquareIcon },
 ]
 const sizesOf = (group: string) => V5_SIZES.find((x) => x.group === group)?.sizes ?? []
 
 function SizeRows({ width, height, onChange }: { width: number; height: number; onChange: (w: number, h: number) => void }) {
+  useTranslation()
   const group = PRESET_OF.get(sizeKey(width, height))
   const shape = sizeShape(width, height) as Shape
   const last = useRef<{ long: number; short: number } | null>(null)
@@ -307,7 +314,7 @@ function SizeRows({ width, height, onChange }: { width: number; height: number; 
   return (
     <>
       {/* NovelAI dimensions use multiples of 64; changing one side must also respect the total pixel limit. */}
-      <Row label="尺寸">
+      <Row label={tr('parameters.size')}>
         <NumField
           value={width}
           onCommit={(v) => {
@@ -316,7 +323,7 @@ function SizeRows({ width, height, onChange }: { width: number; height: number; 
             onChange(w, h)
           }}
           step={GEN_LIMITS.sizeStep}
-          label="宽"
+          label={tr('parameters.width')}
           testId="set-width"
         />
         <span className="text-ink-3">×</span>
@@ -328,19 +335,19 @@ function SizeRows({ width, height, onChange }: { width: number; height: number; 
             onChange(w, h)
           }}
           step={GEN_LIMITS.sizeStep}
-          label="高"
+          label={tr('parameters.height')}
           testId="set-height"
         />
-        <Tip label="宽高对调">
-          <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={() => onChange(height, width)} disabled={width === height} aria-label="宽高对调" data-testid="set-swap">
+        <Tip label={tr('parameters.swapDimensions')}>
+          <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={() => onChange(height, width)} disabled={width === height} aria-label={tr('parameters.swapDimensions')} data-testid="set-swap">
             <Icon icon={ArrowLeftRightIcon} size={16} />
           </Button>
         </Tip>
       </Row>
       <Row label="">
         <Select value={group ?? ''} onValueChange={pickGroup}>
-          <SelectTrigger size="sm" className={TRIGGER} aria-label="尺寸档位" data-testid="set-size">
-            <SelectValue placeholder="自定义" />
+          <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('parameters.sizePreset')} data-testid="set-size">
+            <SelectValue placeholder={tr('parameters.custom')} />
           </SelectTrigger>
           <SelectContent>
             {V5_SIZES.map(({ group: g }) => (
@@ -355,7 +362,7 @@ function SizeRows({ width, height, onChange }: { width: number; height: number; 
             {SHAPES.map(({ k, label, icon }) => {
               const off = !!group && !sizesOf(group).some(([w, h]) => sizeShape(w, h) === k)
               return (
-                <Tip key={k} label={off ? `${group} 无${label}` : label}>
+                <Tip key={k} label={off ? tr('parameters.shapeUnavailable', { v0: group, v1: label }) : label}>
                   <span className="inline-flex">
                     <TabsTrigger value={k} disabled={off} className="h-6 rounded-[4px] px-2" aria-label={label} data-testid={`set-shape-${k}`}>
                       <Icon icon={icon} size={14} />
@@ -377,12 +384,13 @@ const aiDefaults = (m: ModelId): Partial<GenParams> => {
 }
 
 function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean }) {
+  useTranslation()
   const { s, updateGen } = useTarget()
   const connected = useConnected()
   const extra = gen && connected
   const eff = effectiveSettings(s)
   const g = eff.gen
-  const medium = eff.effort === 'medium'
+  const medium = isV5FullMedium(eff)
   const info = modelInfo(s.model)
   const samplers = [...SAMPLERS.recommended, ...SAMPLERS.other]
   const { steps, scale, cfgRescale } = GEN_LIMITS
@@ -392,21 +400,21 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex">
-          <Button variant="ghost" size="icon-sm" className="text-ink-2" disabled={isDefault} onClick={() => updateGen(defaults)} aria-label="重置为模型默认" data-testid="gen-reset">
+          <Button variant="ghost" size="icon-sm" className="text-ink-2" disabled={isDefault} onClick={() => updateGen(defaults)} aria-label={tr('parameters.resetModelDefaults')} data-testid="gen-reset">
             <Icon icon={UndoIcon} size={16} />
           </Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent>重置为模型默认（{info.noiseSchedule ? '步数、引导、Seed、采样、Rescale、噪声调度、Variety+' : '步数、引导、Seed、采样、Rescale'}）</TooltipContent>
+      <TooltipContent>{tr('parameters.resetModelDefaultsHint', { v0: info.noiseSchedule ? tr('parameters.resetParametersWithNoise') : tr('parameters.resetParameters') })}</TooltipContent>
     </Tooltip>
   )
   return (
-    <Card title="图像" action={reset} testId="settings-image">
+    <Card title={tr('parameters.image')} action={reset} testId="settings-image">
       <SizeRows width={g.width} height={g.height} onChange={(w, h) => updateGen({ width: w, height: h })} />
       {extra && <CountRow />}
-      <SliderRow label="步数" value={g.steps} {...steps} disabled={medium} round={(v) => Math.round(v)} onChange={(v, key) => updateGen({ steps: v }, key)} testId="set-steps" />
+      <SliderRow label={tr('parameters.steps')} value={g.steps} {...steps} disabled={medium} round={(v) => Math.round(v)} onChange={(v, key) => updateGen({ steps: v }, key)} testId="set-steps" />
       {/* NovelAI allows guidance above the slider maximum through numeric input (uncapMax). */}
-      <SliderRow label="引导" value={g.scale} {...scale} uncapMax round={(v) => Math.round(v * 10) / 10} onChange={(v, key) => updateGen({ scale: v }, key)} testId="set-scale" />
+      <SliderRow label={tr('parameters.guidance')} value={g.scale} {...scale} uncapMax round={(v) => Math.round(v * 10) / 10} onChange={(v, key) => updateGen({ scale: v }, key)} testId="set-scale" />
       <ScaleWarning scale={g.scale} model={s.model} onReset={() => updateGen({ scale: defaultGen(s.model).scale })} />
       {/* NovelAI exposes Variety+ (cfgDelay) only for V4.x. */}
       <Reveal open={info.varietySigma !== null} testId="variety-row">
@@ -414,15 +422,15 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
           <Switch checked={!!g.varietyPlus} onCheckedChange={(v) => updateGen({ varietyPlus: v })} aria-label="Variety+" data-testid="set-variety" />
         </Row>
       </Reveal>
-      <SliderRow label="Rescale" value={g.cfgRescale} {...cfgRescale} disabled={medium} round={(v) => Math.round(v * 50) / 50} onChange={(v, key) => updateGen({ cfgRescale: v }, key)} testId="set-rescale" />
-      <Row label="采样">
+      <SliderRow label={tr('parameters.rescale')} value={g.cfgRescale} {...cfgRescale} disabled={medium} round={(v) => Math.round(v * 50) / 50} onChange={(v, key) => updateGen({ cfgRescale: v }, key)} testId="set-rescale" />
+      <Row label={tr('parameters.sampler')}>
         <Select value={g.sampler} onValueChange={(v) => updateGen({ sampler: v })} disabled={medium}>
-          <SelectTrigger size="sm" className={TRIGGER} aria-label="采样" data-testid="set-sampler">
+          <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('parameters.sampler')} data-testid="set-sampler">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              <SelectLabel>推荐</SelectLabel>
+              <SelectLabel>{tr('parameters.recommended')}</SelectLabel>
               {SAMPLERS.recommended.map((k) => (
                 <SelectItem key={k} value={k}>
                   {SAMPLER_NAMES[k]}
@@ -430,7 +438,7 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
               ))}
             </SelectGroup>
             <SelectGroup>
-              <SelectLabel>其他</SelectLabel>
+              <SelectLabel>{tr('parameters.other')}</SelectLabel>
               {SAMPLERS.other.map((k) => (
                 <SelectItem key={k} value={k}>
                   {SAMPLER_NAMES[k]}
@@ -443,16 +451,16 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
       </Row>
       {/* NovelAI exposes noise schedules only for V4.x; supported values and defaults depend on the sampler. */}
       <Reveal open={info.noiseSchedule && noiseOptions(s.model, g.sampler).length > 0} testId="noise-row">
-        <Row label="噪声调度">
+        <Row label={tr('parameters.noiseSchedule')}>
           <Select value={effectiveNoise(s.model, g)} onValueChange={(v) => updateGen({ noiseSchedule: v as NoiseSchedule })}>
-            <SelectTrigger size="sm" className={TRIGGER} aria-label="噪声调度" data-testid="set-noise">
+            <SelectTrigger size="sm" className={TRIGGER} aria-label={tr('parameters.noiseSchedule')} data-testid="set-noise">
               <SelectValue>{effectiveNoise(s.model, g)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {noiseOptions(s.model, g.sampler).map((n) => (
                 <SelectItem key={n} value={n}>
                   {n}
-                  {n === defaultNoise(g.sampler) && <span className="text-[11px] text-ink-2">推荐</span>}
+                  {n === defaultNoise(g.sampler) && <span className="text-[11px] text-ink-2">{tr('parameters.recommended')}</span>}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -474,7 +482,7 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
               updateGen({ seed: v })
             }}
             allowEmpty
-            placeholder="随机"
+            placeholder={tr('parameters.random')}
             className="flex-1 text-left"
             label="Seed"
             testId="set-seed"
@@ -487,48 +495,45 @@ function ImageCard({ seed = true, gen = false }: { seed?: boolean; gen?: boolean
 }
 
 function ScaleWarning({ scale, model, onReset }: { scale: number; model: ModelId; onReset: () => void }) {
+  useTranslation()
   const [lo, hi] = modelInfo(model).scaleRecommended
-  const text = scale > hi ? '引导过高，图像可能过饱和、模糊' : scale < lo ? '引导过低，图像可能杂乱、不合常理' : ''
+  const text = scale > hi ? tr('parameters.highGuidance') : scale < lo ? tr('parameters.lowGuidance') : ''
   const last = useRef(text)
   if (text) last.current = text
   return (
     <Reveal open={!!text} testId="scale-warning">
       <p className="mb-1 ml-[66px] text-[11px] leading-relaxed text-warn">
         {last.current}
-        <button type="button" className="ml-1.5 text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink-1" onClick={onReset} data-testid="scale-reset">
-          重置为默认
-        </button>
+        <button type="button" className="ml-1.5 text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink-1" onClick={onReset} data-testid="scale-reset">{tr('parameters.resetDefault')}</button>
       </p>
     </Reveal>
   )
 }
 
 function CountRow() {
+  useTranslation()
   const { s, updateGen } = useTarget()
   const g = effectiveSettings(s).gen
   const max = maxSamplesForSize(g.width, g.height)
   const n = Math.min(s.gen.nSamples ?? 1, max)
   const options = Object.fromEntries(Array.from({ length: max }, (_, i) => [String(i + 1), String(i + 1)])) as Record<string, string>
   return (
-    <Row label="张数" testId="set-count">
+    <Row label={tr('parameters.imageCount')} testId="set-count">
       <Seg value={String(n)} onChange={(v) => updateGen({ nSamples: Number(v) })} options={options} testId="set-count-seg" />
     </Row>
   )
 }
 
 function SeedButton({ seed, onSet }: { seed: number | null; onSet: (v: number | null) => void }) {
+  useTranslation()
   const tabId = useTabs((t) => t.activeId)
   const img = useSelectedImage(useDocId(tabId))
   if (seed !== null)
     return (
-      <Button variant="outline" size="sm" className="shrink-0 text-[12px] text-ink-2" onClick={() => onSet(null)} data-testid="seed-clear">
-        清空
-      </Button>
+      <Button variant="outline" size="sm" className="shrink-0 text-[12px] text-ink-2" onClick={() => onSet(null)} data-testid="seed-clear">{tr('parameters.clear')}</Button>
     )
   return (
-    <Button variant="outline" size="sm" className="shrink-0 text-[12px] text-ink-2" disabled={!img} onClick={() => img && onSet(img.seed)} data-testid="seed-use-current">
-      使用当前图的 Seed
-    </Button>
+    <Button variant="outline" size="sm" className="shrink-0 text-[12px] text-ink-2" disabled={!img} onClick={() => img && onSet(img.seed)} data-testid="seed-use-current">{tr('parameters.useCurrentSeed')}</Button>
   )
 }
 
@@ -618,6 +623,7 @@ function NumField({
 const charsOf = (s: { doc: Doc }) => s.doc.characters
 
 function PositionCard() {
+  useTranslation()
   const useCoords = useDoc((s) => s.doc.settings.useCoords)
   const model = useDoc((s) => s.doc.settings.model)
   const grid = !modelInfo(model).freePosition
@@ -633,12 +639,12 @@ function PositionCard() {
   const at = (c: Character) => (grid ? snapCenter(c.center) : c.center)
   const k = Math.min(104 / w, 132 / h)
   return (
-    <Card title="角色位置" testId="settings-position">
-      <Row label="位置">
+    <Card title={tr('parameters.characterPosition')} testId="settings-position">
+      <Row label={tr('parameters.position')}>
         <Seg value={useCoords ? 'custom' : 'ai'} onChange={(v) => actions.updateSettings({ useCoords: v === 'custom' })} options={{ ai: "AI's Choice", custom: 'Custom' }} testId="set-coords" />
       </Row>
       <div className="mt-1.5 flex items-start gap-3">
-        <Tip label={canAdjust ? '点击调整位置' : undefined}>
+        <Tip label={canAdjust ? tr('parameters.clickPosition') : undefined}>
           <button
             type="button"
             className="pos-canvas pos-mini shrink-0"
@@ -647,7 +653,7 @@ function PositionCard() {
             data-grid={grid ? '' : undefined}
             disabled={!canAdjust}
             onClick={() => setOpen(true)}
-            aria-label="调整角色位置"
+            aria-label={tr('parameters.adjustCharacterPosition')}
             data-testid="pos-mini"
           >
             {useCoords && enabled.map(({ c, n }) => <Dot key={c.id} n={n} x={at(c).x} y={at(c).y} />)}
@@ -657,14 +663,14 @@ function PositionCard() {
           {enabled.map(({ c, n }) => (
             <div key={c.id} className="flex min-w-0 items-center gap-1.5 text-[12px]">
               <span className="imp-badge shrink-0">{n}</span>
-              <span className="truncate">{characterLabel({ characters: chars }, c)}</span>
+              <span className="truncate">{currentLang() === 'en' && !c.name.trim() ? tr('parameters.characterFallback', { n: chars.findIndex((x) => x.id === c.id) + 1 }) : characterLabel({ characters: chars }, c)}</span>
             </div>
           ))}
-          {!enabled.length && <p className="text-[11px] text-ink-2">暂无已启用的角色</p>}
-          {one && <p className="text-[11px] leading-relaxed text-ink-2" data-testid="pos-one">{modelInfo(model).name}：仅 1 个角色时无法调整位置</p>}
+          {!enabled.length && <p className="text-[11px] text-ink-2">{tr('parameters.noEnabledCharacters')}</p>}
+          {one && <p className="text-[11px] leading-relaxed text-ink-2" data-testid="pos-one">{tr('parameters.singleCharacterPosition', { v0: modelInfo(model).name })}</p>}
           <Button variant="outline" size="xs" className="mt-0.5 self-start text-ink-2" disabled={!canAdjust} onClick={() => setOpen(true)} data-testid="pos-open">
             <Icon icon={Maximize01Icon} size={14} />
-            调整位置
+            {tr('parameters.adjustPosition')}
           </Button>
         </div>
       </div>
@@ -694,6 +700,7 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const round3 = (v: number) => Math.round(v * 1000) / 1000
 
 function PositionEditor({ chars, w, h, grid }: { chars: { c: Character; n: number }[]; w: number; h: number; grid: boolean }) {
+  useTranslation()
   const allChars = useDoc(charsOf)
   const actions = useActions()
   const canvas = useRef<HTMLDivElement>(null)
@@ -732,11 +739,11 @@ function PositionEditor({ chars, w, h, grid }: { chars: { c: Character; n: numbe
       data-testid="pos-dialog"
     >
       <header className="flex items-baseline gap-2.5 py-3 pr-11 pl-4">
-        <DialogTitle className="text-[13px] font-semibold">角色位置</DialogTitle>
+        <DialogTitle className="text-[13px] font-semibold">{tr('parameters.characterPosition')}</DialogTitle>
         <span className="text-[12px] text-ink-2">
           {w} × {h}
         </span>
-        <DialogDescription className="sr-only">拖动圆点调整角色位置</DialogDescription>
+        <DialogDescription className="sr-only">{tr('parameters.dragCharacterPosition')}</DialogDescription>
       </header>
       <div className="flex gap-4 border-y border-line bg-shell p-4">
         <div
@@ -780,19 +787,17 @@ function PositionEditor({ chars, w, h, grid }: { chars: { c: Character; n: numbe
             >
               <span className="imp-badge mt-px shrink-0">{n}</span>
               <span className="flex min-w-0 flex-col">
-                <span className="truncate text-[13px] font-medium">{characterLabel({ characters: allChars }, c)}</span>
-                <span className="truncate text-[11px] text-ink-2">{characterPrompt(c) || '（正面为空）'}</span>
+                <span className="truncate text-[13px] font-medium">{currentLang() === 'en' && !c.name.trim() ? tr('parameters.characterFallback', { n: allChars.findIndex((x) => x.id === c.id) + 1 }) : characterLabel({ characters: allChars }, c)}</span>
+                <span className="truncate text-[11px] text-ink-2">{characterPrompt(c) || tr('common.emptyPositive')}</span>
               </span>
             </li>
           ))}
         </ul>
       </div>
       <footer className="flex items-center gap-2.5 py-2.5 pr-3.5 pl-4">
-        <span className="flex-1 text-[12px] text-ink-2">拖动圆点调整位置</span>
+        <span className="flex-1 text-[12px] text-ink-2">{tr('parameters.dragPosition')}</span>
         <DialogClose asChild>
-          <Button size="lg" className="px-3 font-semibold" data-testid="pos-done">
-            完成
-          </Button>
+          <Button size="lg" className="px-3 font-semibold" data-testid="pos-done">{tr('parameters.done')}</Button>
         </DialogClose>
       </footer>
     </DialogContent>

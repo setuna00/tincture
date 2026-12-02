@@ -22,6 +22,7 @@ export default defineConfig({
   fullyParallel: true,
   reporter: [['list']],
   use: {
+    locale: 'zh-CN',
     baseURL: `http://localhost:${port}`,
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',

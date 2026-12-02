@@ -1,6 +1,10 @@
+import { t as tr } from '@/i18n'
 import { create } from 'zustand'
+import { goToEditorIfNeeded } from '@/lib/route'
 import { toast } from 'sonner'
+import { emptyDoc } from '@/lib/empty-doc'
 import { metaSource, parseNaiImage, type ParsedNaiImage } from '@/lib/nai-image'
+import { CARD_KEY } from '@/lib/template-card'
 import { externalRecord, importToGallery } from './gallery'
 import { byNewest, useGen, withDoc } from './gen'
 import { IMPORT_ISSUE, isImage, readMetaOrLarge, useImport } from './import'
@@ -11,6 +15,7 @@ import { addReference, type RefKind } from './refs'
 import { useToolsMenu } from './right-panel'
 import { imageStore } from './storage'
 import { getDocStore, useTabs } from './tabs'
+import { openCardImport } from './template-card'
 
 export interface PendingIntake {
   file: File
@@ -24,10 +29,12 @@ export const closeIntake = () => useIntake.setState({ open: false })
 export async function askImageFiles(files: File[]) {
   const file = files[0]
   if (!file) return
-  if (files.length > 1) toast('一次只能处理一张图片，已读取第一张')
-  if (!isImage(file)) return void toast.error('不是图片文件', { description: '支持 PNG、WebP、JPG' })
+  if (files.length > 1) toast(tr('editor.intake.onlyOneImageCanBeProcessedAt'))
+  if (!isImage(file)) return void toast.error(tr('editor.intake.notAnImageFile'), { description: tr('editor.intake.pngWebpAndJpgSupported') })
   const meta = await readMetaOrLarge(file)
   if (meta === 'large') return void toast.error(IMPORT_ISSUE.large.title, { description: IMPORT_ISSUE.large.description })
+  const card = meta?.[CARD_KEY]
+  if (card && openCardImport(file, card)) return
   const source = meta ? metaSource(meta) : 'other'
   const parsed = meta && source === 'nai' ? parseNaiImage(meta) : null
   const prev = useIntake.getState().pending
@@ -47,7 +54,7 @@ export function intakeImportPrompt() {
 function editorTab(): string {
   const tabs = useTabs.getState()
   const tabId = tabs.activeId
-  if (tabs.starts.includes(tabId)) tabs.openInTab(tabId, { base: { prompt: [], uc: [] }, characters: [], settings: newDocSettings(), meta: { title: '未命名', createdAt: Date.now() } })
+  if (tabs.starts.includes(tabId)) tabs.openInTab(tabId, emptyDoc(tr('common.untitled'), newDocSettings()))
   return tabId
 }
 
@@ -56,15 +63,15 @@ export async function intakeRef(kind: RefKind) {
   if (!p) return
   closeIntake()
   const tabId = editorTab()
-  if (location.hash.replace(/^#\/?/, '')) location.hash = '/'
+  goToEditorIfNeeded()
   if (kind === 'vibe') return importVibeFiles(getDocStore(tabId), [p.file])
   await addReference(getDocStore(tabId), kind, p.file)
 }
 
 export async function intakeRefFiles(vibes: File[], zip: File | undefined) {
-  if (!useNai.getState().token) return void toast.error('未设置 NAI 令牌')
+  if (!useNai.getState().token) return void toast.error(tr('editor.intake.naiTokenNotSet'))
   const tabId = editorTab()
-  if (location.hash.replace(/^#\/?/, '')) location.hash = '/'
+  goToEditorIfNeeded()
   const store = getDocStore(tabId)
   if (vibes.length) await importVibeFiles(store, vibes)
   if (zip) await importCharacterZip(store, zip)
@@ -77,7 +84,7 @@ export async function intakeDirectorTools() {
   const tabId = editorTab()
   const docId = getDocStore(tabId).getState().doc.meta.docId ?? tabId
   const r = await externalRecord(p.file, docId, true)
-  if (!r) return void toast.error('无法读取图片')
+  if (!r) return void toast.error(tr('editor.intake.cannotReadImage'))
   const rec = { ...r.rec, label: 'import' as const }
   await useGen.getState().load(docId)
   try {
@@ -87,8 +94,21 @@ export async function intakeDirectorTools() {
   useGen.setState((s) => ({ history: { ...s.history, [docId]: [rec, ...(s.history[docId] ?? [])].sort(byNewest) }, imageDocs: withDoc(s.imageDocs, docId, true) }))
   useGen.getState().select(docId, rec.id)
   usePrefs.getState().set({ rightTab: 'gen' })
-  if (location.hash.replace(/^#\/?/, '')) location.hash = '/'
-  setTimeout(() => useToolsMenu.setState({ openFor: rec.id }), 250)
+  goToEditorIfNeeded()
+  if (useTabs.getState().activeId !== tabId) return
+  useToolsMenu.setState({ pendingFor: rec.id })
+  const cancel = () => useToolsMenu.setState({ pendingFor: null })
+  const offImage = useGen.subscribe((s) => { if (s.selected[docId] !== rec.id) cancel() })
+  const offTab = useTabs.subscribe((s) => { if (s.activeId !== tabId) cancel() })
+  // A collapsed panel may never mount the requested menu.
+  const timer = setTimeout(cancel, 3000)
+  const offMenu = useToolsMenu.subscribe(({ pendingFor }) => {
+    if (pendingFor === rec.id) return
+    clearTimeout(timer)
+    offImage()
+    offTab()
+    offMenu()
+  })
 }
 
 export function intakeGallery() {

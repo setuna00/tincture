@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { characterLabel } from '@/lib/character-label'
 import { MouseSensor, TouchSensor, useSensor, useSensors, type Modifier, type UniqueIdentifier } from '@dnd-kit/core'
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy, type SortingStrategy } from '@dnd-kit/sortable'
@@ -24,7 +26,7 @@ import { Kanban, KanbanBoard, KanbanOverlay } from '@/components/ui/kanban'
 import { Switch } from '@/components/ui/switch'
 import { RefImages } from './ref-images'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { defTags, GENDER_LABEL, genderLabel, GENDERS, genderTags, valueOfDef, type GenderValue } from '@/lib/gender'
+import { defTags, GENDER_LABEL, genderExtraLabel, genderLabel, GENDERS, genderTags, valueOfDef, type GenderValue } from '@/lib/gender'
 import { useGenderOptions } from '@/lib/use-gender-options'
 import { characterPrompt, newId } from '@/lib/nai'
 import { RANDOM_COLOR } from '@/lib/random-block'
@@ -35,10 +37,12 @@ import { openCharacterLibrary, RandomGhost, TEMPLATE_DRAG_PREFIX, TemplateGhost,
 import { Tip } from '@/components/tip'
 import { characterDisplay, characterFromTemplate } from '@/lib/char-template'
 import { useCharWorks, WORK_CTX } from '@/lib/char-works'
-import { allBoxes, allSections, boxKey, findChip, findSection, makeSection, sectionList } from '@/store/doc'
+import { allBoxes, allSections, boxKey, findChip, findSection, makeSection } from '@/store/doc'
 import { useActions, useDoc, useDocStore } from '@/store/context'
-import { useDnd, type CharHint, type DropHint, type SectionHint } from '@/store/dnd'
+import { useDnd, type CharHint, type DragKind, type DropHint, type SectionHint } from '@/store/dnd'
 import { useLibrary } from '@/store/library'
+import { saveDisabledFor } from '@/lib/char-save'
+import { openCharSave } from '@/components/assistant/char-save-dialog'
 import { useUi } from '@/store/ui'
 import type { BoxRef, Character, Chip, Doc, Section } from '@/types'
 import { GENDER_TAG } from '@/types'
@@ -61,7 +65,7 @@ const isCharDrag = (id: UniqueIdentifier) => String(id).startsWith(CHAR_DRAG)
 /** Collapse synchronously before dnd-kit measures the cards, and preserve scroll so the grabbed header stays under the pointer. */
 function foldCharacters(card: HTMLElement) {
   const viewport = card.closest<HTMLElement>('[data-radix-scroll-area-viewport]')
-  const board = card.closest<HTMLElement>('[data-testid=board]')
+  const board = card.closest<HTMLElement>('[data-editor-board]')
   const top = card.getBoundingClientRect().top
   if (board) board.style.minHeight = `${board.offsetHeight}px`
   flushSync(() => useDnd.getState().setCharFold(true))
@@ -75,7 +79,7 @@ function unfoldCharacters(anchorId?: string) {
   const top = card?.getBoundingClientRect().top ?? 0
   flushSync(() => useDnd.getState().setCharFold(false))
   if (card && viewport) viewport.scrollTop += card.getBoundingClientRect().top - top
-  const board = document.querySelector<HTMLElement>('[data-testid=board]')
+  const board = document.querySelector<HTMLElement>('[data-editor-board]')
   if (board) board.style.minHeight = ''
 }
 
@@ -104,6 +108,17 @@ function elementUnder(x: number, y: number, attr: string): HTMLElement | null {
   return null
 }
 
+function sectionGapHint(x: number, y: number): SectionHint | null {
+  const box = elementUnder(x, y, 'data-box')
+  if (!box) return null
+  const cards = box.querySelectorAll<HTMLElement>('[data-box-list] > [data-section-id]')
+  for (const card of cards) {
+    if (y < card.getBoundingClientRect().top) return { sectionId: card.dataset.sectionId!, side: 'before' }
+  }
+  const last = cards[cards.length - 1]
+  return last ? { sectionId: last.dataset.sectionId!, side: 'after' } : { boxKey: box.dataset.box! }
+}
+
 /** The structure key encodes sections as sectionId:chipId,chipId|sectionId:; an empty suffix means no chips. */
 const parseStructKey = (key: string): Record<string, string[]> =>
   Object.fromEntries(
@@ -127,6 +142,7 @@ const AUTO_SCROLL = { threshold: { x: 0, y: 0.08 }, acceleration: 2.5, canScroll
 
 /** Subscribe only to structure: Kanban recreates measuring/accessibility objects on render, forcing all sortable chips to update. */
 export function EditorDnd({ children }: { children: ReactNode }) {
+  useTranslation()
   const store = useDocStore()
   const actions = useActions()
   const key = useStore(store, (s) => structKey(s.doc))
@@ -216,19 +232,13 @@ export function EditorDnd({ children }: { children: ReactNode }) {
       const r = secEl.getBoundingClientRect()
       return { sectionId: secEl.dataset.sectionId!, side: y < r.top + r.height / 2 ? 'before' : 'after' }
     }
-    const boxEl = elementUnder(x, y, 'data-box')
-    if (!boxEl) return null
-    const d = doc()
-    const box = allBoxes(d).find((b) => boxKey(b) === boxEl.dataset.box)
-    if (!box) return null
-    const list = sectionList(d, box)
-    return list.length ? { sectionId: list[list.length - 1].id, side: 'after' } : { boxKey: boxEl.dataset.box! }
+    return sectionGapHint(x, y)
   }
 
   const charTemplateHint = (): CharHint | null => {
     const { x, y } = pointer.current
     if (!elementUnder(x, y, 'data-char-area')) return null
-    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid=characters] > [data-char-id]')]
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-character-list] > [data-char-id]')]
     if (!cards.length) return { index: 0, markId: null, side: 'after' }
     const i = cards.findIndex((el) => {
       const r = el.getBoundingClientRect()
@@ -263,18 +273,8 @@ export function EditorDnd({ children }: { children: ReactNode }) {
       const k = line[line.length - 1]
       return { chip: { sectionId, beforeId: els[k + 1]?.dataset.chipId ?? null, markId: els[k].dataset.chipId!, side: 'after' } }
     }
-    const boxEl = elementUnder(x, y, 'data-box')
-    if (!boxEl) return null
-    const d = doc()
-    const box = allBoxes(d).find((b) => boxKey(b) === boxEl.dataset.box)
-    if (!box) return null
-    const list = sectionList(d, box)
-    if (!list.length) return { section: { boxKey: boxEl.dataset.box! } }
-    const below = list.find((s) => {
-      const el = document.querySelector(`[data-section-id="${CSS.escape(s.id)}"]`)
-      return el && y < el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2
-    })
-    return { section: below ? { sectionId: below.id, side: 'before' } : { sectionId: list[list.length - 1].id, side: 'after' } }
+    const section = sectionGapHint(x, y)
+    return section ? { section } : null
   }
 
   const liveSwap = (L: LiveDrag, x: number, y: number) => {
@@ -369,6 +369,95 @@ export function EditorDnd({ children }: { children: ReactNode }) {
     delete document.documentElement.dataset.dnd
   }
 
+  const sectionTarget = (hint: SectionHint) => {
+    if (!('boxKey' in hint)) return { near: hint.sectionId, side: hint.side }
+    const box = allBoxes(doc()).find((b) => boxKey(b) === hint.boxKey)
+    return box ? { box } : null
+  }
+
+  const DRAG_SOURCES = [
+    {
+      prefix: TEMPLATE_DRAG_PREFIX,
+      kind: () => 'template' as const,
+      move: () => setSectionHint(templateHint()),
+      drop(id: string) {
+        const t = templates.find((x) => x.id === templateIdFromDrag(id))
+        const h = templateHint()
+        if (t && h) {
+          const sec = sectionFromTemplate(t)
+          const target = sectionTarget(h)
+          if (target) actions.insertSection(sec, target)
+          useUi.getState().flash(sec.id)
+        }
+      },
+      overlay(id: string) {
+        const t = templates.find((x) => x.id === templateIdFromDrag(id))
+        return t ? <TemplateGhost t={t} /> : null
+      },
+    },
+    {
+      prefix: CHAR_TEMPLATE_DRAG_PREFIX,
+      kind: () => 'char-template' as const,
+      move: () => setCharHint(charTemplateHint()),
+      drop(id: string) {
+        const t = charTemplates.find((x) => x.id === charTemplateIdFromDrag(id))
+        const h = charTemplateHint()
+        if (t && h) {
+          const c = characterFromTemplate(t)
+          if (actions.insertCharacter(c, { index: h.index })) useUi.getState().flash(c.id)
+        }
+      },
+      overlay(id: string) {
+        const t = charTemplates.find((x) => x.id === charTemplateIdFromDrag(id))
+        return t ? <CharacterGhost t={t} /> : null
+      },
+    },
+    {
+      prefix: RANDOM_DRAG_PREFIX,
+      kind: (id: string): DragKind => randomKindFromDrag(id) === 'char' ? 'random-char' : 'template',
+      move(id: string) {
+        if (randomKindFromDrag(id) === 'char') setCharHint(randomCharHint())
+        else setSectionHint(templateHint())
+      },
+      drop(id: string) {
+        const kind = randomKindFromDrag(id)
+        if (kind === 'char') {
+          if (randomCharHint()) void insertRandom(store, kind, null)
+        } else {
+          const h = templateHint()
+          const target = h && sectionTarget(h)
+          if (target) void insertRandom(store, kind, target)
+        }
+      },
+      overlay: (id: string) => <RandomGhost kind={randomKindFromDrag(id)} />,
+    },
+    {
+      prefix: ARTIST_DRAG_PREFIX,
+      kind: () => 'artist' as const,
+      move() {
+        const h = artistHint()
+        setHint(h && 'chip' in h ? h.chip : null)
+        setSectionHint(h && 'section' in h ? h.section : null)
+      },
+      drop(id: string) {
+        const chip: Chip = { id: newId('c'), text: artistFromDrag(id), type: 'artist', weight: 1, disabled: false }
+        const h = artistHint()
+        if (h && 'chip' in h) {
+          const f = findSection(doc(), h.chip.sectionId)
+          const i = h.chip.beforeId && f ? f.section.chips.findIndex((c) => c.id === h.chip.beforeId) : -1
+          actions.addChips(h.chip.sectionId, [chip], i < 0 ? undefined : i)
+        } else if (h) {
+          const sec = makeSection(tr('editor.editor.artist'), [chip], RANDOM_COLOR.artist)
+          const target = sectionTarget(h.section)
+          if (target) actions.insertSection(sec, target)
+          useUi.getState().flash(sec.id)
+        }
+      },
+      overlay: (id: string) => <ArtistGhost name={artistFromDrag(id)} />,
+    },
+  ]
+  const dragSource = (id: string) => DRAG_SOURCES.find((source) => id.startsWith(source.prefix))
+
   return (
     <Kanban<string>
       value={cols}
@@ -384,7 +473,7 @@ export function EditorDnd({ children }: { children: ReactNode }) {
         const isChar = isCharDrag(id)
         if (isChar || id in cols) {
           const f = isChar ? null : findSection(doc(), id)
-          const list = isChar ? document.querySelector('[data-testid=characters]') : f && document.querySelector(`[data-box-list="${boxKey(f.box)}"]`)
+          const list = isChar ? document.querySelector('[data-character-list]') : f && document.querySelector(`[data-box-list="${boxKey(f.box)}"]`)
           const self = isChar ? id.slice(CHAR_DRAG.length) : id
           if (list) {
             const r = list.getBoundingClientRect()
@@ -403,17 +492,7 @@ export function EditorDnd({ children }: { children: ReactNode }) {
           document.documentElement.dataset.dnd = isChar ? 'character' : 'section'
           setDragging(isChar ? 'character' : 'section')
         } else {
-          const kind = id.startsWith(RANDOM_DRAG_PREFIX)
-            ? randomKindFromDrag(id) === 'char'
-              ? 'random-char'
-              : 'template'
-            : id.startsWith(TEMPLATE_DRAG_PREFIX)
-              ? 'template'
-              : id.startsWith(CHAR_TEMPLATE_DRAG_PREFIX)
-                ? 'char-template'
-                : id.startsWith(ARTIST_DRAG_PREFIX)
-                  ? 'artist'
-                  : 'chip'
+          const kind = dragSource(id)?.kind(id) ?? 'chip'
           if (kind === 'chip') {
             const sectionId = colOfChip.get(id)
             const sel = useUi.getState().selectedChipIds
@@ -428,16 +507,8 @@ export function EditorDnd({ children }: { children: ReactNode }) {
       onDragMove={({ active, over }) => {
         const id = String(active.id)
         if (id in cols || isCharDrag(id)) return
-        if (id.startsWith(TEMPLATE_DRAG_PREFIX)) setSectionHint(templateHint())
-        else if (id.startsWith(CHAR_TEMPLATE_DRAG_PREFIX)) setCharHint(charTemplateHint())
-        else if (id.startsWith(RANDOM_DRAG_PREFIX)) {
-          if (randomKindFromDrag(id) === 'char') setCharHint(randomCharHint())
-          else setSectionHint(templateHint())
-        } else if (id.startsWith(ARTIST_DRAG_PREFIX)) {
-          const h = artistHint()
-          setHint(h && 'chip' in h ? h.chip : null)
-          setSectionHint(h && 'section' in h ? h.section : null)
-        }
+        const source = dragSource(id)
+        if (source) source.move(id)
         else chipMove(id, over ? String(over.id) : null)
       }}
       onMove={({ active, over }) => {
@@ -445,57 +516,15 @@ export function EditorDnd({ children }: { children: ReactNode }) {
       }}
       onDragEnd={({ active, over }) => {
         const id = String(active.id)
+        const source = dragSource(id)
         if (isCharDrag(id)) {
           const ids = store.getState().doc.characters.map((c) => CHAR_DRAG + c.id)
           const to = over ? ids.indexOf(String(over.id)) : -1
           if (to >= 0) flushSync(() => actions.moveCharacter(id.slice(CHAR_DRAG.length), to))
-        } else if (id in cols) {
-        } else if (id.startsWith(TEMPLATE_DRAG_PREFIX)) {
-          const t = templates.find((x) => x.id === templateIdFromDrag(id))
-          const h = templateHint()
-          if (t && h) {
-            const sec = sectionFromTemplate(t)
-            if ('boxKey' in h) {
-              const box = allBoxes(doc()).find((b) => boxKey(b) === h.boxKey)
-              if (box) actions.insertSection(sec, { box })
-            } else actions.insertSection(sec, { near: h.sectionId, side: h.side })
-            useUi.getState().flash(sec.id)
-          }
-        } else if (id.startsWith(RANDOM_DRAG_PREFIX)) {
-          const kind = randomKindFromDrag(id)
-          if (kind === 'char') {
-            if (randomCharHint()) void insertRandom(store, 'char', null)
-          } else {
-            const h = templateHint()
-            if (h) {
-              const box = 'boxKey' in h ? allBoxes(doc()).find((b) => boxKey(b) === h.boxKey) : null
-              if (!('boxKey' in h)) void insertRandom(store, kind, { near: h.sectionId, side: h.side })
-              else if (box) void insertRandom(store, kind, { box })
-            }
-          }
-        } else if (id.startsWith(CHAR_TEMPLATE_DRAG_PREFIX)) {
-          const t = charTemplates.find((x) => x.id === charTemplateIdFromDrag(id))
-          const h = charTemplateHint()
-          if (t && h) {
-            const c = characterFromTemplate(t)
-            if (actions.insertCharacter(c, { index: h.index })) useUi.getState().flash(c.id)
-          }
-        } else if (id.startsWith(ARTIST_DRAG_PREFIX)) {
-          const chip: Chip = { id: newId('c'), text: artistFromDrag(id), type: 'artist', weight: 1, disabled: false }
-          const h = artistHint()
-          if (h && 'chip' in h) {
-            const f = findSection(doc(), h.chip.sectionId)
-            const i = h.chip.beforeId && f ? f.section.chips.findIndex((c) => c.id === h.chip.beforeId) : -1
-            actions.addChips(h.chip.sectionId, [chip], i < 0 ? undefined : i)
-          } else if (h) {
-            const sec = makeSection('画师', [chip], RANDOM_COLOR.artist)
-            if ('boxKey' in h.section) {
-              const box = allBoxes(doc()).find((b) => 'boxKey' in h.section && boxKey(b) === h.section.boxKey)
-              if (box) actions.insertSection(sec, { box })
-            } else actions.insertSection(sec, { near: h.section.sectionId, side: h.section.side })
-            useUi.getState().flash(sec.id)
-          }
-        } else chipDrop(id)
+        } else if (!(id in cols)) {
+          if (source) source.drop(id)
+          else chipDrop(id)
+        }
         endDrag(active.id)
       }}
       onDragCancel={({ active }) => endDrag(active.id)}
@@ -506,16 +535,8 @@ export function EditorDnd({ children }: { children: ReactNode }) {
         {({ value, variant }) => {
           if (variant === 'column') return null
           const id = String(value)
-          if (id.startsWith(TEMPLATE_DRAG_PREFIX)) {
-            const t = templates.find((x) => x.id === templateIdFromDrag(id))
-            return t ? <TemplateGhost t={t} /> : null
-          }
-          if (id.startsWith(CHAR_TEMPLATE_DRAG_PREFIX)) {
-            const t = charTemplates.find((x) => x.id === charTemplateIdFromDrag(id))
-            return t ? <CharacterGhost t={t} /> : null
-          }
-          if (id.startsWith(RANDOM_DRAG_PREFIX)) return <RandomGhost kind={randomKindFromDrag(id)} />
-          if (id.startsWith(ARTIST_DRAG_PREFIX)) return <ArtistGhost name={artistFromDrag(id)} />
+          const source = dragSource(id)
+          if (source) return source.overlay(id)
           const f = findChip(doc(), id)
           if (!f) return null
           const n = live.current?.ids.length ?? 1
@@ -544,17 +565,18 @@ const BASE_PROMPT: BoxRef = { kind: 'base', field: 'prompt' }
 const BASE_UC: BoxRef = { kind: 'base', field: 'uc' }
 
 export function EditorBoard() {
+  useTranslation()
   const doc = useDoc((s) => s.doc)
   const charIds = useMemo(() => doc.characters.map((c) => CHAR_DRAG + c.id), [doc.characters])
   const charTags = doc.characters.reduce((n, c) => n + [...c.prompt, ...c.uc].reduce((m, s) => m + s.chips.length, 0), 0)
   return (
-    <KanbanBoard className="gap-(--box-gap) pb-24" data-testid="board">
+    <KanbanBoard className="gap-(--box-gap) pb-24" data-editor-board="" data-testid="board">
       <RefImages />
-      <BoxPanel box={BASE_PROMPT} sections={doc.base.prompt} title="正面 Prompt" />
-      <BoxPanel box={BASE_UC} sections={doc.base.uc} title="负面 UC" uc />
+      <BoxPanel box={BASE_PROMPT} sections={doc.base.prompt} title={tr('editor.editor.positivePrompt')} />
+      <BoxPanel box={BASE_UC} sections={doc.base.uc} title={tr('editor.editor.negativeUc')} uc />
       <section className="flex flex-col gap-(--section-gap)" data-testid="box-characters" data-char-area="">
         <header className="flex items-center gap-2 pt-1">
-          <span className="label-caps">角色</span>
+          <span className="label-caps">{tr('settings.characters')}</span>
           <span className="text-[11px] text-ink-2 tabular-nums" data-testid="characters-count">
             {charTags}
           </span>
@@ -563,7 +585,7 @@ export function EditorBoard() {
         </header>
         {doc.characters.length > 0 && (
           <SortableContext items={charIds} strategy={verticalListSortingStrategy}>
-            <div className="flex flex-col gap-(--box-gap)" data-testid="characters">
+            <div className="flex flex-col gap-(--box-gap)" data-character-list="" data-testid="characters">
               {doc.characters.map((c, i) => (
                 <CharacterCard key={c.id} character={c} index={i} />
               ))}
@@ -576,11 +598,13 @@ export function EditorBoard() {
 }
 
 function CharAreaLine() {
+  useTranslation()
   const hint = useDnd((s) => !!s.charHint && s.charHint.markId === null)
   return <span className="h-px flex-1 bg-line transition-colors duration-(--dur-fast) data-[hint]:h-0.5 data-[hint]:bg-(--accent-text)" data-hint={hint ? '' : undefined} />
 }
 
 function AddCharacter({ count }: { count: number }) {
+  useTranslation()
   // NovelAI allows 32 characters in V5 and 6 in V4.x; switching to a lower limit must preserve existing characters.
   const max = useDoc((s) => maxCharacters(s.doc.settings.model))
   const templates = useLibrary((s) => s.characterTemplates.length)
@@ -590,13 +614,12 @@ function AddCharacter({ count }: { count: number }) {
   return (
     <div onClick={(e) => e.stopPropagation()}>
       <DropdownMenu>
-        <Tip label={`${count} / ${max} 个角色`}>
+        <Tip label={tr('editor.editor.characters', { v0: count, v1: max })}>
           <span className="inline-flex">
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="xs" className="text-ink-2" disabled={count >= max} data-testid="add-character">
                 <Icon icon={Add01Icon} size={14} />
-                添加角色
-              </Button>
+                {tr('editor.editor.addCharacter')}</Button>
             </DropdownMenuTrigger>
           </span>
         </Tip>
@@ -606,8 +629,7 @@ function AddCharacter({ count }: { count: number }) {
           onCloseAutoFocus={menu.onCloseAutoFocus}
         >
           <DropdownMenuLabel className="flex font-normal text-ink-3">
-            新角色的性别
-            <span className="ml-auto">
+            {tr('editor.editor.newCharacterGender')}<span className="ml-auto">
               {count}/{max}
             </span>
           </DropdownMenuLabel>
@@ -615,15 +637,15 @@ function AddCharacter({ count }: { count: number }) {
             <DropdownMenuItem key={g} onSelect={() => ops.add({ gender: g })} data-testid={`add-character-${g}`}>
               <GenderIcon gender={g} size={14} />
               {GENDER_LABEL[g]}
-              <span className="ml-auto text-[11px] text-ink-2">{GENDER_TAG[g] ? `添加 ${GENDER_TAG[g]}` : '不添加'}</span>
+              <span className="ml-auto text-[11px] text-ink-2">{GENDER_TAG[g] ? tr('editor.editor.add', { v0: GENDER_TAG[g] }) : tr('editor.editor.noneAdded')}</span>
             </DropdownMenuItem>
           ))}
           {exts.length > 0 && <DropdownMenuSeparator />}
           {exts.map((d, i) => (
             <DropdownMenuItem key={i} onSelect={() => ops.add(valueOfDef(d))} data-testid={`add-character-ext-${d.name}`}>
               <GenderIcon gender={d.gender} size={14} />
-              <span className="shrink-0 whitespace-nowrap">{d.name}</span>
-              <span className="ml-auto min-w-0 truncate pl-3 text-[11px] text-ink-2">添加 {defTags(d)}</span>
+              <span className="shrink-0 whitespace-nowrap">{genderExtraLabel(d)}</span>
+              <span className="ml-auto min-w-0 truncate pl-3 text-[11px] text-ink-2">{tr('editor.editor.add2')}{defTags(d)}</span>
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
@@ -632,8 +654,7 @@ function AddCharacter({ count }: { count: number }) {
             data-testid="add-character-library"
           >
             <Icon size={14} icon={FolderLibraryIcon} />
-            从模板库选择…
-            <span className="ml-auto text-[12px] text-ink-2 tabular-nums">{templates} 个角色</span>
+            {tr('editor.editor.chooseFromTemplateLibrary')}<span className="ml-auto text-[12px] text-ink-2 tabular-nums">{templates}{tr('editor.editor.characters2')}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -651,6 +672,7 @@ interface BoxPanelProps {
 const BoxPanel = memo(BoxPanelImpl, (a, b) => a.sections === b.sections && boxKey(a.box) === boxKey(b.box) && a.title === b.title && a.uc === b.uc)
 
 function BoxPanelImpl({ box, sections, title, uc }: BoxPanelProps) {
+  useTranslation()
   const actions = useActions()
   const key = boxKey(box)
   const total = sections.reduce((n, s) => n + s.chips.length, 0)
@@ -667,8 +689,7 @@ function BoxPanelImpl({ box, sections, title, uc }: BoxPanelProps) {
         <span className="h-px flex-1 bg-line" />
         <Button variant="ghost" size="xs" className="text-ink-2" onClick={() => actions.addSection(box)} data-testid="add-section">
           <Icon icon={Add01Icon} size={14} />
-          区块
-        </Button>
+          {tr('editor.editor.block')}</Button>
       </header>
       {/* NovelAI prepends UC presets and appends quality presets; keep sortable sections inside those boundaries. */}
       {box.kind === 'base' && box.field === 'uc' && <PresetBlock field="uc" />}
@@ -685,10 +706,9 @@ function BoxPanelImpl({ box, sections, title, uc }: BoxPanelProps) {
           type="button"
           className="rounded-(--section-radius) border border-dashed border-line-strong px-3 py-2.5 text-left text-[12px] text-ink-2 hover:text-ink-1 data-[hint]:border-lamp-text data-[hint]:text-lamp-text"
           data-hint={emptyHint ? '' : undefined}
-          onClick={() => actions.addSection(box, { name: uc ? '负面' : '新区块' })}
+          onClick={() => actions.addSection(box, { name: uc ? tr('storage.negative') : tr('storage.newBlock') })}
         >
-          暂无区块。点击此处新建，或将区块模板拖动到此处
-        </button>
+          {tr('editor.editor.noBlocksClickHereToCreateOne')}</button>
       )}
       {box.kind === 'base' && box.field === 'prompt' && <PresetBlock field="prompt" />}
     </section>
@@ -696,6 +716,7 @@ function BoxPanelImpl({ box, sections, title, uc }: BoxPanelProps) {
 }
 
 const CharacterCard = memo(function CharacterCard({ character: c, index }: { character: Character; index: number }) {
+  useTranslation()
   const label = useDoc((s) => characterLabel(s.doc, c))
   const actions = useActions()
   const ops = useCharacterOps()
@@ -745,7 +766,7 @@ const CharacterCard = memo(function CharacterCard({ character: c, index }: { cha
               type="button"
               ref={setActivatorNodeRef}
               className="char-grip -ml-1 grid h-5 w-4 shrink-0 cursor-grab touch-none place-items-center rounded-sm hover:bg-surface-2 data-[dragging]:cursor-grabbing"
-              aria-label="拖动排序"
+              aria-label={tr('editor.editor.dragToReorder')}
               data-dragging={isDragging ? '' : undefined}
               data-testid="character-handle"
               {...attributes}
@@ -772,7 +793,7 @@ const CharacterCard = memo(function CharacterCard({ character: c, index }: { cha
               value={c.name}
               placeholder={shown.nameFromTag ? shown.name : label}
               onChange={(e) => actions.updateCharacter(c.id, { name: e.target.value })}
-              aria-label="角色名"
+              aria-label={tr('editor.editor.characterName')}
               data-derived={shown.nameFromTag ? '' : undefined}
               data-testid="character-name"
             />
@@ -782,7 +803,7 @@ const CharacterCard = memo(function CharacterCard({ character: c, index }: { cha
               </span>
             )}
             <span className="char-preview" data-testid="character-preview">
-              {folded ? characterPrompt(c) || '（正面为空）' : ''}
+              {folded ? characterPrompt(c) || tr('common.emptyPositive') : ''}
             </span>
             <CharacterMenu character={c} onDelete={() => ops.remove(c)} />
             <Tooltip>
@@ -791,21 +812,21 @@ const CharacterCard = memo(function CharacterCard({ character: c, index }: { cha
                   <Switch
                     checked={c.enabled}
                     onCheckedChange={(v) => actions.updateCharacter(c.id, { enabled: v })}
-                    aria-label={c.enabled ? '停用这个角色' : '启用这个角色'}
+                    aria-label={c.enabled ? tr('editor.editor.disableThisCharacter') : tr('editor.editor.enableThisCharacter')}
                     data-testid="character-enabled"
                   />
                 </span>
               </TooltipTrigger>
-              <TooltipContent>{c.enabled ? '已启用 · 关闭后整个角色不导出' : '已停用，不导出 · 点击启用'}</TooltipContent>
+              <TooltipContent>{c.enabled ? tr('editor.editor.enabledDisableToExcludeTheEntireCharacter') : tr('editor.editor.disabledExcludedFromExportClickToEnable')}</TooltipContent>
             </Tooltip>
           </header>
           <div className="char-body">
-            <BoxPanel box={{ kind: 'char', charId: c.id, field: 'prompt' }} sections={c.prompt} title="角色正面" />
-            <BoxPanel box={{ kind: 'char', charId: c.id, field: 'uc' }} sections={c.uc} title="角色负面" uc />
+            <BoxPanel box={{ kind: 'char', charId: c.id, field: 'prompt' }} sections={c.prompt} title={tr('editor.editor.characterPositivePrompt')} />
+            <BoxPanel box={{ kind: 'char', charId: c.id, field: 'uc' }} sections={c.uc} title={tr('editor.editor.characterNegativePrompt')} uc />
           </div>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-48" onCloseAutoFocus={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
+      <ContextMenuContent className="w-64" onCloseAutoFocus={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
         <CharacterMenuItems kit={CONTEXT_KIT} character={c} onDelete={() => ops.remove(c)} />
       </ContextMenuContent>
     </ContextMenu>
@@ -815,6 +836,7 @@ const CharacterCard = memo(function CharacterCard({ character: c, index }: { cha
 const genderPatch = (v: GenderValue) => ({ gender: v.gender, genderExtra: v.genderExtra })
 
 function GenderButton({ character: c }: { character: Character }) {
+  useTranslation()
   const actions = useActions()
   const exts = useGenderOptions()
   const tags = genderTags(c)
@@ -827,7 +849,7 @@ function GenderButton({ character: c }: { character: Character }) {
               variant="ghost"
               size={c.genderExtra ? 'xs' : 'icon-xs'}
               className={c.genderExtra ? '-mx-0.5 gap-1 px-1' : '-mx-0.5'}
-              aria-label={`性别：${genderLabel(c)}`}
+              aria-label={tr('editor.editor.gender', { v0: genderLabel(c) })}
               data-testid="character-gender"
               onClick={(e) => e.stopPropagation()}
             >
@@ -836,11 +858,11 @@ function GenderButton({ character: c }: { character: Character }) {
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>{tags.length ? `${genderLabel(c)} · 导出时在最前面添加 ${tags.join(', ')}` : '其他 · 不添加性别词'}</TooltipContent>
+        <TooltipContent>{tags.length ? tr('editor.editor.prependOnExport', { v0: genderLabel(c), v1: tags.join(', ') }) : tr('editor.editor.otherNoGenderTagsAdded')}</TooltipContent>
       </Tooltip>
       {/* React portal clicks bubble to the card; stop menu actions from selecting the character. */}
       <DropdownMenuContent align="start" className={exts.length || c.genderExtra ? 'w-76' : 'w-44'} onClick={(e) => e.stopPropagation()}>
-        <DropdownMenuLabel className="font-normal text-ink-3">性别</DropdownMenuLabel>
+        <DropdownMenuLabel className="font-normal text-ink-3">{tr('editor.editor.gender2')}</DropdownMenuLabel>
         <GenderRadioItems value={c} onChange={(v) => actions.updateCharacter(c.id, genderPatch(v))} />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -848,14 +870,15 @@ function GenderButton({ character: c }: { character: Character }) {
 }
 
 function CharacterMenu({ character: c, onDelete }: { character: Character; onDelete: () => void }) {
+  useTranslation()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label="更多" data-testid="character-more" onClick={(e) => e.stopPropagation()}>
+        <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label={tr('editor.editor.more')} data-testid="character-more" onClick={(e) => e.stopPropagation()}>
           <Icon icon={MoreHorizontalIcon} size={16} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48" onClick={(e) => e.stopPropagation()}>
+      <DropdownMenuContent align="end" className="w-64" onClick={(e) => e.stopPropagation()}>
         <CharacterMenuItems kit={DROPDOWN_KIT} character={c} onDelete={onDelete} />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -863,27 +886,36 @@ function CharacterMenu({ character: c, onDelete }: { character: Character; onDel
 }
 
 function CharacterMenuItems({ kit: K, character: c, onDelete }: { kit: MenuKit; character: Character; onDelete: () => void }) {
+  useTranslation()
   const actions = useActions()
+  const store = useDocStore()
   const exts = useGenderOptions()
+  const same = useLibrary((s) => saveDisabledFor(c, s.characterTemplates))
   return (
     <>
-      <K.Label className="font-normal text-ink-3">颜色 · 其中的区块默认跟随角色颜色</K.Label>
+      <K.Label className="font-normal text-ink-3">{tr('editor.editor.colorBlocksInheritTheCharacterColorBy')}</K.Label>
       <ColorGrid value={c.color} onPick={(color) => actions.updateCharacter(c.id, { color })} testId="character-color" />
       <K.Separator />
       <K.Sub>
         <K.SubTrigger>
           <GenderIcon gender={c.gender} extra={c.genderExtra} size={14} />
-          性别
-        </K.SubTrigger>
+          {tr('editor.editor.gender2')}</K.SubTrigger>
         <K.SubContent className={exts.length || c.genderExtra ? 'w-76' : 'w-44'} onClick={(e) => e.stopPropagation()}>
           <GenderRadioItems kit={K} value={c} onChange={(v) => actions.updateCharacter(c.id, genderPatch(v))} />
         </K.SubContent>
       </K.Sub>
+      {/* Disabled menu items take no pointer events, so the tooltip hangs on the wrapper span. */}
+      <Tip label={same ? tr('editor.editor.matchesTemplate', { v0: same.name }) : undefined} side="left">
+        <span className="block">
+          <K.Item disabled={!!same} onSelect={() => openCharSave(store, c.id)} data-testid="character-save-template">
+            <Icon size={14} icon={FolderLibraryIcon} />
+            {tr('editor.editor.saveAsCharacterTemplate')}</K.Item>
+        </span>
+      </Tip>
       <K.Separator />
       <K.Item variant="destructive" onSelect={onDelete} data-testid="character-delete">
         <Icon size={14} icon={Delete02Icon} />
-        删除角色
-      </K.Item>
+        {tr('editor.editor.deleteCharacter')}</K.Item>
     </>
   )
 }

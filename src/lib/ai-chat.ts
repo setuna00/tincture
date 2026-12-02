@@ -1,3 +1,4 @@
+import { currentLang, t as tr } from '@/i18n'
 import type { Doc } from '@/types'
 import type { AiErrorType, AiMessage } from './ai-api'
 import { aiAskMessages, docText, toAiDoc, type AiOptions } from './ai-doc'
@@ -7,7 +8,8 @@ export const CHAT_RULE = `
 
 Chat
 - This is a chat. Each user message ends with an [Editor] Mode line: "edit" = reply with an edit as one \`\`\`json code block (a short note before it is fine); "chat" = answer in text only, don't write JSON and don't make an edit.
-- Lines starting with [Editor] are notes from the editor about what the user did with your earlier edits. Always edit the latest "## Current document"; ids come from it. Don't propose again what the user rejected unless asked.`
+- Lines starting with [Editor] are notes from the editor about what the user did with your earlier edits. Always edit the latest "## Current document"; ids come from it.
+- A rejection is about that edit only, not a standing rule. If a later request clearly calls for a change the user rejected, make it; if unsure, leave that change out, make the rest, and ask about it in the note before the JSON.`
 
 export const MODE_LINE = { edit: '[Editor] Mode: edit', chat: '[Editor] Mode: chat' } as const
 export const DOC_UNCHANGED = '(The document is unchanged since your last reply.)'
@@ -15,8 +17,12 @@ export const DOC_UNCHANGED = '(The document is unchanged since your last reply.)
 export type CardStatus = 'none' | 'applied' | 'reviewed' | 'branch' | 'here'
 export interface ChatCard {
   status: CardStatus
-  /** Undo is safe only while the document still matches this post-apply key. */
+  /** AI-visible document after applying the edit, used for chat context. */
   afterKey?: string
+  /** Full document after applying the edit, including metadata tracked by undo. */
+  undoKey?: string
+  /** What the user rejected in the preview (`rejectLines`), told to the AI in the next turn. */
+  rejected?: string[]
   expanded?: boolean
 }
 export interface ChatUsage {
@@ -68,6 +74,10 @@ export interface ChatConv {
 }
 
 export const docKey = (doc: Doc, opts: AiOptions) => JSON.stringify(toAiDoc(doc, opts))
+export const cardUndoKey = (doc: Doc) => JSON.stringify(doc)
+export const canUndoCard = (card: ChatCard | undefined, doc: Doc) =>
+  card?.status === 'applied' && card.undoKey !== undefined && card.undoKey === cardUndoKey(doc)
+
 export const altOf = (m: ChatAiMsg) => m.alts[m.alt] ?? m.alts[m.alts.length - 1]
 
 export function lastSentUser(msgs: readonly ChatMsg[]): ChatUserMsg | undefined {
@@ -86,6 +96,16 @@ export function userOf(msgs: readonly ChatMsg[], ai: ChatAiMsg): ChatUserMsg | u
   return undefined
 }
 
+export function usersByReply(msgs: readonly ChatMsg[]) {
+  const users = new Map<ChatMsg, ChatUserMsg>()
+  let user: ChatUserMsg | undefined
+  for (const m of msgs) {
+    if (m.role === 'user') user = m
+    else if (m.role === 'ai' && user) users.set(m, user)
+  }
+  return users
+}
+
 export function editorNote(msgs: readonly ChatMsg[], doc: Doc, opts: AiOptions): string {
   const lastAi = [...msgs].reverse().find((m): m is ChatAiMsg => m.role === 'ai')
   if (!lastAi) return ''
@@ -96,7 +116,10 @@ export function editorNote(msgs: readonly ChatMsg[], doc: Doc, opts: AiOptions):
   if (a.card) {
     const s = a.card.status
     if (s === 'applied') return changed && a.card.afterKey !== now ? '[Editor] The user applied your last edit, then edited the document by hand.' : '[Editor] The user applied your last edit.'
-    if (s === 'reviewed') return '[Editor] The user reviewed your last edit and applied part of it.'
+    if (s === 'reviewed') {
+      const rej = a.card.rejected ?? []
+      return '[Editor] The user reviewed your last edit and applied part of it.' + (rej.length ? ` Rejected:\n${rej.map((l) => `- ${l}`).join('\n')}` : '')
+    }
     if (s === 'branch') return '[Editor] The user opened your last edit in a new tab; this document did not get it.' + (changed ? ' The user then edited this document by hand.' : '')
     if (s === 'here') return '[Editor] This chat continues in a new tab, where the user applied your last edit.'
     return changed ? "[Editor] The user didn't apply your last edit and edited the document by hand." : "[Editor] The user didn't apply your last edit."
@@ -117,9 +140,9 @@ export interface ChatAction {
   found: string[]
 }
 export const CHAT_ACTIONS: readonly { id: ChatActionId; name: string; edit: boolean }[] = [
-  { id: 'spelling', name: '核对写法', edit: true },
-  { id: 'dedupe', name: '去重', edit: true },
-  { id: 'conflicts', name: '查冲突', edit: false },
+  { id: 'spelling', get name() { return tr('ai.checkSpelling') }, edit: true },
+  { id: 'dedupe', get name() { return tr('ai.deduplicate') }, edit: true },
+  { id: 'conflicts', get name() { return tr('ai.findConflicts') }, edit: false },
 ]
 
 export const chatCheck = (doc: Doc, variants: Record<string, string[]>) => checkDocument(doc, { variants, renamedTo: new Map() })
@@ -174,7 +197,11 @@ export function chatMessages(msgs: readonly ChatMsg[], uptoId: string): AiMessag
   return out
 }
 
-export const proseOf = (out: string) => out.replace(/```[\w-]*[^\S\n]*\n[\s\S]*?(```|$)/g, '').trim()
+export function proseOf(out: string, streaming = false) {
+  // Unfinished fence at the end: ``` on a line with no other backtick, or one or two backticks starting the last line.
+  const text = streaming ? out.replace(/(^|\n)(?:([^`\n]*)```[\w-]*|[ \t]*`{1,2})[ \t]*$/, '$1$2') : out
+  return text.replace(/```[\w-]*[^\S\n]*\n[\s\S]*?(```|$)/g, '').trim()
+}
 
 export const altText = (a: ChatAlt, edit: boolean) => (edit ? proseOf(a.raw) : proseOf(a.raw) || (a.hidden ? '' : a.raw.trim()))
 
@@ -194,7 +221,8 @@ export function chatTokens(c: ChatConv): number {
 }
 
 export function formatTokens(n: number): string {
-  return n >= 10000 ? `约 ${(n / 10000).toFixed(1)} 万 token` : `约 ${(n / 1000).toFixed(1)} 千 token`
+  if (currentLang() === 'en') return tr('ai.aboutKTokens', { v0: (n / 1000).toFixed(1) })
+  return n >= 10000 ? tr('ai.aboutTenThousandTokens', { v0: (n / 10000).toFixed(1) }) : tr('ai.aboutKTokens', { v0: (n / 1000).toFixed(1) })
 }
 
 export function lastUsage(c: ChatConv): ChatUsage | undefined {

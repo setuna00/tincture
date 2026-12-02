@@ -20,6 +20,7 @@ vi.mock('./prefs', () => ({ usePrefs: {}, newDocSettings: vi.fn() }))
 vi.mock('./nai', () => ({ useNai: {} }))
 vi.mock('./right-panel', () => ({ useToolsMenu: {} }))
 vi.mock('./tabs', () => ({ getDocStore: vi.fn(), useTabs: {} }))
+vi.mock('./template-card', () => ({ openCardImport: vi.fn(() => false) }))
 
 const updateSettings = vi.fn()
 const store = { getState: () => ({ doc: { settings: defaultSettings() }, updateSettings }) } as unknown as DocStore

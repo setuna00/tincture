@@ -1,4 +1,7 @@
-export const TEXT_HINT = '逗号分隔，末尾逗号可有可无 · 点击外部 / Ctrl+↵ / Esc 完成并拆分为 tag'
+import { i18n, t as tr } from '@/i18n'
+export let TEXT_HINT = tr('shell.textHint')
+// Preserve the shared string export for pages localized in later batches.
+i18n.on('languageChanged', () => { TEXT_HINT = tr('shell.textHint') })
 
 export function subscribePanelFocus(update: () => void) {
   const events = ['pointerover', 'pointerout', 'focusin', 'focusout']

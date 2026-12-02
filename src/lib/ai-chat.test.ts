@@ -8,6 +8,8 @@ import {
   MODE_LINE,
   actionNote,
   altText,
+  canUndoCard,
+  cardUndoKey,
   chatMessages,
   chatSystem,
   chatTokens,
@@ -17,6 +19,7 @@ import {
   placeOf,
   proseOf,
   unknownWords,
+  usersByReply,
   userTurn,
   type CardStatus,
   type ChatAiMsg,
@@ -38,6 +41,27 @@ const apply = (base: Doc, raw: string) => {
   const plan = planReply(base, findAiJson(raw)!, OPTS)
   return applyPlan(base, plan, new Set(plan.changes.filter((c) => c.defaultOn).map((c) => c.key)))
 }
+it('pairs replies with the preceding user message across notes and consecutive replies', () => {
+  const doc = sampleDoc()
+  const first = user([], doc, 'first')
+  const second = user([], doc, 'second')
+  const [orphan, a, b, c] = ['orphan', 'a', 'b', 'c'].map((text) => ai(text))
+  const users = usersByReply([orphan, first, { id: id(), role: 'note', text: '' }, a, b, second, c])
+  expect([...users.entries()]).toEqual([[a, first], [b, first], [c, second]])
+})
+
+it('卡片撤销检查出图张数和标题，旧卡片不能撤销', () => {
+  const before = sampleDoc()
+  const after = apply(before, editReply(before, ['night']))
+  const card = { status: 'applied' as const, afterKey: docKey(after, OPTS), undoKey: cardUndoKey(after) }
+  expect(canUndoCard(card, after)).toBe(true)
+  const resizedBatch = { ...after, settings: { ...after.settings, gen: { ...after.settings.gen, nSamples: (after.settings.gen.nSamples ?? 1) + 1 } } }
+  expect(docKey(resizedBatch, OPTS)).toBe(card.afterKey)
+  expect(canUndoCard(card, resizedBatch)).toBe(false)
+  expect(canUndoCard(card, { ...after, meta: { ...after.meta, title: after.meta.title + '!' } })).toBe(false)
+  expect(canUndoCard({ status: 'applied', afterKey: card.afterKey }, after)).toBe(false)
+})
+
 const isPrefix = <T,>(a: T[], b: T[]) => a.length <= b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]))
 
 describe('发出去的（追加式）', () => {
@@ -145,6 +169,15 @@ describe('[Editor] 说明', () => {
   ] as const)('%s', (_n, status, doc, note) => {
     expect(editorNote(after(status), doc, OPTS)).toBe(note)
   })
+  it('部分应用带拒绝清单：逐条列出（含理由）；规则写明拒绝只管那一次', () => {
+    const msgs = after('reviewed')
+    const last = msgs[msgs.length - 1]
+    if (last.role !== 'ai') throw new Error('no ai')
+    last.alts[0].card!.rejected = ['主体: adding "night" (reason: 要白天)', '场景：添加 sunset']
+    expect(editorNote(msgs, d1, OPTS)).toBe('[Editor] The user reviewed your last edit and applied part of it. Rejected:\n- 主体: adding "night" (reason: 要白天)\n- 场景：添加 sunset')
+    expect(CHAT_RULE).toContain('A rejection is about that edit only, not a standing rule.')
+    expect(CHAT_RULE).not.toContain("Don't propose again")
+  })
   it('上一条是问答：文档变了说一句，没变不说；还没有 AI 的回答不说', () => {
     const msgs: ChatMsg[] = []
     msgs.push(user(msgs, d0, '有没有冲突', false), ai('没有。'))
@@ -163,6 +196,18 @@ describe('显示', () => {
     expect(altText(alt, true)).toBe('')
     expect(altText(alt, false)).toBe('```json\n{}\n```')
     expect(altText({ ...alt, hidden: true }, false)).toBe('')
+  })
+  it.each(['`', '``', '```', '```j', '```json'])('只在流式显示中隐藏末行未收完的围栏 %s', (fence) => {
+    expect(proseOf(fence, true)).toBe('')
+    expect(proseOf(`use \`x\`\r\n${fence}`, true)).toBe('use `x`')
+    expect(proseOf(fence)).toBe(fence)
+  })
+  it('保留行末的行内代码', () => {
+    expect(proseOf('use `x`', true)).toBe('use `x`')
+  })
+  it('流式时跟在文字后面的围栏、收尾围栏也不显示', () => {
+    expect(proseOf('改好了：```json', true)).toBe('改好了：')
+    expect(proseOf('```json\n{}\n```', true)).toBe('')
   })
   it('token 数：服务回了用量 = 最后一次的输入 + 输出；没回按字数估', () => {
     const d0 = sampleDoc()

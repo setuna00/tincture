@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -9,17 +8,16 @@ const pad = (n) => String(n).padStart(2, '0')
 const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const stamp = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s.trim()) ? s.trim() : localDate(new Date(s.trim())))
 const mtime = (file) => localDate(statSync(file).mtime)
-const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
-const gitDate = (paths) => (git(['status', '--porcelain', '--', ...paths]) ? localDate(new Date()) : git(['log', '-1', '--format=%cs', '--', ...paths]))
 
+// Dates without a fetched-at file are written here by hand when the data changes (git history is not usable: the public repo has one commit).
 export const SOURCES = {
   tags: () => stamp(readFileSync(`${RAW}/danbooru/fetched-at.txt`, 'utf8')),
-  naiOld: () => gitDate(['data/tags/nai-old.tsv']),
+  naiOld: () => '2026-10-19',
   ratings: () => '2024-12',
   cooc: () => '2025-05',
-  tree: () => gitDate(['data/tags/tree', 'data/tags/nsfw.tsv']),
-  zh: () => gitDate(['data/zh', ':!data/zh/wiki.tsv', ':!data/zh/wiki-style.md']),
-  wiki: () => gitDate(['data/zh/wiki.tsv', 'data/zh/wiki-style.md']),
+  tree: () => '2026-10-16',
+  zh: () => '2026-10-17',
+  wiki: () => '2026-10-16',
   chars: () => '2024-12',
   artists: () => stamp(JSON.parse(readFileSync(`${RAW}/artists/list.json`, 'utf8')).fetchedAt),
   artistsPop: () => '2024-12',

@@ -73,9 +73,10 @@ const CONFLICT_PAIRS: [string, string][] = [
 ]
 const EXCLUSIVE_FAMILIES: ((name: string, t?: TagEntry) => string | null)[] = [
   (_, t) => (t?.group === '人数' ? 'count' : null),
-  (n) => (/^(black|blonde|brown|white|grey|silver|red|pink|purple|blue|green|aqua|orange|multicolored) hair$/.test(n) ? 'hair-color' : null),
-  (n) => (/^(very short|short|medium|long|very long|absurdly long) hair$/.test(n) ? 'hair-length' : null),
-  (n) => (/^(black|brown|red|pink|purple|blue|green|aqua|yellow|orange|grey) eyes$/.test(n) ? 'eye-color' : null),
+  (n, t) => (/^(black|blonde|brown|white|grey|silver|red|pink|purple|blue|green|aqua|orange|multicolored) hair$/.test(n) || (t?.group === '发色' && n.endsWith(' hair')) ? 'hair-color' : null),
+  (n, t) => (/^(very short|short|medium|long|very long|absurdly long) hair$/.test(n) || (t?.group === '发长' && n.endsWith(' hair')) ? 'hair-length' : null),
+  (n, t) => (/^(black|brown|red|pink|purple|blue|green|aqua|yellow|orange|grey) eyes$/.test(n) || (t?.group === '眼睛颜色' && n.endsWith(' eyes')) ? 'eye-color' : null),
+  (_, t) => (t?.group === '时间' ? 'time' : null),
   (n) => (/^(low|medium|high|ultra) complexity$/.test(n) ? 'complexity' : null),
   (n) => (/^(aesthetic|very aesthetic|top aesthetic|displeasing|very displeasing)$/.test(n) ? 'aesthetic' : null),
   (n) => (/^(open|closed) mouth$/.test(n) ? 'mouth' : null),

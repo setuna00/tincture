@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect } from 'react'
 import { SidebarRightIcon } from '@hugeicons/core-free-icons'
 import { CopyPane } from '@/components/export-panel'
@@ -12,11 +14,12 @@ import { useRightTab, type RightTab } from '@/store/right-panel'
 import { loadVersions } from '@/store/versions'
 
 const TABS: { id: RightTab; label: string; sub?: string }[] = [
-  { id: 'gen', label: '图片生成', sub: '(API)' },
-  { id: 'copy', label: '提示词复制' },
+  { id: 'gen', get label() { return tr('editor.rightPanel.imageGeneration') }, sub: '(API)' },
+  { id: 'copy', get label() { return tr('editor.rightPanel.copyPrompts') } },
 ]
 
 export function RightPanel({ tabId }: { tabId: string }) {
+  useTranslation()
   const tab = useRightTab()
   const docId = useDocId(tabId)
   useEffect(() => {
@@ -26,7 +29,7 @@ export function RightPanel({ tabId }: { tabId: string }) {
   return (
     <aside className="flex h-full min-h-0 flex-col bg-shell" data-testid="export-panel" data-tab={tab}>
       <header className="flex h-11 shrink-0 items-stretch border-b border-line pr-1.5 pl-1">
-        <nav className="flex" aria-label="右栏">
+        <nav className="flex" aria-label={tr('editor.rightPanel.rightPanel')}>
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -43,8 +46,8 @@ export function RightPanel({ tabId }: { tabId: string }) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-0.5">
-          <Tip label="收起右栏">
-            <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={() => usePrefs.getState().set({ exportOpen: false })} aria-label="收起右栏" data-testid="export-collapse">
+          <Tip label={tr('editor.rightPanel.collapseRightPanel')}>
+            <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={() => usePrefs.getState().set({ exportOpen: false })} aria-label={tr('editor.rightPanel.collapseRightPanel')} data-testid="export-collapse">
               <Icon icon={SidebarRightIcon} size={16} />
             </Button>
           </Tip>

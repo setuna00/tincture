@@ -1,7 +1,9 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ImageNotFound01Icon, StarIcon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, ImageNotFound01Icon, StarIcon } from '@hugeicons/core-free-icons'
 import { canDragOut, dragOutProps } from '@/components/gen/drag-out'
 import { Icon } from '@/components/icon'
 import { SelMark } from '@/components/sel-mark'
@@ -11,7 +13,7 @@ import { hitTest, justify, locate, neighbor, type LaidRow } from '@/lib/gallery'
 import type { Entry, Stack } from '@/lib/gallery-stacks'
 import { markShown, thumbUrl, wantThumb, wasShown } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
-import { toggleFav, useGalleryUi, useMarks } from '@/store/gallery'
+import { emptyGallerySelection, toggleFav, useGalleryUi, useMarks } from '@/store/gallery'
 import { pickCover } from '@/store/gallery-marks'
 import { imageBlob, type GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
@@ -35,23 +37,46 @@ const HEAD_H = 28
 const GROUP_GAP = 12
 const CAPTION_H = 22
 
-function layout(units: Unit[], width: number, rowH: number, caption: number): { rows: LaidRow[]; heads: { label: string; count: number; y: number }[] } {
+/** A titled run of units; `fold` marks a document heading that folds (n = 0 while folded). */
+export interface GridSection {
+  key: string
+  label: string
+  count: number
+  n: number
+  fold?: { open: boolean }
+}
+
+type Head = GridSection & { y: number }
+
+function layout(units: Unit[], width: number, rowH: number, caption: number, sections: readonly GridSection[] | null): { rows: LaidRow[]; heads: Head[]; height: number } {
   const boxes = units.map((u) => ({ w: u.img.width, h: u.img.height }))
   const lay = (list: typeof boxes) => justify(list, width, rowH, GAP).map((r, k) => (caption ? { ...r, y: r.y + k * caption } : r))
-  const split = units.findIndex((u) => !u.stack)
-  if (split <= 0) return { rows: lay(boxes), heads: [] }
-  const a = lay(boxes.slice(0, split))
-  const b = lay(boxes.slice(split))
-  if (!a.length || !b.length) return { rows: [...a, ...b], heads: [] }
-  const last = a[a.length - 1]
-  const bHead = HEAD_H + last.y + last.h + caption + GAP + GROUP_GAP
-  return {
-    rows: [...a.map((r) => ({ ...r, y: r.y + HEAD_H })), ...b.map((r) => ({ ...r, y: r.y + bHead + HEAD_H, items: r.items.map((it) => ({ ...it, index: it.index + split })) }))],
-    heads: [
-      { label: '叠', count: split, y: 0 },
-      { label: '单张', count: units.length - split, y: bHead },
-    ],
+  const end = (rows: LaidRow[]) => (rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h + caption : 0)
+  if (!sections) {
+    const split = units.findIndex((u) => !u.stack)
+    if (split <= 0 || split === units.length) {
+      const rows = lay(boxes)
+      return { rows, heads: [], height: end(rows) }
+    }
+    sections = [
+      { key: 'stack', label: tr('gallery.grid.stacks'), count: split, n: split },
+      { key: 'one', label: tr('gallery.grid.singleImages'), count: units.length - split, n: units.length - split },
+    ]
   }
+  const rows: LaidRow[] = []
+  const heads: Head[] = []
+  let y = 0
+  let start = 0
+  for (const s of sections) {
+    if (heads.length) y += GROUP_GAP
+    heads.push({ ...s, y })
+    y += HEAD_H
+    const part = lay(boxes.slice(start, start + s.n)).map((r) => ({ ...r, y: r.y + y, items: r.items.map((it) => ({ ...it, index: it.index + start })) }))
+    rows.push(...part)
+    if (part.length) y = end(part) + GAP
+    start += s.n
+  }
+  return { rows, heads, height: y }
 }
 
 function range(units: Unit[], a: number, b: number): string[] {
@@ -61,7 +86,10 @@ function range(units: Unit[], a: number, b: number): string[] {
 
 let lastScroll = 0
 
-export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; resetKey: string; hidden: boolean }) {
+const optionId = (unit: Unit) => `gallery-option-${encodeURIComponent(unit.key)}`
+
+export function GalleryGrid({ label, entries, sections = null, onFold, resetKey, hidden }: { label: string; entries: Entry[]; sections?: readonly GridSection[] | null; onFold?: (key: string) => void; resetKey: string; hidden: boolean }) {
+  const { i18n } = useTranslation()
   const root = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
@@ -87,7 +115,7 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
   const caption = usePrefs((s) => s.galleryNames) ? CAPTION_H : 0
   const namer = useGalleryNamer()
   const units: Unit[] = useMemo(() => entries.map((e) => (e.kind === 'one' ? { key: `i:${e.img.id}`, ids: [e.img.id], img: e.img } : { key: `s:${e.stack.key}`, ids: e.stack.items.map((x) => x.id), img: e.stack.cover, stack: e.stack })), [entries])
-  const { rows, heads } = useMemo(() => layout(units, width, rowH, caption), [units, width, rowH, caption])
+  const { rows, heads, height } = useMemo(() => layout(units, width, rowH, caption, sections), [units, width, rowH, caption, sections, i18n.language])
   const unitOf = useMemo(() => {
     const m = new Map<string, number>()
     units.forEach((u, i) => u.ids.forEach((id) => m.set(id, i)))
@@ -216,7 +244,7 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
   useHotkeys(
     'f2',
     (e) => {
-      if (overlayOpen() || document.activeElement?.closest('[data-testid=gallery-nav]')) return
+      if (overlayOpen() || document.activeElement?.closest('[data-gallery-nav]')) return
       const set = new Set(useGalleryUi.getState().selected)
       if (!set.size || !units.some((u) => u.ids.length === set.size && u.ids.every((id) => set.has(id)))) return
       e.preventDefault()
@@ -230,7 +258,7 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
     () => {
       if (overlayOpen()) return
       const ui = useGalleryUi.getState()
-      if (ui.selected.length) ui.set({ selected: [], anchor: null })
+      if (ui.selected.length) ui.set(emptyGallerySelection())
       else if (ui.inStack) ui.set({ inStack: null })
     },
     keys,
@@ -301,7 +329,7 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
     const d = drag.current
     drag.current = null
     setBox(null)
-    if (d && !d.moved && !d.base.length) useGalleryUi.getState().set({ selected: [], anchor: null })
+    if (d && !d.moved && !d.base.length) useGalleryUi.getState().set(emptyGallerySelection())
   }
   const onDoubleClick = (e: React.MouseEvent) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-unit]')
@@ -325,14 +353,22 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
   const selected = useGalleryUi((s) => s.selected)
   const selSet = useMemo(() => new Set(selected), [selected])
   const fav = useMarks((s) => s.fav)
+  const cursor = useGalleryUi((s) => s.cursor)
   const vitems = virt.getVirtualItems()
+  const active = cursor == null ? undefined : unitOf.get(cursor)
+  const activeId = active !== undefined && vitems.some((v) => rows[v.index]?.items.some((item) => item.index === active)) ? optionId(units[active]) : undefined
   return (
     <ScrollArea ref={root} className={cn('min-h-0 flex-1', hidden && 'invisible')} inert={hidden} data-testid="gallery-grid" data-rowh={rowH}>
       <div className="px-6">
         <div
           ref={content}
-          className="relative select-none"
-          style={{ height: Math.max(virt.getTotalSize(), 0) }}
+          className="gal-listbox relative select-none"
+          role="listbox"
+          tabIndex={0}
+          aria-multiselectable="true"
+          aria-label={label}
+          aria-activedescendant={activeId}
+          style={{ height: Math.max(virt.getTotalSize(), PAD_TOP + height + PAD_BOTTOM - GAP) }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -349,6 +385,8 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
                 return (
                   <StackCell
                     key={u.key}
+                    id={optionId(u)}
+                    active={it.index === active}
                     unit={it.index}
                     stack={u.stack}
                     x={it.x}
@@ -358,21 +396,41 @@ export function GalleryGrid({ entries, resetKey, hidden }: { entries: Entry[]; r
                     selected={u.ids.every((id) => selSet.has(id))}
                     solo={selSet.size === u.ids.length && u.ids.every((id) => selSet.has(id))}
                     fav={u.ids.some((id) => fav[id])}
-                    name={caption ? namer.stack(u.stack.items, u.stack.cover) : undefined}
+                    name={namer.stack(u.stack.items, u.stack.cover)}
+                    showName={!!caption}
                     dragImgs={dragImgs}
                     onDragOut={onDragOut}
                     onDragStart={onDragStart}
                   />
                 )
-              return <Cell key={u.key} unit={it.index} img={u.img} x={it.x} y={vr.start} w={it.w} h={row.h} selected={selSet.has(u.img.id)} fav={!!fav[u.img.id]} name={caption ? namer.image(u.img) : undefined} dragImgs={dragImgs} onDragOut={onDragOut} onDragStart={onDragStart} />
+              return <Cell key={u.key} id={optionId(u)} active={it.index === active} unit={it.index} img={u.img} x={it.x} y={vr.start} w={it.w} h={row.h} selected={selSet.has(u.img.id)} fav={!!fav[u.img.id]} name={namer.image(u.img)} showName={!!caption} dragImgs={dragImgs} onDragOut={onDragOut} onDragStart={onDragStart} />
             })
           })}
-          {heads.map((h) => (
-            <div key={h.label} className="gal-group" style={{ top: PAD_TOP + h.y, height: HEAD_H }} data-testid="gallery-group">
-              <span>{h.label}</span>
-              <span className="tabular-nums">{h.count}</span>
-            </div>
-          ))}
+          {heads.map((h) =>
+            h.fold ? (
+              <button
+                key={h.key}
+                type="button"
+                className="gal-group gal-doc-head"
+                style={{ top: PAD_TOP + h.y, height: HEAD_H }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={() => onFold?.(h.key)}
+                aria-expanded={h.fold.open}
+                data-doc={h.key}
+                data-testid="gallery-doc-head"
+              >
+                <Icon icon={ArrowRight01Icon} size={12} className={cn('shrink-0 transition-transform duration-200', h.fold.open && 'rotate-90')} />
+                <span className="truncate">{h.label}</span>
+                <span className="tabular-nums">{h.count}</span>
+              </button>
+            ) : (
+              <div key={h.key} className="gal-group" style={{ top: PAD_TOP + h.y, height: HEAD_H }} data-testid="gallery-group">
+                <span>{h.label}</span>
+                <span className="tabular-nums">{h.count}</span>
+              </div>
+            ),
+          )}
           {box && <div className="gal-marquee" style={{ left: box.x, top: box.y + PAD_TOP, width: box.w, height: box.h }} data-testid="gallery-marquee" />}
         </div>
       </div>
@@ -404,6 +462,8 @@ function dragProps(unit: number, dragImgs: (unit: number) => GenImage[], onDragO
 }
 
 const Cell = memo(function Cell({
+  id,
+  active,
   unit,
   img,
   x,
@@ -413,6 +473,7 @@ const Cell = memo(function Cell({
   selected,
   fav,
   name,
+  showName,
   dragImgs,
   onDragOut,
   onDragStart,
@@ -425,27 +486,37 @@ const Cell = memo(function Cell({
   h: number
   selected: boolean
   fav: boolean
-  name?: string
+  id: string
+  active: boolean
+  name: string
+  showName: boolean
   dragImgs: (unit: number) => GenImage[]
   onDragOut: () => void
   onDragStart: (e: ReactDragEvent<HTMLElement>, unit: number) => void
 }) {
+  useTranslation()
   const inTrash = useGalleryUi((s) => s.scope === 'trash')
   const { url, ready, onLoad } = useThumb(img.missing ? undefined : img)
   return (
     <div
       className="gal-cell"
+      id={id}
+      data-active={active ? '' : undefined}
+      role="option"
+      aria-label={name}
+      aria-selected={selected}
       style={{ left: x, top: y, width: w, height: h }}
       data-unit={unit}
       data-gid={img.id}
+      data-doc-unit={img.tabId}
       data-selected={selected ? '' : undefined}
       data-fav={fav ? '' : undefined}
       data-testid="gallery-cell"
       {...dragProps(unit, dragImgs, onDragOut, onDragStart)}
     >
-      {img.missing ? <Missing /> : url ? <img src={url} alt="" draggable={false} decoding="async" className="gal-img" data-ready={ready ? '' : undefined} onLoad={onLoad} /> : url === null ? <span className="gal-fail">无法显示</span> : null}
+      {img.missing ? <Missing /> : url ? <img src={url} alt="" draggable={false} decoding="async" className="gal-img" data-ready={ready ? '' : undefined} onLoad={onLoad} /> : url === null ? <span className="gal-fail">{tr('gallery.grid.cannotDisplay')}</span> : null}
       <SelMark />
-      {name !== undefined && (
+      {showName && (
         <span className="gal-caption" data-testid="gallery-caption">
           {name}
         </span>
@@ -458,7 +529,7 @@ const Cell = memo(function Cell({
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={() => toggleFav([img.id])}
-          aria-label={fav ? '取消收藏' : '收藏'}
+          aria-label={fav ? tr('gallery.grid.removeFromFavorites') : tr('gallery.grid.favorite')}
           data-testid="gallery-star"
         >
           <Icon icon={StarIcon} size={14} className={fav ? 'fav-on' : undefined} />
@@ -469,6 +540,8 @@ const Cell = memo(function Cell({
 })
 
 const StackCell = memo(function StackCell({
+  id,
+  active,
   unit,
   stack,
   x,
@@ -479,6 +552,7 @@ const StackCell = memo(function StackCell({
   solo,
   fav,
   name,
+  showName,
   dragImgs,
   onDragOut,
   onDragStart,
@@ -492,11 +566,15 @@ const StackCell = memo(function StackCell({
   selected: boolean
   solo: boolean
   fav: boolean
-  name?: string
+  id: string
+  active: boolean
+  name: string
+  showName: boolean
   dragImgs: (unit: number) => GenImage[]
   onDragOut: () => void
   onDragStart: (e: ReactDragEvent<HTMLElement>, unit: number) => void
 }) {
+  useTranslation()
   const inTrash = useGalleryUi((s) => s.scope === 'trash')
   const el = useRef<HTMLDivElement>(null)
   const frames = stack.frames
@@ -539,19 +617,27 @@ const StackCell = memo(function StackCell({
   useEffect(() => () => save(), [])
   useEffect(() => {
     if (!armed) return
+    const releases: (() => void)[] = []
     for (const d of [1, -1]) {
       const img = frames[(cur + d + frames.length) % frames.length]
-      if (img) wantThumb(img.id, () => imageBlob(img), () => {})
+      if (img && !img.missing) releases.push(wantThumb(img.id, () => imageBlob(img), () => {}))
     }
+    return () => releases.forEach((release) => release())
   }, [armed, cur, frames])
   const n = stack.items.length
   return (
     <div
       ref={el}
       className="gal-stack"
+      id={id}
+      data-active={active ? '' : undefined}
+      role="option"
+      aria-label={`${name} · ${tr('gallery.detail.images', { v0: n, count: n })}`}
+      aria-selected={selected}
       style={{ left: x, top: y, width: w, height: h }}
       data-unit={unit}
       data-key={stack.key}
+      data-doc-unit={stack.cover.tabId}
       data-selected={selected ? '' : undefined}
       data-fav={fav ? '' : undefined}
       data-armed={armed ? '' : undefined}
@@ -562,7 +648,7 @@ const StackCell = memo(function StackCell({
       {...dragProps(unit, dragImgs, onDragOut, onDragStart)}
     >
       <div className="gal-stack-face">
-        {shown.missing ? <Missing /> : face.url ? <img src={face.url} alt="" draggable={false} decoding="async" className={cn('gal-img', out && 'gal-shuffle-in')} data-ready={face.ready ? '' : undefined} onLoad={face.onLoad} /> : face.url === null ? <span className="gal-fail">无法显示</span> : null}
+        {shown.missing ? <Missing /> : face.url ? <img src={face.url} alt="" draggable={false} decoding="async" className={cn('gal-img', out && 'gal-shuffle-in')} data-ready={face.ready ? '' : undefined} onLoad={face.onLoad} /> : face.url === null ? <span className="gal-fail">{tr('gallery.grid.cannotDisplay')}</span> : null}
         {out && prev.url && <img key={out.t} src={prev.url} alt="" draggable={false} className="gal-img gal-shuffle-out" data-ready="" data-dir={out.dir} onAnimationEnd={() => setOut(null)} />}
         <SelMark />
         {frames.length > 1 && (
@@ -580,13 +666,13 @@ const StackCell = memo(function StackCell({
             onPointerDown={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             onClick={() => toggleFav(stack.items.map((x) => x.id))}
-            aria-label={fav ? `取消收藏 ${n} 张` : `收藏 ${n} 张`}
+            aria-label={fav ? tr('gallery.grid.removeImagesFromFavorites', { v0: n, count: n }) : tr('gallery.grid.favoriteImages', { v0: n, count: n })}
             data-testid="gallery-star"
           >
             <Icon icon={StarIcon} size={14} className={fav ? 'fav-on' : undefined} />
           </button>
         )}
-        <Tip label={`查看全部 ${n} 张（双击）`}>
+        <Tip label={tr('gallery.grid.viewAllImagesDoubleClick', { v0: n, count: n })}>
           <button
             type="button"
             tabIndex={-1}
@@ -594,14 +680,14 @@ const StackCell = memo(function StackCell({
             onPointerDown={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             onClick={() => enterStack(stack.key)}
-            aria-label={`查看全部 ${n} 张`}
+            aria-label={tr('gallery.grid.viewAllImages', { v0: n, count: n })}
             data-testid="gallery-stack-open"
           >
             ×{n}
           </button>
         </Tip>
       </div>
-      {name !== undefined && (
+      {showName && (
         <span className="gal-caption gal-stack-caption" data-testid="gallery-caption">
           {name}
         </span>
@@ -611,10 +697,9 @@ const StackCell = memo(function StackCell({
 })
 
 function Missing() {
+  useTranslation()
   return (
     <span className="gal-missing" data-testid="gallery-cell-missing">
-      <Icon icon={ImageNotFound01Icon} size={18} />
-      图片文件已丢失
-    </span>
+      <Icon icon={ImageNotFound01Icon} size={18} />{tr('gallery.grid.imageFileIsMissing')}</span>
   )
 }

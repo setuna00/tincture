@@ -1,4 +1,5 @@
 // Desktop API keys belong in encrypted app storage, never in the portable image library.
+import { t as tr } from '@/i18n'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { listAiModels, type AiErrorType, type AiKind, type AiServiceReq } from '@/lib/ai-api'
@@ -24,12 +25,12 @@ export const AI_PRESETS: readonly AiPreset[] = [
   { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', url: 'https://api.anthropic.com/v1' },
   { id: 'gemini', name: 'Gemini', kind: 'google', url: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'openrouter', name: 'OpenRouter', kind: 'compatible', url: 'https://openrouter.ai/api/v1' },
-  { id: 'siliconflow', name: '硅基流动', kind: 'compatible', url: 'https://api.siliconflow.cn/v1' },
+  { id: 'siliconflow', get name() { return tr('settings.siliconflow') }, kind: 'compatible', url: 'https://api.siliconflow.cn/v1' },
   { id: 'kimi', name: 'Kimi', kind: 'compatible', url: 'https://api.moonshot.cn/v1' },
-  { id: 'zhipu', name: '智谱', kind: 'compatible', url: 'https://open.bigmodel.cn/api/paas/v4' },
-  { id: 'qwen', name: '通义千问', kind: 'compatible', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { id: 'doubao', name: '豆包', kind: 'compatible', url: 'https://ark.cn-beijing.volces.com/api/v3' },
-  { id: 'custom', name: '自定义', kind: 'compatible', url: '' },
+  { id: 'zhipu', get name() { return tr('settings.zhipu') }, kind: 'compatible', url: 'https://open.bigmodel.cn/api/paas/v4' },
+  { id: 'qwen', get name() { return tr('settings.qwen') }, kind: 'compatible', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { id: 'doubao', get name() { return tr('settings.doubao') }, kind: 'compatible', url: 'https://ark.cn-beijing.volces.com/api/v3' },
+  { id: 'custom', get name() { return tr('parameters.custom') }, kind: 'compatible', url: '' },
 ]
 export const presetOf = (id: AiPresetId): AiPreset => AI_PRESETS.find((p) => p.id === id) ?? AI_PRESETS[AI_PRESETS.length - 1]
 
@@ -78,9 +79,9 @@ export const serviceKey = (s: Pick<AiServiceConf, 'preset' | 'key'>) => (presetO
 export function serviceName(s: Pick<AiServiceConf, 'preset' | 'url'>): string {
   if (s.preset !== 'custom') return presetOf(s.preset).name
   try {
-    return new URL(s.url).host || '自定义'
+    return new URL(s.url).host || tr('parameters.custom')
   } catch {
-    return '自定义'
+    return tr('parameters.custom')
   }
 }
 export function serviceReq(s: AiServiceConf): AiServiceReq {
@@ -88,15 +89,15 @@ export function serviceReq(s: AiServiceConf): AiServiceReq {
   return { kind: p.kind, url: serviceUrl(s), model: s.model.trim(), ...(p.maxTokens ? { maxTokens: p.maxTokens } : {}) }
 }
 export const AI_ERROR_TEXT: Record<AiErrorType, string> = {
-  unauthorized: '无法连接：API Key 无效',
-  quota: '无法请求：额度不足或请求过于频繁',
-  network: '无法连接：网络错误',
-  timeout: '无法连接：网络错误',
-  blocked: '已被 AI 服务拒绝（内容审核）',
-  server: '无法请求：AI 服务返回错误',
+  get unauthorized() { return tr('settings.invalidApiKey') },
+  get quota() { return tr('settings.quotaError') },
+  get network() { return tr('settings.networkError') },
+  get timeout() { return tr('settings.networkError') },
+  get blocked() { return tr('settings.blockedError') },
+  get server() { return tr('settings.serverError') },
 }
 export const aiErrorText = (error: AiErrorType, s: Pick<AiServiceConf, 'preset'>) =>
-  error === 'unauthorized' && presetOf(s.preset).naiToken ? '无法连接：NAI 令牌无效' : AI_ERROR_TEXT[error]
+  error === 'unauthorized' && presetOf(s.preset).naiToken ? tr('settings.invalidNaiToken') : AI_ERROR_TEXT[error]
 
 export const newServiceId = () => newId('ai')
 export const newRuleId = () => newId('rule')
@@ -155,3 +156,16 @@ export const useAi = create<AiState>()(
 )
 
 export const currentService = (st: Pick<AiSettings, 'services' | 'current'>) => st.services.find((s) => s.id === st.current) ?? st.services[0] ?? null
+
+export function removeServiceWithUndo(id: string) {
+  const { services, removeService } = useAi.getState()
+  const index = services.findIndex((s) => s.id === id)
+  const removed = services[index]
+  removeService(id)
+  return async () => {
+    const latest = useAi.getState()
+    if (!removed || latest.services.some((s) => s.id === id)) return
+    useAi.setState({ services: latest.services.toSpliced(index, 0, removed), current: latest.current ?? id })
+    await latest.check(id)
+  }
+}

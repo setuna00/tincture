@@ -1,6 +1,9 @@
 import type { Chip, Doc, Section } from '@/types'
+import type { CharacterTemplate } from '@/store/library'
 import type { GenImage } from '@/store/storage'
+import { matchTemplate } from './char-template'
 import { factsOf } from './gallery'
+import { IMPORTED } from './gallery-ids'
 import { versionKey } from './versions'
 
 export type StackMode = 'off' | 'version' | 'near'
@@ -36,7 +39,7 @@ export function isNear(a: Pick<Doc, 'base' | 'characters'>, b: Pick<Doc, 'base' 
   return changes <= Math.max(3, Math.ceil(size * 0.15))
 }
 
-export function seriesOf(images: readonly GenImage[], importedTab = 'imported'): Map<string, number> {
+export function seriesOf(images: readonly GenImage[], importedTab = IMPORTED): Map<string, number> {
   const docs = new Map<string, Map<number, Doc>>()
   for (const img of images) {
     if (img.tabId === importedTab || img.version == null) continue
@@ -71,7 +74,7 @@ export function adoptSource(images: readonly GenImage[]): GenImage[] {
   return changed ? out : (images as GenImage[])
 }
 
-export function stackKey(img: GenImage, mode: StackMode, series: Map<string, number>, importedTab = 'imported'): string | null {
+export function stackKey(img: GenImage, mode: StackMode, series: Map<string, number>, importedTab = IMPORTED): string | null {
   if (mode === 'off') return null
   if (img.tabId === importedTab) return `imp:${versionKey(img.doc)}`
   if (!img.versionId) return null
@@ -95,7 +98,7 @@ export function makeStack(key: string, items: readonly GenImage[], fav: Record<s
   return { key, items: sorted, cover: coverOf(sorted, fav, covers), versions, frames }
 }
 
-export function buildEntries(visible: readonly GenImage[], mode: StackMode, fav: Record<string, true>, series: Map<string, number>, importedTab = 'imported', covers: Record<string, number> = {}): Entry[] {
+export function buildEntries(visible: readonly GenImage[], mode: StackMode, fav: Record<string, true>, series: Map<string, number>, importedTab = IMPORTED, covers: Record<string, number> = {}): Entry[] {
   if (mode === 'off') return visible.map((img) => ({ kind: 'one', img }))
   const groups = new Map<string, GenImage[]>()
   const order: (string | GenImage)[] = []
@@ -137,11 +140,43 @@ export function sortEntries(entries: readonly Entry[], by: SortBy, dir: SortDir,
   return keyed.map((x) => x.e)
 }
 
-type ChipLike = Pick<Chip, 'text' | 'type' | 'weight' | 'disabled'>
+export interface DocSection {
+  key: string
+  title: string
+  count: number
+  entries: Entry[]
+}
+
+/**
+ * Split sorted entries by document (stacks never span documents). Order: time = each document's newest image, name = title, tags = newest first.
+ * `tail` keys always come last in that order (other images, then imported); `keyOf` folds documents into such a key.
+ */
+export function groupByDoc(entries: readonly Entry[], by: SortBy, dir: SortDir, titleOf: (key: string) => string, tail: readonly string[], keyOf: (tabId: string) => string = (t) => t): DocSection[] {
+  const groups = new Map<string, DocSection & { latest: number }>()
+  for (const e of entries) {
+    const imgs = e.kind === 'one' ? [e.img] : e.stack.items
+    const tab = keyOf((e.kind === 'one' ? e.img : e.stack.cover).tabId)
+    let g = groups.get(tab)
+    if (!g) groups.set(tab, (g = { key: tab, title: titleOf(tab), count: 0, entries: [], latest: 0 }))
+    g.entries.push(e)
+    g.count += imgs.length
+    for (const x of imgs) if (x.createdAt > g.latest) g.latest = x.createdAt
+  }
+  const k = dir === 'asc' ? 1 : -1
+  const recent = (a: { latest: number }, b: { latest: number }) => b.latest - a.latest
+  return [...groups.values()]
+    .sort((a, b) => tail.indexOf(a.key) - tail.indexOf(b.key) || (by === 'time' ? (a.latest - b.latest) * k : by === 'name' ? compareNames(a.title, b.title) * k || recent(a, b) : recent(a, b)))
+    .map(({ latest: _latest, ...g }) => g)
+}
+
+type ChipLike =Pick<Chip, 'text' | 'type' | 'weight' | 'disabled'>
 const chipSig = (c: ChipLike) => `${c.type}\u0001${c.text.trim().toLowerCase()}\u0001${c.weight}\u0001${c.disabled ? 1 : 0}`
 export const chipsSig = (chips: readonly ChipLike[]) => chips.map(chipSig).join('\u0002')
 
-export function templatesUsed(doc: Pick<Doc, 'base' | 'characters'>, sectionSigs: ReadonlyMap<string, string>, sectionIds: ReadonlySet<string>, charIds: ReadonlySet<string>): string[] {
+type CharTpl = Pick<CharacterTemplate, 'id' | 'gender' | 'genderExtra' | 'prompt' | 'uc'>
+
+/** Templates an image uses unchanged: linked and not edited, or (unlinked / edited) with the same content — sections by chips, characters by `matchTemplate`. */
+export function templatesUsed(doc: Pick<Doc, 'base' | 'characters'>, sectionSigs: ReadonlyMap<string, string>, sectionIds: ReadonlySet<string>, chars: readonly CharTpl[]): string[] {
   const out = new Set<string>()
   const look = (s: Section) => {
     if (s.muted || !s.chips.length) return
@@ -152,7 +187,8 @@ export function templatesUsed(doc: Pick<Doc, 'base' | 'characters'>, sectionSigs
   for (const s of [...doc.base.prompt, ...doc.base.uc]) look(s)
   for (const c of doc.characters) {
     if (!c.enabled) continue
-    if (c.templateId && !c.templateEdited && charIds.has(c.templateId)) out.add(c.templateId)
+    if (c.templateId && !c.templateEdited && chars.some((t) => t.id === c.templateId)) out.add(c.templateId)
+    else for (const t of chars) if (t.prompt.length + t.uc.length && matchTemplate(c, t)) out.add(t.id)
     for (const s of [...c.prompt, ...c.uc]) look(s)
   }
   return [...out]

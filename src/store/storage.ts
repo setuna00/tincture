@@ -1,3 +1,4 @@
+import { currentLang, t as tr } from '@/i18n'
 // Journal unacknowledged unload writes for replay because keepalive requests are size-limited and delivery is not guaranteed.
 import { del, get, getMany, keys, set, update } from 'idb-keyval'
 import { toast } from 'sonner'
@@ -7,8 +8,23 @@ import type { Doc } from '@/types'
 
 export const BROWSER_ONLY = import.meta.env.VITE_BROWSER_ONLY === '1'
 
-const SERVER_KEYS = new Set(['pe:tabs', 'pe:library', 'pe:lists', 'pe:gacha', 'pe:gallery', 'pe:prefs', 'pe:tokens'])
-export const isLibraryKey = (key: string) => SERVER_KEYS.has(key) || key.startsWith('pe:doc:')
+const DOC_PREFIX = 'pe:doc:'
+export const STORAGE_KEY_LOCATIONS: ReadonlyMap<string, 'library' | 'local'> = new Map([
+  ['pe:tabs', 'library'],
+  ['pe:library', 'library'],
+  ['pe:lists', 'library'],
+  ['pe:gacha', 'library'],
+  ['pe:gallery', 'library'],
+  ['pe:prefs', 'library'],
+  ['pe:tokens', 'library'],
+  [DOC_PREFIX, 'library'],
+  ['pe:nai', 'local'],
+  ['pe:ai', 'local'],
+  ['pe:migrated', 'local'],
+  ['pe:seed', 'local'],
+  ['pe:unsent', 'local'],
+])
+export const isLibraryKey = (key: string) => STORAGE_KEY_LOCATIONS.get(key.startsWith(DOC_PREFIX) ? DOC_PREFIX : key) === 'library'
 export const isLibraryAsset = (key: string) => key.startsWith('tpl-img:') || key.startsWith('artist-img:') || key.startsWith('ref-img:') || key.startsWith('vibe-enc:')
 const onServer = (key: string) => !BROWSER_ONLY && isLibraryKey(key)
 
@@ -23,7 +39,7 @@ const isQuotaError = (e: unknown) => e instanceof DOMException && (e.name === 'Q
 function storeFailed(key: string, value: string) {
   unstored.set(key, value)
   if (toast.getToasts().some((t) => t.id === FULL_TOAST)) return
-  toast.error('浏览器存储空间已满，刷新后更改将丢失', { id: FULL_TOAST, description: '请删除不用的我的文档或模板', duration: Infinity })
+  toast.error(tr('storage.storageFull'), { id: FULL_TOAST, description: tr('storage.removeUnusedDocuments'), duration: Infinity })
 }
 
 function retryUnstored(key: string) {
@@ -71,8 +87,8 @@ const local = {
   },
 }
 
-/** Bind writes to this library ID so stale pages cannot write into a switched or reset library. */
-let libraryId = ''
+/** Bootstrap binds this identifier to both the database and its canonical directory. */
+let writeId = ''
 /** Do not send writes before storage startup; a page waiting for the app lock must not modify persisted data. */
 let started = false
 let stale = false
@@ -83,7 +99,7 @@ class Rejected extends Error {}
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
-  if (init.method && init.method !== 'GET') headers.set('x-pe-library', libraryId)
+  if (init.method && init.method !== 'GET') headers.set('x-pe-library', writeId)
   const r = await fetch(`/api${path}`, { ...init, headers })
   if (r.ok) return r
   const msg = await r.text().catch(() => '')
@@ -102,7 +118,7 @@ function onWriteError(e: unknown) {
   if (e instanceof Stale) return goStale()
   console.warn('无法写入图库文件夹', e)
   if (!toast.getToasts().some((t) => t.id === FAIL_TOAST))
-    toast.error('无法写入图库文件夹', { id: FAIL_TOAST, description: '更改尚未保存，将自动重试', duration: Infinity })
+    toast.error(tr('storage.cannotWriteLibrary'), { id: FAIL_TOAST, description: tr('storage.willRetrySaving'), duration: Infinity })
   if (retryTimer) return
   retryTimer = setTimeout(() => {
     retryTimer = null
@@ -119,11 +135,11 @@ function onWriteOk() {
 }
 
 function goStale() {
-  if (stale) return
+  if (stale || switching) return
   stale = true
   pending.clear()
   ops.length = 0
-  if (!switching) toast.error('图库文件夹已更换', { id: 'library-stale', description: '请刷新页面', duration: Infinity })
+  toast.error(tr('storage.libraryChanged'), { id: 'library-stale', description: tr('storage.reload'), duration: Infinity })
 }
 
 const cache = new Map<string, string>()
@@ -155,7 +171,7 @@ async function flush() {
   if (debounce) clearTimeout(debounce)
   if (maxWait) clearTimeout(maxWait)
   debounce = maxWait = null
-  if (!started || stale || unloading || inflight || !pending.size) return
+  if (!started || stale || switching || unloading || inflight || !pending.size) return
   const batch = new Map(pending)
   pending.clear()
   inflight = batch
@@ -163,13 +179,16 @@ async function flush() {
     await api('/kv', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: toBody(batch) })
     inflight = null
     kvFailing = false
+    // Pagehide may have journaled a newer value while this batch was in flight.
+    for (const [k, v] of batch) if (unloadSent.get(k) === v) unloadSent.delete(k)
+    if (unloadSent.size) writeJournal(new Map([...unloadSent, ...pending]))
     if (pending.size) schedule()
-    else clearJournal()
+    else if (!unloadSent.size) clearJournal()
     onWriteOk()
   } catch (e) {
     inflight = null
     // Retry failed values only when no newer value is pending, so retries cannot overwrite subsequent edits.
-    for (const [k, v] of batch) if (!pending.has(k)) pending.set(k, v)
+    for (const [k, v] of batch) if (!pending.has(k) && !unloadSent.has(k)) pending.set(k, v)
     if (!(e instanceof Stale)) kvFailing = true
     onWriteError(e)
   }
@@ -183,6 +202,8 @@ interface Secret {
   put(state: PersistedState, secret: string): void
   label: string
   value: string | null
+  persisted?: string
+  writing?: boolean
   volatile?: string
 }
 
@@ -200,7 +221,7 @@ const SECRETS = new Map<string, Secret>([
         return token
       },
       put: (state, secret) => void (state.token = secret),
-      label: 'NAI 令牌',
+      get label() { return tr('common.naiToken') },
       value: null,
     },
   ],
@@ -249,7 +270,7 @@ export async function startSecrets() {
         value = plain
         local.setItem(key, JSON.stringify(saved))
       }
-      s.value = value
+      s.value = s.persisted = value
     } catch {
       secretFailed(key, s)
     }
@@ -257,7 +278,7 @@ export async function startSecrets() {
 }
 
 function secretFailed(key: string, s: Secret) {
-  toast.error(`无法用系统加密保存 ${s.label}，仅在本次运行中保留`, { id: `secret-failed:${key}` })
+  toast.error(tr('storage.cannotEncrypt', { v0: s.label }), { id: `secret-failed:${key}` })
 }
 
 function readSecret(key: string, s: Secret): string | null {
@@ -273,6 +294,26 @@ function readSecret(key: string, s: Secret): string | null {
   }
 }
 
+async function persistSecret(key: string, s: Secret) {
+  if (s.writing || s.value === s.persisted) return
+  s.writing = true
+  try {
+    // An edit can arrive during IPC, including a return to the old persisted value.
+    while (s.value !== null && s.value !== s.persisted) {
+      const next = s.value
+      try {
+        await s.store()!.set(next)
+        s.persisted = next
+      } catch {
+        secretFailed(key, s)
+        if (s.value === next) return
+      }
+    }
+  } finally {
+    s.writing = false
+  }
+}
+
 function writeSecret(key: string, s: Secret, value: string) {
   if (!desktop) return local.setItem(key, value)
   // Preserve the original entry for migration next launch without persisting subsequent edits in plaintext.
@@ -285,10 +326,8 @@ function writeSecret(key: string, s: Secret, value: string) {
     const saved = JSON.parse(value) as { state?: PersistedState }
     const secret = saved.state ? s.take(saved.state) : null
     if (secret !== null) {
-      if (secret !== s.value) {
-        s.value = secret
-        s.store()!.set(secret).catch(() => secretFailed(key, s))
-      }
+      s.value = secret
+      void persistSecret(key, s)
       value = JSON.stringify(saved)
     }
     local.setItem(key, value)
@@ -332,6 +371,10 @@ let inflightResent = false
 
 function sendOnUnload() {
   if (!started || stale) return
+  if (switching) {
+    if (pending.size) writeJournal(pending)
+    return
+  }
   const send = new Map<string, string | null>()
   // Normal in-flight requests can be aborted on unload, so include them in the keepalive retry.
   if (inflight && !inflightResent) {
@@ -347,18 +390,31 @@ function sendOnUnload() {
   const body = toBody(send)
   // Keepalive requests share a 64 KiB budget; larger batches must rely on journal replay.
   if (body.length > 60_000) return
-  void fetch('/api/kv', { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json', 'x-pe-library': libraryId }, body }).catch(() => {})
+  void fetch('/api/kv', { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json', 'x-pe-library': writeId }, body }).catch(() => {})
+}
+
+/** Keep an unverifiable legacy journal or another directory's pending edits until its owner returns. */
+function journalKey() {
+  const scoped = `${JOURNAL}:${writeId}`
+  if (localStorage.getItem(scoped) !== null) return scoped
+  const raw = localStorage.getItem(JOURNAL)
+  if (!raw) return JOURNAL
+  try {
+    return JSON.parse(raw)?.libraryId === writeId ? JOURNAL : scoped
+  } catch {
+    return scoped
+  }
 }
 
 function writeJournal(batch: Map<string, string | null>) {
   try {
-    localStorage.setItem(JOURNAL, JSON.stringify({ libraryId, batch: [...batch] }))
+    localStorage.setItem(journalKey(), JSON.stringify({ libraryId: writeId, batch: [...batch] }))
   } catch {
   }
 }
 function clearJournal() {
   try {
-    localStorage.removeItem(JOURNAL)
+    localStorage.removeItem(journalKey())
   } catch {
   }
 }
@@ -366,15 +422,12 @@ function clearJournal() {
 function replayJournal(): boolean {
   let j: { libraryId: string; batch: [string, string | null][] } | null = null
   try {
-    j = JSON.parse(localStorage.getItem(JOURNAL) ?? 'null')
+    j = JSON.parse(localStorage.getItem(journalKey()) ?? 'null')
   } catch {
     j = null
   }
   if (!j) return false
-  if (j.libraryId !== libraryId || !Array.isArray(j.batch)) {
-    clearJournal()
-    return false
-  }
+  if (j.libraryId !== writeId || !Array.isArray(j.batch)) return false
   for (const [k, v] of j.batch) {
     if (!isLibraryKey(k)) continue
     if (v === null) cache.delete(k)
@@ -406,20 +459,28 @@ if (typeof window !== 'undefined' && !BROWSER_ONLY) {
 }
 
 // Serialize image and asset writes; keep retryable failures at the queue head so later operations cannot overtake them.
-type Op = () => Promise<void>
+interface Op {
+  run: () => Promise<void>
+  category?: 'image' | 'asset' | 'chat' | 'version'
+}
 const ops: Op[] = []
 let opsRunning = false
 
 async function runOps() {
-  if (opsRunning || stale) return
+  if (opsRunning || stale || switching) return
   opsRunning = true
   try {
     while (ops.length) {
+      const { run, category } = ops[0]
       try {
-        await ops[0]()
+        await run()
       } catch (e) {
-        if (e instanceof Rejected) console.warn('图库文件夹拒绝了这次写入', e)
-        else {
+        if (e instanceof Rejected) {
+          console.warn('图库文件夹拒绝了这次写入', e)
+          const id = `library-write-rejected-${category ?? 'other'}`
+          if (!toast.getToasts().some((t) => t.id === id))
+            toast.error(category ? tr(`storage.writeRejected.${category}`) : tr('storage.cannotWriteLibrary'), { id })
+        } else {
           if (!(e instanceof Stale)) opsFailing = true
           onWriteError(e)
           return
@@ -433,9 +494,9 @@ async function runOps() {
     opsRunning = false
   }
 }
-function enqueue(op: Op) {
+function enqueue(run: Op['run'], category?: Op['category']) {
   if (!started) return
-  ops.push(op)
+  ops.push({ run, category })
   void runOps()
 }
 
@@ -476,7 +537,7 @@ async function fetchBootstrap(): Promise<Bootstrap> {
 
 function fill(b: Bootstrap) {
   boot = b
-  libraryId = b.libraryId
+  writeId = b.libraryId
   cache.clear()
   for (const [k, v] of Object.entries(b.kv)) cache.set(k, v)
 }
@@ -493,7 +554,7 @@ export async function startStorage(onMigrate?: () => (done: number, total: numbe
   started = true
   if (replayJournal() || !boot!.empty) return null
   const { migrateFromBrowser } = await import('./migrate')
-  const migrated = await migrateFromBrowser(libraryId, onMigrate)
+  const migrated = await migrateFromBrowser(writeId, onMigrate)
   if (migrated) fill(await fetchBootstrap())
   return migrated
 }
@@ -501,20 +562,24 @@ export async function startStorage(onMigrate?: () => (done: number, total: numbe
 export const libraryDir = () => boot?.dir ?? ''
 
 export async function changeLibraryDir(dir: string): Promise<{ dir: string } | { error: string }> {
-  await flush()
+  // Recheck on resumption so a concurrent write or switch cannot slip past the drain.
+  if (!(await settleWrites(30_000)) || !writesDrained() || switching) return { error: tr('storage.writesPending') }
   switching = true
+  let error: string
   try {
-    const r = await fetch('/api/library', { method: 'POST', headers: { 'content-type': 'application/json', 'x-pe-library': libraryId }, body: JSON.stringify({ dir }) })
-    const j = (await r.json().catch(() => ({}))) as { dir?: string; message?: string }
-    if (!r.ok || !j.dir) {
-      switching = false
-      return { error: j.message || '无法使用该文件夹' }
-    }
-    return { dir: j.dir }
+    const r = await fetch('/api/library', { method: 'POST', headers: { 'content-type': 'application/json', 'x-pe-library': writeId }, body: JSON.stringify({ dir }) })
+    const j = (await r.json().catch(() => ({}))) as { dir?: string; message?: string; code?: string }
+    if (r.ok && j.dir) return { dir: j.dir }
+    const codes = ['LIBRARY_PATH_REQUIRED', 'LIBRARY_NOT_DIRECTORY', 'LIBRARY_PARENT_MISSING', 'LIBRARY_CREATE_FAILED', 'LIBRARY_WRITE_FAILED', 'LIBRARY_LOCKED', 'LIBRARY_CHANGED'] as const
+    const code = codes.find((code) => code === j.code)
+    error = code ? tr(`storage.errors.${code}`) : currentLang() === 'zh' ? j.message || tr('storage.cannotUseFolder') : tr('storage.cannotUseFolder')
   } catch {
-    switching = false
-    return { error: '无法连接本地服务' }
+    error = tr('common.localServiceUnavailable')
   }
+  switching = false
+  schedule()
+  void runOps()
+  return { error }
 }
 
 export async function revealLibraryDir() {
@@ -552,13 +617,13 @@ export const assetStore = {
     enqueue(async () => {
       await api(assetPath(key), { method: 'PUT', headers: { 'content-type': value.type || 'image/webp' }, body: value })
       if (localBlobs.get(`asset:${key}`) === value) localBlobs.delete(`asset:${key}`)
-    })
+    }, 'asset')
   },
   async del(key: string) {
     if (!serverAsset(key)) return del(key)
     localBlobs.delete(`asset:${key}`)
     droppedAssets.add(key)
-    enqueue(() => api(assetPath(key), { method: 'DELETE' }).then(() => {}))
+    enqueue(() => api(assetPath(key), { method: 'DELETE' }).then(() => {}), 'asset')
   },
   async keys(prefix: string): Promise<string[]> {
     if (!serverAsset(prefix)) return (await keys()).filter((k): k is string => typeof k === 'string' && k.startsWith(prefix))
@@ -632,12 +697,23 @@ export const imageStore = {
     localBlobs.set(img.id, blob)
     droppedImages.delete(img.id)
     if (BROWSER_ONLY) return set(idbKey(img), { ...img, mime: undefined, size: undefined, blob })
-    enqueue(() => api('/images', { method: 'POST', headers: { 'content-type': 'application/x-pe-image' }, body: framed(img, blob) }).then(() => {}))
+    enqueue(async () => {
+      await api('/images', { method: 'POST', headers: { 'content-type': 'application/x-pe-image' }, body: framed(img, blob) })
+      if (localBlobs.get(img.id) !== blob) return
+      const url = objectUrls.get(img.id)
+      if (url) {
+        // A lazy thumbnail may not have started reading its temporary URL yet.
+        for (const el of Array.from(document.images ?? [])) {
+          if (el.src === url) el.src = `/api/images/${img.id}`
+        }
+      }
+      imageStore.forget(img.id)
+    }, 'image')
   },
   remove(img: GenImage) {
     droppedImages.add(img.id)
     if (BROWSER_ONLY) return void del(idbKey(img)).catch(() => {})
-    enqueue(() => api(`/images/${img.id}`, { method: 'DELETE' }).then(() => {}))
+    enqueue(() => api(`/images/${img.id}`, { method: 'DELETE' }).then(() => {}), 'image')
   },
   restore(img: GenImage) {
     droppedImages.delete(img.id)
@@ -646,6 +722,7 @@ export const imageStore = {
       if (blob) void set(idbKey(img), { ...img, mime: undefined, size: undefined, blob }).catch(() => {})
       return
     }
+    // Restoring an image the backend no longer has is a no-op, not a failed save.
     enqueue(() =>
       api(`/images/${img.id}/restore`, { method: 'POST' }).then(
         () => {},
@@ -655,11 +732,35 @@ export const imageStore = {
       ),
     )
   },
-  purge(img: GenImage) {
-    droppedImages.add(img.id)
-    imageStore.forget(img.id)
-    if (BROWSER_ONLY) return void del(idbKey(img)).catch(() => {})
-    enqueue(() => api(`/images/${img.id}?purge=1`, { method: 'DELETE' }).then(() => {}))
+  purge(images: GenImage[], stillTrashed: (id: string) => boolean, onDeleted: (ids: string[]) => void) {
+    let next = 0
+    const run = async () => {
+      const deleted: string[] = []
+      let rejected: Rejected | null = null
+      try {
+        for (; next < images.length; next++) {
+          const img = images[next]
+          if (!stillTrashed(img.id)) continue
+          try {
+            if (BROWSER_ONLY) await del(idbKey(img))
+            else await api(`/images/${img.id}?purge=1`, { method: 'DELETE' })
+          } catch (e) {
+            // A locked file (423) stays in the trash; keep deleting the rest, then let runOps drop this op.
+            if (!(e instanceof Rejected)) throw e
+            rejected = e
+            continue
+          }
+          droppedImages.add(img.id)
+          imageStore.forget(img.id)
+          deleted.push(img.id)
+        }
+      } finally {
+        if (deleted.length) onDeleted(deleted)
+      }
+      if (rejected) throw rejected
+    }
+    if (BROWSER_ONLY) return void run().catch(() => toast.error(tr('storage.writeRejected.image')))
+    enqueue(run, 'image')
   },
   url(id: string): string {
     let u = objectUrls.get(id)
@@ -703,14 +804,14 @@ export interface DocVersion {
   aiCount?: number
 }
 
-const VER = 'ver:'
+export const VERSION_PREFIX = 'ver:'
 const unsentVersions = new Map<string, DocVersion>()
 
 export const versionStore = {
   async list(docId: string): Promise<DocVersion[]> {
     let all: DocVersion[] = []
     if (BROWSER_ONLY) {
-      const ks = (await keys()).filter((k): k is string => typeof k === 'string' && k.startsWith(`${VER}${docId}:`))
+      const ks = (await keys()).filter((k): k is string => typeof k === 'string' && k.startsWith(`${VERSION_PREFIX}${docId}:`))
       all = (await getMany<DocVersion>(ks)).filter((v): v is DocVersion => !!v)
     } else if (started) all = (await (await api(`/versions?doc=${encodeURIComponent(docId)}`)).json()) as DocVersion[]
     const have = new Set(all.map((v) => v.id))
@@ -718,13 +819,13 @@ export const versionStore = {
     return all.sort((a, b) => a.n - b.n)
   },
   async put(v: DocVersion) {
-    if (BROWSER_ONLY) return set(`${VER}${v.docId}:${v.id}`, v)
+    if (BROWSER_ONLY) return set(`${VERSION_PREFIX}${v.docId}:${v.id}`, v)
     if (!started) return
     unsentVersions.set(v.id, v)
     enqueue(async () => {
       await api('/versions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(v) })
       unsentVersions.delete(v.id)
-    })
+    }, 'version')
   },
 }
 
@@ -752,15 +853,20 @@ export const chatStore = {
       if (!now) return
       await api('/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(now) })
       if (unsentChats.get(c.id) === now) unsentChats.delete(c.id)
-    })
+    }, 'chat')
   },
 }
 
-/** Pending key-value and object writes must be drained before exit to avoid losing unsaved data. */
+const writesDrained = () => !pending.size && !inflight && !ops.length && !opsRunning
+
 export async function settleWrites(timeout = 120_000) {
   const end = Date.now() + timeout
-  while ((pending.size || inflight || ops.length || opsRunning) && Date.now() < end) {
-    await flush()
-    await new Promise((r) => setTimeout(r, 20))
+  // A stalled request must not block the deadline. The queues own their retries.
+  void flush()
+  while (!writesDrained()) {
+    const remaining = end - Date.now()
+    if (remaining <= 0) return false
+    await new Promise((r) => setTimeout(r, Math.min(remaining, 20)))
   }
+  return true
 }

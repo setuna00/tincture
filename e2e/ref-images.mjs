@@ -41,6 +41,7 @@ const fails = []
 const check = (ok, msg) => (ok ? console.log('ok  ', msg) : (fails.push(msg), console.log('FAIL', msg)))
 const suffix = `${theme}-${width}`
 const clip = async (loc, name, pad = 0) => {
+  if (process.env.E2E_NO_SCREENSHOTS) return
   await page.waitForTimeout(250)
   const b = await loc.boundingBox()
   const file = `${out}/${prefix}-${name}-${suffix}.png`

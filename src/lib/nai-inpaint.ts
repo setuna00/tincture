@@ -1,11 +1,11 @@
 import type { Doc, DocSettings, VibeRef } from '@/types'
+import { GEN_LIMITS } from './nai'
 import { buildGenerateRequest, imagePrice, PRICE_TOO_LONG, type GenerateBody, type NaiAccount } from './nai-api'
-import { isModelId, modelInfo, MODELS } from './nai-models'
+import { isV5FullMedium, isModelId, modelInfo, MODELS } from './nai-models'
 import { activeRefs, refCost, refCostTotal, DEFAULT_NOISE, DEFAULT_STRENGTH } from './nai-refs'
 import { effectiveSettings } from './nai-write'
 
 export const CELL = 8
-const MAX_SIZE = 3_145_728
 export const INPAINT_STRENGTH = 1
 
 /** NovelAI masks use ceil(width/8) x ceil(height/8) cells; 1 marks a cell for regeneration. */
@@ -198,7 +198,7 @@ export function dilate(grid: Uint8Array, w: number, h: number, r: number): Uint8
 }
 
 export function inpaintSize(w: number, h: number): { width: number; height: number } {
-  const k = Math.min(1, Math.sqrt(MAX_SIZE / (w * h)))
+  const k = Math.min(1, Math.sqrt(GEN_LIMITS.maxPixels / (w * h)))
   const fit = (x: number) => Math.max(64, Math.floor((x * k) / 64) * 64)
   return { width: fit(w), height: fit(h) }
 }
@@ -211,7 +211,7 @@ export function inpaintSettings(s: DocSettings): DocSettings {
 /** Unsupported models must fail instead of spending Anlas on a different model's inpainting. */
 export function inpaintModelId(s: DocSettings): string | null {
   if (!isModelId(s.model)) return null
-  if (s.model === 'v5-full' && s.effort === 'medium') return 'nai-diffusion-5-full-medium-inpainting'
+  if (isV5FullMedium(s)) return 'nai-diffusion-5-full-medium-inpainting'
   return MODELS[s.model].inpaintApi
 }
 
@@ -223,7 +223,7 @@ export function inpaintPrice(s: DocSettings, size: { width: number; height: numb
     steps: eff.gen.steps,
     n: nSamples,
     v5: modelInfo(eff.model).group === 'new',
-    medium: eff.model === 'v5-full' && eff.effort === 'medium',
+    medium: isV5FullMedium(eff),
     strength,
     noOpusFree: activeRefs(eff).characters.length > 0,
     account,

@@ -1,0 +1,38 @@
+{
+  "storageFull": "浏览器存储空间已满，刷新后更改将丢失",
+  "removeUnusedDocuments": "请删除不用的我的文档或模板",
+  "cannotWriteLibrary": "无法写入图库文件夹",
+  "willRetrySaving": "更改尚未保存，将自动重试",
+  "libraryChanged": "图库文件夹已更换",
+  "reload": "请刷新页面",
+  "cannotEncrypt": "无法用系统加密保存 {{v0}}，仅在本次运行中保留",
+  "cannotUseFolder": "无法使用该文件夹",
+  "writesPending": "仍有内容正在写入图库文件夹，请稍后再试",
+  "writeRejected": {
+    "image": "无法保存图片更改",
+    "asset": "无法保存配图更改",
+    "chat": "无法保存对话更改",
+    "version": "无法保存版本更改"
+  },
+  "newBlock": "新区块",
+  "negative": "负面",
+  "savedAs": "已保存为「{{v0}}」",
+  "savedToDocuments": "已保存至「我的文档」",
+  "saveChanges": "保存对「{{v0}}」的更改？",
+  "saveChangesToDocuments": "保存对 {{v0}} 份文档的更改？",
+  "discardDoc": "不保存将丢弃此文档",
+  "discardChanges": "不保存将丢弃本次更改",
+  "discardAllChanges": "不保存将丢弃这些更改",
+  "discardedChanges": "已丢弃对「{{v0}}」的更改",
+  "discardedChangesToDocuments": "已丢弃对 {{v0}} 份文档的更改",
+  "discardTemplateChanges": "不保存将丢弃本次模板更改",
+  "errors": {
+    "LIBRARY_PATH_REQUIRED": "请输入完整路径",
+    "LIBRARY_NOT_DIRECTORY": "该路径不是文件夹",
+    "LIBRARY_PARENT_MISSING": "上级文件夹不存在",
+    "LIBRARY_CREATE_FAILED": "无法在此处新建文件夹",
+    "LIBRARY_WRITE_FAILED": "无法写入该文件夹",
+    "LIBRARY_LOCKED": "图库文件夹已被另一个窗口使用",
+    "LIBRARY_CHANGED": "图库已更换"
+  }
+}

@@ -16,16 +16,21 @@ const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 2 })
 await isolate(page.context())
 const errors = []
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+const mockedForbidden = new Set()
+page.on('console', (m) => {
+  if (m.type() !== 'error') return
+  if (mockedForbidden.has(m.location().url) && m.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') return
+  errors.push(m.text())
+})
 page.on('pageerror', (e) => errors.push(String(e)))
 const base = E2E_URL
 // Cloudflare challenges headless browsers, so real Danbooru images and API responses are unavailable here.
 const api = []
 await routeDanbooru(page, { log: api })
-await page.goto(base)
+// Reset from a same-origin static page so the old app cannot write to the new library.
+await page.goto(base + 'favicon.svg')
 await resetStore(page, { kv: { 'pe:prefs': { state: { theme: theme }, version: 3 } } })
 await page.goto(base + '#/artists')
-await page.reload()
 await page.getByTestId('artist-card').first().waitFor()
 await page.waitForTimeout(600)
 
@@ -46,7 +51,11 @@ const menuClosed = async (trigger) => {
   await page.waitForFunction((id) => document.activeElement?.getAttribute('data-testid') === id, trigger)
 }
 const card = (name) => page.getByTestId('artist-card').filter({ has: page.getByTestId('artist-name').getByText(name, { exact: true }) })
-const check = (ok, msg) => console.log(ok ? '  ✓' : '  ✗ FAIL', msg)
+const fails = []
+const check = (ok, msg) => {
+  if (!ok) fails.push(msg)
+  console.log(ok ? '  ✓' : '  ✗ FAIL', msg)
+}
 const search = async (q) => {
   await page.getByTestId('artist-search').fill(q)
   await page.waitForTimeout(500)
@@ -359,7 +368,10 @@ if (stars) {
   await page.waitForTimeout(4600)
   check((await page.getByTestId('gallery-counter').textContent()).trim() === '1 / 20', '作品图不自动翻')
   await page.getByTestId('artist-detail-close').click()
-  await page.route(/danbooru\.donmai\.us\/[\w/]+\.json/, (r) => r.fulfill({ status: 403, body: '' }))
+  await page.route(/danbooru\.donmai\.us\/[\w/]+\.json/, (r) => {
+    mockedForbidden.add(r.request().url())
+    return r.fulfill({ status: 403, body: '' })
+  })
   await search('quasarcake')
   await card('quasarcake').locator('[data-failed]').waitFor({ timeout: 10_000 })
   await card('quasarcake').click()
@@ -383,10 +395,9 @@ if (stars) {
   const p2 = await ctx.newPage()
   p2.on('pageerror', (e) => errors.push(String(e)))
   await routeDanbooru(p2)
-  await p2.goto(base)
+  await p2.goto(base + 'favicon.svg')
   await resetStore(p2, { kv: { 'pe:prefs': { state: { theme }, version: 3 } } })
   await p2.goto(base + '#/artists')
-  await p2.reload()
   const card2 = (name) => p2.getByTestId('artist-card').filter({ has: p2.getByTestId('artist-name').getByText(name, { exact: true }) })
   const imgKeys = () => p2.evaluate(async () => (await (await window.__peImport('/src/store/storage.ts')).assetStore.keys('dan-img:')).sort())
   const settle = async () => {
@@ -399,7 +410,10 @@ if (stars) {
     }
     return last
   }
-  await p2.waitForFunction(() => document.querySelectorAll('[data-testid=artist-card] img[data-state=ok]').length >= 30, null, { timeout: 15_000 })
+  await p2.waitForFunction(() => {
+    const seen = [...document.querySelectorAll('[data-testid=artist-card]')].slice(0, 12)
+    return seen.length === 12 && seen.every((card) => card.querySelectorAll('img[data-state=ok]').length === 3)
+  }, null, { timeout: 15_000 })
   await p2.getByTestId('artist-search').fill('ciloranko')
   await card2('ciloranko').locator('img[data-state=ok]').nth(2).waitFor({ timeout: 10_000 })
   await card2('ciloranko').click()
@@ -430,7 +444,7 @@ if (stars) {
   await p2.getByTestId('artist-search').fill('')
   await p2.waitForTimeout(2600)
   await p2.unrouteAll({ behavior: 'ignoreErrors' })
-  await ctx.route(/donmai\.us|pixiv|twimg|bsky|fanbox|patreon|weibo|lofter|artstation/, (r) => r.abort('internetdisconnected'))
+  await p2.route(/donmai\.us|pixiv|twimg|bsky|fanbox|patreon|weibo|lofter|artstation/, (r) => r.abort('internetdisconnected'))
   await p2.reload()
   await p2.getByTestId('artist-card').first().waitFor()
   await p2.waitForTimeout(2500)
@@ -464,6 +478,15 @@ if (stars) {
     return out
   })
   check(offGallery.every(Boolean) && (await p2.getByTestId('artist-topics').count()) === 1, '断网：收藏画师（不在预存里）的详情有图、有题材')
+  await p2.getByTestId('artist-gallery').click()
+  const frame = p2.getByTestId('lightbox-frame')
+  await frame.locator('img').last().waitFor()
+  const offlineImages = await frame.locator('img').evaluateAll(async (imgs) => {
+    await Promise.all(imgs.map((img) => img.decode()))
+    return imgs.length === 2 && imgs.every((img) => img.src.startsWith('blob:') && img.currentSrc === img.src && img.naturalWidth > 0)
+  })
+  check(offlineImages, '断网：看大图的底图和大图都显示本地缓存')
+  await p2.keyboard.press('Escape')
   const ciloKeys = await p2.evaluate(async () => {
     const s = (await window.__peImport('/src/store/storage.ts')).assetStore
     const cache = await window.__peImport('/src/lib/artist-image-cache.ts')
@@ -492,4 +515,6 @@ if (stars) {
 }
 
 console.log(errors.length ? 'console errors:\n' + errors.join('\n') : 'no console errors')
+console.log(fails.length ? `${fails.length} FAIL` : 'all ok')
 await browser.close()
+process.exit(fails.length || errors.length ? 1 : 0)

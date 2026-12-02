@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
@@ -8,10 +10,10 @@ import { cn } from '@/lib/utils'
 export async function copyText(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text)
-    toast.success(`已复制${what}`)
+    toast.success(tr('common.copiedItem', { v0: what }))
     return true
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('common.clipboardDenied'))
     return false
   }
 }
@@ -19,7 +21,7 @@ export async function copyText(text: string, what: string) {
 export function CopyButton({
   text,
   what,
-  label = '复制',
+  label = tr('common.copy'),
   size = 'xs',
   className,
   testId,
@@ -31,6 +33,7 @@ export function CopyButton({
   className?: string
   testId?: string
 }) {
+  useTranslation()
   const [done, setDone] = useState(false)
   useEffect(() => {
     if (!done) return
@@ -51,7 +54,7 @@ export function CopyButton({
       data-testid={testId}
     >
       <Icon icon={done ? Tick02Icon : Copy01Icon} size={14} />
-      {done ? '已复制' : label}
+      {done ? tr('common.copied') : label}
     </Button>
   )
 }

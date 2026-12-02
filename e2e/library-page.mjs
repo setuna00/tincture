@@ -29,6 +29,7 @@ const check = (ok, what) => {
   console.log(ok ? '  ✓' : '  ✗', what)
 }
 const shot = async (name, clip) => {
+  if (process.env.E2E_NO_SHOTS === '1') return
   await page.waitForTimeout(300)
   const file = `${out}/${prefix}-${name}-${theme}${W === 1440 ? '' : `-${W}`}.png`
   await page.screenshot({ path: file, ...(clip ? { clip } : {}) })
@@ -328,7 +329,7 @@ check((await dlg.innerText()).startsWith('新建角色模板'), '弹窗标题「
 check((await page.getByTestId('template-edit-work-value').innerText()) === '孤独摇滚！', '作品从选中的作品节点带进来')
 check((await page.getByTestId('template-edit-gender-value').innerText()) === '其他', '性别默认「其他」')
 check((await page.getByTestId('template-edit-save').innerText()) === '创建' && (await page.getByTestId('template-edit-save').isDisabled()), '名字空着：「创建」置灰')
-check((await page.getByTestId('template-edit-footnote').innerText()) === '区块、颜色请在编辑器中修改：添加后修改，在角色面板点击「覆盖」', '底部灰字：去编辑器细调')
+check((await page.getByTestId('template-edit-footnote').innerText()) === '区块、颜色请在编辑器中修改：添加后修改，再以原名「保存为角色模板」', '底部灰字：去编辑器细调')
 const pasted = 'girl, gotoh hitori (bocchi the rock!), pink hair, long hair, blue eyes, 1.2::school uniform::, artist:hiroe rei'
 await page.evaluate((t) => navigator.clipboard.writeText(t), pasted)
 await page.getByTestId('template-edit-prompt').click()
@@ -362,8 +363,9 @@ await page.getByTestId('template-edit-prompt').fill('short hair, smile')
 check((await page.getByTestId('template-edit-gender-value').innerText()) === '男', '手动选的性别：继续输入不被改回')
 await page.getByTestId('template-edit-name').fill('不要的')
 await page.keyboard.press('Escape')
+await page.getByTestId('confirm-discard').click()
 await dlg.waitFor({ state: 'detached' })
-check(!(await lib()).characterTemplates.some((t) => t.name === '不要的'), 'Esc：不创建')
+check(!(await lib()).characterTemplates.some((t) => t.name === '不要的'), 'Esc 后选择「不保存」：不创建')
 
 console.log('11. 空库')
 await resetStore(page, { theme, seed: null })

@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
 import { useStore } from 'zustand'
 import { Delete02Icon, Copy01Icon, Download04Icon, GitForkIcon, SproutIcon, Tick02Icon } from '@hugeicons/core-free-icons'
@@ -10,8 +12,8 @@ import { cn } from '@/lib/utils'
 import { useFollowing, useGen, useSelectedImage, useSelectedVersion, useShownHistory, type GenImage } from '@/store/gen'
 import { getDocStore } from '@/store/tabs'
 import { isCurrentVersion, loadVersions, revertToVersion, useVersions, type DocVersion } from '@/store/versions'
-import { byOldest, IMPORT_LABEL } from './history-nav'
-import { copyImage, downloadImage, SAVE_LABEL } from './image-io'
+import { byOldest, importLabel } from './history-nav'
+import { copyImage, downloadImage, saveLabel } from './image-io'
 import { badgeOf } from './action-meta'
 import { ImageTools } from './image-tools'
 import { AiMark } from './version-tag'
@@ -38,6 +40,7 @@ export function VersionBar({ tabId, docId, barRef, stuck }: { tabId: string; doc
 }
 
 function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVersion | null; img: GenImage | null }) {
+  useTranslation()
   const list = useShownHistory(docId)
   const mine = useMemo(() => (v ? (list?.filter((x) => x.versionId === v.id && (!x.label || x.label === 'inpaint')).sort(byOldest) ?? []) : []), [list, v])
   const at = img ? mine.findIndex((x) => x.id === img.id) : -1
@@ -60,7 +63,7 @@ function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVer
             <>
               <span className="shrink-0">·</span>
               <SeedCopy seed={img.seed} />
-              <Action label="使用此 Seed" onClick={() => store.getState().updateGen({ seed: img.seed })} testId="gen-use-seed">
+              <Action label={tr('gen.history.useSeed')} onClick={() => store.getState().updateGen({ seed: img.seed })} testId="gen-use-seed">
                 <Icon icon={SproutIcon} size={16} />
               </Action>
             </>
@@ -69,7 +72,7 @@ function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVer
         <span className="ml-auto flex shrink-0 items-center gap-0.5" data-testid="version-bar-actions">
           {v && !same && !badge && (
             <Button variant="outline" size="sm" className="mr-0.5 h-7 animate-in px-2.5 text-[12px] duration-150 fade-in-0" onClick={() => revertToVersion(store, v)} data-testid="version-revert">
-              {IMPORT_LABEL}
+              {importLabel()}
             </Button>
           )}
           {img && <ImageActions img={img} onTrash={list?.some((x) => x.id === img.id) ? () => useGen.getState().remove(docId, img.id) : undefined} />}
@@ -83,6 +86,7 @@ function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVer
 }
 
 function ResultInfo({ docId, img, badge }: { docId: string; img: GenImage; badge: NonNullable<ReturnType<typeof badgeOf>> }) {
+  useTranslation()
   const list = useShownHistory(docId)
   const src = img.sourceId ? list?.find((x) => x.id === img.sourceId) : undefined
   return (
@@ -97,14 +101,15 @@ function ResultInfo({ docId, img, badge }: { docId: string; img: GenImage; badge
       {src && (
         <>
           <span className="shrink-0">·</span>
-          <Tip label="跳至原图">
+          <Tip label={tr('gen.history.goOriginal')}>
             <button
               type="button"
               className="shrink-0 rounded-sm text-ink-1 underline decoration-ink-3 underline-offset-[3px] outline-none transition-colors duration-150 hover:decoration-ink-2 focus-visible:ring-2 focus-visible:ring-(--accent-text)"
               onClick={() => useGen.getState().select(docId, src.id)}
               data-testid="version-bar-source"
             >
-              原图
+
+              {tr('gen.history.original')}
             </button>
           </Tip>
         </>
@@ -114,6 +119,7 @@ function ResultInfo({ docId, img, badge }: { docId: string; img: GenImage; badge
 }
 
 function SeedCopy({ seed }: { seed: number }) {
+  useTranslation()
   const [done, setDone] = useState(false)
   useEffect(() => {
     if (!done) return
@@ -121,7 +127,7 @@ function SeedCopy({ seed }: { seed: number }) {
     return () => clearTimeout(t)
   }, [done])
   return (
-    <Tip label="复制 Seed">
+    <Tip label={tr('gen.history.copySeed')}>
       <button
         type="button"
         className="flex min-w-0 items-center gap-1 rounded-sm font-mono text-ink-1 underline decoration-ink-3 decoration-dashed underline-offset-[3px] outline-none transition-colors duration-150 hover:decoration-ink-2 focus-visible:ring-2 focus-visible:ring-(--accent-text) data-[done]:text-lamp-text"
@@ -137,6 +143,7 @@ function SeedCopy({ seed }: { seed: number }) {
 }
 
 function ImageActions({ img, onTrash }: { img: GenImage; onTrash?: () => void }) {
+  useTranslation()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -145,14 +152,14 @@ function ImageActions({ img, onTrash }: { img: GenImage; onTrash?: () => void })
   }, [copied])
   return (
     <>
-      <Action label="复制图片" onClick={() => void copyImage(img).then((ok) => ok && setCopied(true))} disabled={img.missing} testId="gen-copy">
+      <Action label={tr('gen.image.copy')} onClick={() => void copyImage(img).then((ok) => ok && setCopied(true))} disabled={img.missing} testId="gen-copy">
         <Icon icon={copied ? Tick02Icon : Copy01Icon} size={16} className={copied ? 'text-lamp-text' : undefined} />
       </Action>
-      <Action label={SAVE_LABEL} onClick={() => void downloadImage(img)} disabled={img.missing} testId="gen-download">
+      <Action label={saveLabel()} onClick={() => void downloadImage(img)} disabled={img.missing} testId="gen-download">
         <Icon icon={Download04Icon} size={16} />
       </Action>
       {onTrash && (
-        <Action label="移至回收站（Del）" onClick={onTrash} testId="gen-trash">
+        <Action label={tr('gen.image.trashKey')} onClick={onTrash} testId="gen-trash">
           <Icon icon={Delete02Icon} size={16} />
         </Action>
       )}
@@ -171,6 +178,7 @@ function Action({ label, onClick, disabled, testId, children }: { label: string;
 }
 
 function VersionNumber({ docId, v, changes }: { docId: string; v: DocVersion; changes: boolean }) {
+  const { i18n } = useTranslation()
   const versions = useVersions((s) => s.byDoc[docId])
   const fork = v.n === 1 ? v.snapshot.meta.forkedFrom : undefined
   const forkVersions = useVersions((s) => (fork?.version ? s.byDoc[fork.docId] : undefined))
@@ -178,9 +186,9 @@ function VersionNumber({ docId, v, changes }: { docId: string; v: DocVersion; ch
     if (changes && fork?.version) void loadVersions(fork.docId)
   }, [changes, fork?.docId, fork?.version])
   const base = v.n > 1 ? versions?.find((x) => x.n === v.n - 1) : fork?.version ? forkVersions?.find((x) => x.n === fork.version) : undefined
-  const groups = useMemo(() => (changes && base ? versionChanges(base.snapshot, v.snapshot) : []), [changes, base, v])
+  const groups = useMemo(() => (changes && base ? versionChanges(base.snapshot, v.snapshot) : []), [changes, base, v, i18n.resolvedLanguage])
   const req = v.kind === 'ai' ? v.aiRequest?.trim() : undefined
-  const against = v.n > 1 ? `与 v${v.n - 1} 相比` : fork?.version ? `与「${fork.title?.trim() || '未命名'}」v${fork.version} 相比` : ''
+  const against = v.n > 1 ? tr('gen.history.compare', { v0: v.n - 1 }) : fork?.version ? tr('gen.history.compareFork', { v0: fork.title?.trim() || tr('common.untitled'), v1: fork.version }) : ''
   const forked = v.kind !== 'ai' && !!fork?.version
   const label = (
     <span className="flex shrink-0 cursor-default items-center gap-1 text-[13px] font-semibold text-ink-1" data-testid="version-bar-n" data-changes={groups.length || undefined}>

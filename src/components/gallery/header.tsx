@@ -1,3 +1,5 @@
+import { t as tr, effectiveChipLang } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, Delete02Icon, LayoutGridIcon, Search01Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
@@ -21,6 +23,7 @@ import { dirLabel, RIGHT_EDGE_PR, ROW_MAX, ROW_MIN, SORT_LABEL, useGalleryNamer 
 import { FilterPills } from './filter-bar'
 
 export function GalleryHeader({ label, total, shown, narrowed, scoped, searched, stack }: { label: string; total: number; shown: number; narrowed: boolean; scoped: GenImage[]; searched: GenImage[]; stack?: Stack }) {
+  useTranslation()
   const rowH = usePrefs((s) => s.galleryRowH)
   const trash = useGalleryUi((s) => s.scope === 'trash')
   const rightOpen = usePrefs((s) => s.galleryRightOpen)
@@ -30,9 +33,9 @@ export function GalleryHeader({ label, total, shown, narrowed, scoped, searched,
     <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
       <GallerySort />
       <ViewButton />
-      <Tip label="缩略图大小（Ctrl+滚轮）">
+      <Tip label={tr('gallery.header.thumbnailSizeCtrlWheel')}>
         <div className="flex h-7 w-24 items-center px-1" data-testid="gallery-size">
-          <Slider min={ROW_MIN} max={ROW_MAX} step={4} value={[rowH]} onValueChange={([v]) => usePrefs.getState().set({ galleryRowH: v })} aria-label="缩略图大小" />
+          <Slider min={ROW_MIN} max={ROW_MAX} step={4} value={[rowH]} onValueChange={([v]) => usePrefs.getState().set({ galleryRowH: v })} aria-label={tr('gallery.header.thumbnailSize')} />
         </div>
       </Tip>
       <SearchBox scoped={scoped} />
@@ -51,25 +54,19 @@ export function GalleryHeader({ label, total, shown, narrowed, scoped, searched,
             <h1 className="ml-1 truncate text-[17px] font-semibold text-ink-1" data-testid="gallery-title">
               {namer.stack(stack.items, stack.cover)}
             </h1>
-            <span className="ml-1 shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="gallery-count">
-              {stack.items.length} 张
-            </span>
+            <span className="ml-1 shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="gallery-count">{tr('gallery.header.images', { v0: stack.items.length, count: stack.items.length })}</span>
           </div>
         ) : (
           <div className="flex min-w-0 items-baseline gap-3">
             <h1 className="truncate text-[17px] font-semibold text-ink-1" data-testid="gallery-title">
               {label}
             </h1>
-            <span className="shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="gallery-count">
-              {narrowed ? `${shown} / ${total}` : total} 张
-            </span>
+            <span className="shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="gallery-count">{tr('gallery.header.images', { v0: narrowed ? `${shown} / ${total}` : total, count: shown })}</span>
           </div>
         )}
         {trash && total > 0 && (
           <Button variant="outline" size="sm" className="ml-auto h-7 gap-1 text-[12px] text-ink-2" onClick={() => void emptyTrash()} data-testid="gallery-empty-trash">
-            <Icon icon={Delete02Icon} size={14} />
-            清空回收站
-          </Button>
+            <Icon icon={Delete02Icon} size={14} />{tr('gallery.header.emptyTrash')}</Button>
         )}
         {empty && controls}
       </div>
@@ -86,6 +83,7 @@ export function GalleryHeader({ label, total, shown, narrowed, scoped, searched,
 }
 
 function GallerySort() {
+  useTranslation()
   const by = usePrefs((s) => s.gallerySortBy)
   const dir = usePrefs((s) => s.gallerySortDir)
   const set = usePrefs((s) => s.set)
@@ -104,31 +102,35 @@ function GallerySort() {
 }
 
 function ViewButton() {
+  useTranslation()
   const stack = usePrefs((s) => s.galleryStack)
   const near = usePrefs((s) => s.galleryNear)
   const names = usePrefs((s) => s.galleryNames)
+  const byDoc = usePrefs((s) => s.galleryByDoc)
   const set = usePrefs((s) => s.set)
   const [open, setOpen] = useState(false)
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tip label="视图">
+      <Tip label={tr('gallery.header.view')}>
         <PopoverTrigger asChild>
-          <Button variant="outline" size="icon" className={cn('size-7 text-ink-2', open && 'bg-surface-2 text-ink-1')} aria-label="视图" data-testid="gallery-view-button">
+          <Button variant="outline" size="icon" className={cn('size-7 text-ink-2', open && 'bg-surface-2 text-ink-1')} aria-label={tr('gallery.header.view')} data-testid="gallery-view-button">
             <Icon icon={LayoutGridIcon} size={16} />
           </Button>
         </PopoverTrigger>
       </Tip>
       <PopoverContent align="end" className="w-64 p-1.5" data-testid="gallery-view-pop">
-        <SwitchRow label="叠放图片" tip="同一版本的图片叠为一组" checked={stack} onChange={(v) => set({ galleryStack: v })} testId="gallery-stack-switch" />
-        <SwitchRow label="包含相近版本" tip="相邻版本只增删少量 tag 时也叠为一组" checked={stack && near} disabled={!stack} onChange={(v) => set({ galleryNear: v })} testId="gallery-near-switch" />
+        <SwitchRow label={tr('gallery.header.stackImages')} tip={tr('gallery.header.groupImagesFromTheSameVersionInto')} checked={stack} onChange={(v) => set({ galleryStack: v })} testId="gallery-stack-switch" />
+        <SwitchRow label={tr('gallery.header.includeSimilarVersions')} tip={tr('gallery.header.alsoStackAdjacentVersionsWithAFew')} checked={stack && near} disabled={!stack} onChange={(v) => set({ galleryNear: v })} testId="gallery-near-switch" />
         <div className="mx-1 my-1 border-t border-line" />
-        <SwitchRow label="显示名称" tip="在每张图片下方显示名称" checked={names} onChange={(v) => set({ galleryNames: v })} testId="gallery-names-switch" />
+        <SwitchRow label={tr('gallery.header.showNames')} tip={tr('gallery.header.showTheNameBelowEachImage')} checked={names} onChange={(v) => set({ galleryNames: v })} testId="gallery-names-switch" />
+        <SwitchRow label={tr('gallery.header.groupByDocument')} tip={tr('gallery.header.groupImagesFromTheSameDocument')} checked={byDoc} onChange={(v) => set({ galleryByDoc: v })} testId="gallery-bydoc-switch" />
       </PopoverContent>
     </Popover>
   )
 }
 
 function SwitchRow({ label, tip, checked, disabled, onChange, testId }: { label: string; tip: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void; testId: string }) {
+  useTranslation()
   return (
     <Tip label={tip} side="left">
       <label className={cn('flex h-8 cursor-default items-center gap-2 rounded-[4px] px-2 text-[13px] text-ink-1 hover:bg-surface-2', disabled && 'pointer-events-none text-ink-3')}>
@@ -155,6 +157,7 @@ const zhOf = (literal: string) => {
 }
 
 function SearchBox({ scoped }: { scoped: GenImage[] }) {
+  useTranslation()
   const query = useGalleryUi((s) => s.query)
   const recent = useMarks((s) => s.recent)
   const [focus, setFocus] = useState(false)
@@ -203,7 +206,7 @@ function SearchBox({ scoped }: { scoped: GenImage[] }) {
           <Input
             ref={input}
             className="pr-7 pl-8"
-            placeholder="搜索名称或 prompt"
+            placeholder={tr('gallery.header.searchNamesOrPrompts')}
             value={query}
             onChange={(e) => set(e.target.value)}
             onFocus={() => setFocus(true)}
@@ -229,14 +232,14 @@ function SearchBox({ scoped }: { scoped: GenImage[] }) {
             data-testid="gallery-search"
           />
           {query && (
-            <button type="button" className="absolute top-1/2 right-2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => set('')} aria-label="清空搜索">
+            <button type="button" className="absolute top-1/2 right-2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => set('')} aria-label={tr('gallery.header.clearSearch')}>
               <Icon icon={Cancel01Icon} size={14} />
             </button>
           )}
         </div>
       </PopoverAnchor>
       <PopoverContent align="end" className="w-72 p-1" onOpenAutoFocus={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} data-testid="gallery-search-menu">
-        {!query.trim() && <div className="px-2 pt-1 pb-1 text-[11px] text-ink-3">最近搜索</div>}
+        {!query.trim() && <div className="px-2 pt-1 pb-1 text-[11px] text-ink-3">{tr('gallery.header.recentSearches')}</div>}
         {rows.map((row, i) => (
           <div
             key={row.value}
@@ -254,7 +257,7 @@ function SearchBox({ scoped }: { scoped: GenImage[] }) {
                   type="button"
                   className="grid size-5 place-items-center rounded-sm text-ink-2 opacity-0 transition-opacity duration-(--dur-fast) group-hover:opacity-100 hover:bg-surface-3 hover:text-ink-1"
                   onClick={(e) => (e.stopPropagation(), forgetSearch(row.value))}
-                  aria-label="移除"
+                  aria-label={tr('gallery.header.remove')}
                   data-testid="gallery-recent-remove"
                 >
                   <Icon icon={Cancel01Icon} size={14} />
@@ -262,7 +265,7 @@ function SearchBox({ scoped }: { scoped: GenImage[] }) {
               </>
             ) : (
               <>
-                <TagName en={row.value} zh={row.zh} className="min-w-0 flex-1 truncate" />
+                <TagName en={row.value} zh={effectiveChipLang('zh') === 'en' ? undefined : row.zh} className="min-w-0 flex-1 truncate" />
                 <span className="text-[11px] text-ink-2 tabular-nums">{row.count}</span>
               </>
             )}

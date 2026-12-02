@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { FileImportIcon, ImageUpload01Icon } from '@hugeicons/core-free-icons'
@@ -28,31 +30,37 @@ import {
   type ParsedNaiImage,
 } from '@/lib/nai-image'
 import { findAiJson } from '@/lib/ai-doc'
+import { goToPage, goToEditorIfNeeded, readPage } from '@/lib/route'
 import { pasteAiReply, pasteImports, type OpenDialog } from '@/lib/paste-import'
-import { NOT_AI_REPLY, importAiFile, importAiText, isJsonFile, useAiImport } from '@/store/ai-import'
+import { notAiReply, importAiFile, importAiText, isJsonFile, useAiImport } from '@/store/ai-import'
 import { closeImport, importImageFiles, isImage, useImport, type PendingImport } from '@/store/import'
 import { askImageFiles, intakeRefFiles, useIntake } from '@/store/intake'
 import { refFilesIn } from '@/store/ref-files'
 import { ImageIntake } from '@/components/image-intake'
+import { TemplateCardImport } from '@/components/template-card-import'
 import { importToGallery } from '@/store/gallery'
 import { newDocSettings, usePrefs } from '@/store/prefs'
+import { undoIfUnchanged } from '@/store/doc'
 import { getDocStore, useTabs } from '@/store/tabs'
 import { useUi } from '@/store/ui'
 import type { Chip } from '@/types'
-import { maxCharacters, modelName } from '@/lib/nai-models'
+import { isV5FullMedium, maxCharacters, modelName } from '@/lib/nai-models'
 
 export function NaiImportHost() {
+  useTranslation()
   usePasteImport()
   return (
     <>
       <DropOverlay />
       <ImageIntake />
+      <TemplateCardImport />
       <ImportDialog />
     </>
   )
 }
 
 function DropOverlay() {
+  useTranslation()
   const [show, setShow] = useState(false)
   const [json, setJson] = useState(false)
   // Vibe files and ZIPs may have no MIME type during browser drag events.
@@ -100,7 +108,7 @@ function DropOverlay() {
       }
       if (files[0] && isJsonFile(files[0])) {
         if (openDialog() === 'other') return
-        if (!onEditorPage()) location.hash = '/'
+        if (readPage(PAGES) !== 'editor') goToPage('editor')
         return void importAiFile(files[0])
       }
       if (onGalleryPage() && openDialog() === 'none') return void importToGallery(files)
@@ -123,9 +131,9 @@ function DropOverlay() {
     <div className="imp-drop" data-show={show ? '' : undefined} aria-hidden data-testid="drop-overlay">
       <div className="imp-drop-card">
         <Icon icon={json || other ? FileImportIcon : ImageUpload01Icon} size={26} className="text-ink-2" />
-        <span className="text-[13px] font-semibold text-ink-1">{json ? '松开以导入 AI 的回答' : other ? '松开以导入文件' : gallery ? '松开以导入图库' : '松开以导入图片'}</span>
+        <span className="text-[13px] font-semibold text-ink-1">{json ? tr('editor.naiImport.dropToImportAiResponse') : other ? tr('editor.naiImport.dropToImportFiles') : gallery ? tr('editor.naiImport.dropToImportIntoGallery') : tr('editor.naiImport.dropToImportImage')}</span>
         <span className="text-[12px] text-ink-2">
-          {json ? '先列出改动，选择后应用到当前文档' : other ? 'Vibe Transfer 文件和精准参考 ZIP 将直接加入当前文档' : gallery ? '可一次拖入多张 NAI 图片' : '松开后选择这张图片的用途'}
+          {json ? tr('editor.naiImport.previewChangesThenSelectWhichToApply') : other ? tr('editor.naiImport.vibeTransferFilesAndPreciseReferenceZips') : gallery ? tr('editor.naiImport.dropMultipleNaiImagesAtOnce') : tr('editor.naiImport.chooseHowToUseThisImageAfter')}
         </span>
       </div>
     </div>
@@ -140,12 +148,7 @@ function openDialog(): OpenDialog {
   return 'other'
 }
 
-const onGalleryPage = () => location.hash.replace(/^#\/?/, '') === 'gallery'
-
-function onEditorPage() {
-  const raw = location.hash.replace(/^#\/?/, '')
-  return !PAGES.some((p) => p.id !== 'editor' && p.id === (raw === 'search' ? 'discover' : raw))
-}
+const onGalleryPage = () => readPage(PAGES) === 'gallery'
 
 /** Listen during window bubbling so React paste handlers can consume template images or prompt text first. */
 function usePasteImport() {
@@ -155,12 +158,12 @@ function usePasteImport() {
       if (!cd) return
       const text = cd.getData('text/plain')
       const dialog = openDialog()
-      if (text && pasteAiReply({ handled: e.defaultPrevented, aiReply: !!findAiJson(text), dialog, onEditor: onEditorPage() })) {
+      if (text && pasteAiReply({ handled: e.defaultPrevented, aiReply: !!findAiJson(text), dialog, onEditor: readPage(PAGES) === 'editor' })) {
         e.preventDefault()
-        importAiText(text, '粘贴的回答')
+        importAiText(text, tr('editor.naiImport.pastedResponse'))
         return
       }
-      if (text && !e.defaultPrevented && dialog === 'ai' && !useAiImport.getState().plan) return useAiImport.setState({ error: NOT_AI_REPLY })
+      if (text && !e.defaultPrevented && dialog === 'ai' && !useAiImport.getState().preview) return useAiImport.setState({ error: notAiReply() })
       const images = [...cd.files].filter(isImage)
       if (!pasteImports({ handled: e.defaultPrevented, hasText: !!text, images: images.length, dialog })) return
       e.preventDefault()
@@ -172,6 +175,7 @@ function usePasteImport() {
 }
 
 function ImportDialog() {
+  useTranslation()
   const { pending, open } = useImport()
   return (
     <Dialog open={open && !!pending} onOpenChange={(o) => !o && closeImport()}>
@@ -187,6 +191,7 @@ const UC_TINT: CSSProperties = { color: 'oklch(var(--section-tint-l) 0.12 var(--
 const shortSource = (s: string) => s.replace(/^NovelAI Diffusion\s*/i, '').replace(/\s*[0-9A-F]{8}$/i, '') || s
 
 function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
+  useTranslation()
   const items = useMemo(() => importItems(parsed), [parsed])
   const [picks, setPicks] = useState(() => defaultPicks(parsed))
   const [hover, setHover] = useState<ImportType | null>(null)
@@ -235,16 +240,13 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
       const before = store.getState().doc
       store.getState().replaceDoc(doc)
       // If later edits exist, restore through a new undo step so those edits remain recoverable.
-      const undoImport = () => {
-        if (store.getState().doc === doc) store.temporal.getState().undo()
-        else store.getState().replaceDoc(before)
-      }
-      toast('已从图片导入到当前文档', { action: { label: '撤销', onClick: undoImport } })
+      const undoImport = () => undoIfUnchanged(store, doc, () => store.getState().replaceDoc(before))
+      toast(tr('editor.naiImport.importedImageMetadataIntoTheCurrentDocument'), { action: { label: tr('common.undo'), onClick: undoImport } })
     } else {
       tabs.openInTab(isStart ? tabs.activeId : tabs.newTab(), doc)
     }
-    if (dropped) toast(`角色数超出上限（${maxCharacters(doc.settings.model)}），${dropped} 个未导入`)
-    if (location.hash.replace(/^#\/?/, '')) location.hash = '/'
+    if (dropped) toast(tr('editor.naiImport.characterLimitExceededCharactersWereNotImported', { v0: maxCharacters(doc.settings.model), v1: dropped }))
+    goToEditorIfNeeded()
     closeImport()
   }
   const onKeyDown = (e: KeyboardEvent) => {
@@ -270,24 +272,24 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
       data-testid="import-dialog"
     >
       <header className="flex items-center gap-2.5 py-3 pr-11 pl-4">
-        <DialogTitle className="shrink-0 text-[13px] font-semibold">从图片导入</DialogTitle>
+        <DialogTitle className="shrink-0 text-[13px] font-semibold">{tr('start.importImage')}</DialogTitle>
         <Tip label={file.name}>
           <span className="min-w-0 truncate text-[12px] text-ink-2">
             {file.name}
           </span>
         </Tip>
-        <DialogDescription className="sr-only">勾选要导入的内容</DialogDescription>
+        <DialogDescription className="sr-only">{tr('editor.naiImport.selectContentToImport')}</DialogDescription>
       </header>
 
       <div>
         <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3" data-testid="import-types">
-          <span className="mr-1 text-[12px] text-ink-2">导入内容</span>
+          <span className="mr-1 text-[12px] text-ink-2">{tr('editor.naiImport.importContent')}</span>
           {IMPORT_TYPES.map(({ type, label }) => {
             const st = typeState(type)
             const total = items[type].length
             const n = items[type].filter((it) => picks.has(it)).length
             return (
-              <Tip key={type} label={total ? undefined : type === 'settings' ? '仅支持 V4 及以上的参数' : '此图片中无此项'}>
+              <Tip key={type} label={total ? undefined : type === 'settings' ? tr('editor.naiImport.parametersAreSupportedOnlyForV4And') : tr('editor.naiImport.thisImageDoesNotContainThisItem')}>
                 <label
                   className="imp-type"
                   data-hover={hover === type ? '' : undefined}
@@ -311,8 +313,7 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
         </div>
         {!parsed.v4 && (
           <p className="px-4 pb-2.5 text-[12px] text-ink-2" data-testid="import-not-v5">
-            此图片由 {shortSource(parsed.source) || '旧版模型'} 生成：正面、负面、角色按原文导入，参数不导入（质量标签、UC 预设仅支持 V4 及以上的写法）
-          </p>
+            {tr('editor.naiImport.thisImageWasGeneratedBy')}{shortSource(parsed.source) || tr('editor.naiImport.aLegacyModel')}{tr('editor.naiImport.positiveNegativeAndCharacterPromptsAreImported')}</p>
         )}
       </div>
 
@@ -321,15 +322,15 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
           <aside className="flex flex-col gap-3 border-r border-line bg-shell p-3.5">
             <Thumb url={url} parsed={parsed} />
             <div className="flex flex-col gap-0.5" data-testid="import-params">
-              {items.settings.length > 0 && <div className="mt-0.5 mb-1 text-[11px] font-semibold text-ink-2">参数</div>}
-              {items.settings.includes('model') && <ParamRow {...itemProps('model')} label="模型" value={parsed.model === 'v5-full' ? `V5 Full · ${parsed.effort === 'medium' ? 'Medium' : 'High'}` : modelName(parsed.model)} />}
-              {items.settings.includes('size') && <ParamRow {...itemProps('size')} label="尺寸" value={`${gen.width}×${gen.height}`} mono />}
-              {items.settings.includes('steps') && <ParamRow {...itemProps('steps')} label="步数" value={gen.steps} mono />}
-              {items.settings.includes('scale') && <ParamRow {...itemProps('scale')} label="引导" value={gen.scale} mono />}
+              {items.settings.length > 0 && <div className="mt-0.5 mb-1 text-[11px] font-semibold text-ink-2">{tr('editor.naiImport.parameters')}</div>}
+              {items.settings.includes('model') && <ParamRow {...itemProps('model')} label={tr('common.model')} value={parsed.model === 'v5-full' ? `V5 Full · ${isV5FullMedium(parsed) ? 'Medium' : 'High'}` : modelName(parsed.model)} />}
+              {items.settings.includes('size') && <ParamRow {...itemProps('size')} label={tr('parameters.size')} value={`${gen.width}×${gen.height}`} mono />}
+              {items.settings.includes('steps') && <ParamRow {...itemProps('steps')} label={tr('parameters.steps')} value={gen.steps} mono />}
+              {items.settings.includes('scale') && <ParamRow {...itemProps('scale')} label={tr('parameters.guidance')} value={gen.scale} mono />}
               {items.settings.includes('rescale') && <ParamRow {...itemProps('rescale')} label="Rescale" value={gen.cfgRescale} mono />}
-              {items.settings.includes('sampler') && <ParamRow {...itemProps('sampler')} label="采样" value={SAMPLER_NAMES[gen.sampler] ?? gen.sampler} />}
-              {items.settings.includes('noise') && <ParamRow {...itemProps('noise')} label="噪声调度" value={parsed.noise} mono />}
-              {items.settings.includes('variety') && <ParamRow {...itemProps('variety')} label="Variety+" value={parsed.variety ? '开' : '关'} />}
+              {items.settings.includes('sampler') && <ParamRow {...itemProps('sampler')} label={tr('parameters.sampler')} value={SAMPLER_NAMES[gen.sampler] ?? gen.sampler} />}
+              {items.settings.includes('noise') && <ParamRow {...itemProps('noise')} label={tr('parameters.noiseSchedule')} value={parsed.noise} mono />}
+              {items.settings.includes('variety') && <ParamRow {...itemProps('variety')} label="Variety+" value={parsed.variety ? tr('editor.naiImport.on') : tr('editor.naiImport.off')} />}
               {items.seed.length > 0 && <ParamRow {...itemProps('seed')} label="Seed" value={gen.seed} mono />}
             </div>
           </aside>
@@ -337,42 +338,41 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
           <div className="flex min-w-0 flex-col gap-4 px-4 py-3.5">
             <section>
               <div className="mb-2 flex flex-wrap items-center gap-x-3.5 gap-y-1">
-                <span className="text-[13px] font-semibold">正面</span>
-                <Item {...itemProps('prompt')} label="文本" value={countLabel(parsed.prompt, leadNsfw ? 1 : 0)} />
-                {items.settings.includes('mode') && <Item {...itemProps('mode')} label="模式" value={parsed.mode === 'furry' ? 'Furry' : 'Anime'} />}
-                {items.settings.includes('quality') && <Item {...itemProps('quality')} label="质量" value={QUALITY_LABEL[parsed.quality] + (parsed.transparent ? ' · 透明背景' : '')} />}
+                <span className="text-[13px] font-semibold">{tr('editor.naiImport.positive')}</span>
+                <Item {...itemProps('prompt')} label={tr('editor.naiImport.text')} value={countLabel(parsed.prompt, leadNsfw ? 1 : 0)} />
+                {items.settings.includes('mode') && <Item {...itemProps('mode')} label={tr('parameters.mode')} value={parsed.mode === 'furry' ? 'Furry' : 'Anime'} />}
+                {items.settings.includes('quality') && <Item {...itemProps('quality')} label={tr('parameters.quality')} value={QUALITY_LABEL[parsed.quality] + (parsed.transparent ? tr('editor.naiImport.transparentBg') : '')} />}
               </div>
               <Dim on={picks.has('prompt')} hl={hover === 'prompt'}>
                 <Preview text={parsed.prompt} drop={leadNsfw ? 1 : 0} testId="import-preview-prompt" />
               </Dim>
-              {parsed.stripped.mode && <Stripped what="模式 Furry：已从开头移除" text={parsed.stripped.mode} />}
-              {leadNsfw && <Stripped what="NSFW：已从开头移除" text="nsfw" />}
-              {parsed.stripped.quality && <Stripped what={`质量 ${QUALITY_LABEL[parsed.quality]}${parsed.transparent ? ' · 透明背景' : ''}：已从末尾移除`} text={parsed.stripped.quality} />}
+              {parsed.stripped.mode && <Stripped what={tr('editor.naiImport.furryModeRemovedFromTheStart')} text={parsed.stripped.mode} />}
+              {leadNsfw && <Stripped what={tr('editor.naiImport.nsfwRemovedFromTheStart')} text="nsfw" />}
+              {parsed.stripped.quality && <Stripped what={tr('editor.naiImport.qualityRemovedFromTheEnd', { v0: QUALITY_LABEL[parsed.quality], v1: parsed.transparent ? tr('editor.naiImport.transparentSuffix') : '' })} text={parsed.stripped.quality} />}
             </section>
 
             <section>
               <div className="mb-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1">
                 <span className="text-[13px] font-semibold" style={UC_TINT}>
-                  负面
-                </span>
-                <Item {...itemProps('uc')} label="文本" value={countLabel(parsed.uc)} />
-                {items.uc.includes('ucPreset') && <Item {...itemProps('ucPreset')} label="UC 预设" value={UC_LABEL[parsed.ucPreset]} />}
+                  {tr('storage.negative')}</span>
+                <Item {...itemProps('uc')} label={tr('editor.naiImport.text')} value={countLabel(parsed.uc)} />
+                {items.uc.includes('ucPreset') && <Item {...itemProps('ucPreset')} label={tr('parameters.ucPreset')} value={UC_LABEL[parsed.ucPreset]} />}
               </div>
               {parsed.uc.trim() && (
                 <Dim on={picks.has('uc')} hl={hover === 'uc'}>
                   <Preview text={parsed.uc} testId="import-preview-uc" />
                 </Dim>
               )}
-              {parsed.stripped.uc && <Stripped what={`UC 预设 ${UC_LABEL[parsed.ucPreset]}：已从开头移除`} text={parsed.stripped.uc} />}
+              {parsed.stripped.uc && <Stripped what={tr('editor.naiImport.ucPresetRemovedFromTheStart', { v0: UC_LABEL[parsed.ucPreset] })} text={parsed.stripped.uc} />}
             </section>
 
             {charRow && (
               <section>
                 <div className="mb-2 flex flex-wrap items-center gap-x-3.5 gap-y-1">
-                  <span className="text-[13px] font-semibold">角色</span>
-                  {items.settings.includes('coords') && <Item {...itemProps('coords')} label="位置" value={parsed.useCoords ? 'Custom' : "AI's Choice"} />}
+                  <span className="text-[13px] font-semibold">{tr('settings.characters')}</span>
+                  {items.settings.includes('coords') && <Item {...itemProps('coords')} label={tr('parameters.position')} value={parsed.useCoords ? 'Custom' : "AI's Choice"} />}
                   {toCurrent && charPicked > 0 && (
-                    <Seg value={append ? 'append' : 'replace'} onChange={(v) => setAppend(v === 'append')} options={{ replace: '替换', append: '追加' }} testId="import-append" />
+                    <Seg value={append ? 'append' : 'replace'} onChange={(v) => setAppend(v === 'append')} options={{ replace: tr('editor.naiImport.replace'), append: tr('editor.naiImport.append') }} testId="import-append" />
                   )}
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -390,7 +390,7 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
                         </label>
                         <div className="imp-dim flex min-w-0 flex-1 flex-col gap-1" data-off={on ? undefined : ''}>
                           <Preview text={ch.prompt} drop={g.taken.length} />
-                          {g.taken.length > 0 && <Stripped what={`性别 ${genderLabel(g)}：已从开头移除`} text={g.taken.join(', ')} />}
+                          {g.taken.length > 0 && <Stripped what={tr('editor.naiImport.genderRemovedFromTheStart', { v0: genderLabel(g) })} text={g.taken.join(', ')} />}
                           {ch.uc.trim() && <Preview text={ch.uc} uc />}
                         </div>
                       </div>
@@ -406,18 +406,17 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
       <footer className="flex items-center gap-2.5 py-2.5 pr-3.5 pl-4">
         {!isStart && (
           <>
-            <span className="text-[12px] text-ink-2">导入到</span>
-            <Seg value={target} onChange={(v) => setTarget(v as 'new' | 'current')} options={{ new: '新 tab', current: '当前文档' }} testId="import-target" />
+            <span className="text-[12px] text-ink-2">{tr('editor.naiImport.importInto')}</span>
+            <Seg value={target} onChange={(v) => setTarget(v as 'new' | 'current')} options={{ new: tr('editor.naiImport.newTab'), current: tr('editor.naiImport.currentDocument') }} testId="import-target" />
           </>
         )}
         <span className="min-w-0 flex-1 truncate text-right text-[12px] text-ink-2" data-testid="import-summary">
           {summary}
         </span>
         <Button variant="outline" size="lg" onClick={closeImport}>
-          取消
-        </Button>
+          {tr('common.cancel')}</Button>
         <Button size="lg" className="px-3 font-semibold" disabled={!picks.size} onClick={doImport} data-testid="import-submit">
-          导入 <span className="font-mono text-[11px] opacity-60">↵</span>
+          {tr('editor.naiImport.import')}<span className="font-mono text-[11px] opacity-60">↵</span>
         </Button>
       </footer>
     </DialogContent>
@@ -426,30 +425,31 @@ function ImportForm({ p: { file, url, parsed } }: { p: PendingImport }) {
 
 function useSummary(picks: Set<ImportItem>, items: Items, toCurrent: boolean, append: boolean, charPicked: number): ReactNode {
   const activeId = useTabs((s) => s.activeId)
-  if (!picks.size) return '未勾选任何内容'
+  if (!picks.size) return tr('editor.naiImport.noContentSelected')
   if (!toCurrent) return null
   const doc = getDocStore(activeId).getState().doc
   const parts: ReactNode[] = []
-  const blocks = (n: number) => (n ? ` ${n} 个区块` : '')
-  if (picks.has('prompt')) parts.push(<b key="p">正面{blocks(doc.base.prompt.length)}</b>)
-  if (picks.has('uc')) parts.push(<b key="u">负面{blocks(doc.base.uc.length)}</b>)
-  if (picks.has('ucPreset')) parts.push('UC 预设')
-  if (charPicked && !append && doc.characters.length) parts.push(<b key="c">{doc.characters.length} 个角色</b>)
+  const blocks = (n: number) => (n ? tr('editor.naiImport.blocks', { count: n }) : '')
+  if (picks.has('prompt')) parts.push(<b key="p">{tr('editor.naiImport.positive')}{blocks(doc.base.prompt.length)}</b>)
+  if (picks.has('uc')) parts.push(<b key="u">{tr('storage.negative')}{blocks(doc.base.uc.length)}</b>)
+  if (picks.has('ucPreset')) parts.push(tr('parameters.ucPreset'))
+  if (charPicked && !append && doc.characters.length) parts.push(<b key="c">{doc.characters.length}{tr('editor.naiImport.characters')}</b>)
   const settings = items.settings.filter((it) => picks.has(it)).length
-  if (settings) parts.push(`参数 ${settings} 项`)
+  if (settings) parts.push(tr('editor.naiImport.parameters2', { count: settings }))
   if (picks.has('seed')) parts.push('Seed')
   const out: ReactNode[] = []
-  if (parts.length) out.push('将替换：', ...parts.flatMap((x, i) => (i ? [' · ', x] : [x])))
-  if (charPicked && append) out.push(out.length ? '；' : '', `追加 ${charPicked} 个角色`)
+  if (parts.length) out.push(tr('editor.naiImport.willReplace'), ...parts.flatMap((x, i) => (i ? [' · ', x] : [x])))
+  if (charPicked && append) out.push(out.length ? '；' : '', tr('editor.naiImport.appendCharacters', { count: charPicked }))
   return <span className="[&_b]:font-medium [&_b]:text-ink-1">{out}</span>
 }
 
 const countLabel = (text: string, drop = 0) => {
   const n = parsePrompt(text).length - drop
-  return n ? `${n} 个 tag` : '空'
+  return n ? tr('editor.naiImport.tags', { count: n }) : tr('editor.naiImport.empty')
 }
 
 function Item({ on, hl, onChange, label, value, testId, mono }: { on: boolean; hl: boolean; onChange: (v: boolean) => void; label: string; value: ReactNode; testId: string; mono?: boolean }) {
+  useTranslation()
   return (
     <label className="imp-item" data-off={on ? undefined : ''} data-hl={hl ? '' : undefined}>
       <Checkbox checked={on} onCheckedChange={(v) => onChange(v === true)} data-testid={`import-item-${testId}`} />
@@ -460,6 +460,7 @@ function Item({ on, hl, onChange, label, value, testId, mono }: { on: boolean; h
 }
 
 function ParamRow(props: { on: boolean; hl: boolean; onChange: (v: boolean) => void; label: string; value: ReactNode; testId: string; mono?: boolean }) {
+  useTranslation()
   return (
     <label className="imp-item imp-param" data-off={props.on ? undefined : ''} data-hl={props.hl ? '' : undefined}>
       <Checkbox checked={props.on} onCheckedChange={(v) => props.onChange(v === true)} data-testid={`import-item-${props.testId}`} />
@@ -470,6 +471,7 @@ function ParamRow(props: { on: boolean; hl: boolean; onChange: (v: boolean) => v
 }
 
 function Dim({ on, hl, children }: { on: boolean; hl: boolean; children: ReactNode }) {
+  useTranslation()
   return (
     <div className="imp-hl rounded-lg" data-hl={hl ? '' : undefined}>
       <div className="imp-dim" data-off={on ? undefined : ''}>
@@ -480,14 +482,15 @@ function Dim({ on, hl, children }: { on: boolean; hl: boolean; children: ReactNo
 }
 
 function Preview({ text, uc, testId, drop = 0 }: { text: string; uc?: boolean; testId?: string; drop?: number }) {
+  useTranslation()
   const chips = useMemo(() => parsePrompt(text).map((c, i): Chip => ({ ...toChip(c), id: `p${i}` })).slice(drop), [text, drop])
-  if (!chips.length) return <span className="text-[12px] text-ink-2">（空）</span>
+  if (!chips.length) return <span className="text-[12px] text-ink-2">{tr('editor.naiImport.empty2')}</span>
   return (
     <div className="imp-sec" style={sectionVars('slate')} data-testid={testId}>
       <div className="imp-sec-h">
-        {uc && <span style={UC_TINT}>负面 ›</span>}
+        {uc && <span style={UC_TINT}>{tr('editor.naiImport.negative')}</span>}
         <i style={{ background: sectionTint('slate') }} />
-        <span style={{ color: sectionTint('slate') }}>导入</span>
+        <span style={{ color: sectionTint('slate') }}>{tr('editor.naiImport.import2')}</span>
         <span className="font-normal text-ink-2">{chips.length}</span>
       </div>
       <div className="flex flex-wrap gap-1">
@@ -502,6 +505,7 @@ function Preview({ text, uc, testId, drop = 0 }: { text: string; uc?: boolean; t
 }
 
 function Stripped({ what, text }: { what: string; text: string }) {
+  useTranslation()
   return (
     <Tip label={`${what} ${text}`}>
       <p className="mt-1.5 truncate text-[11px] text-ink-2" data-testid="import-stripped">
@@ -512,6 +516,7 @@ function Stripped({ what, text }: { what: string; text: string }) {
 }
 
 function Thumb({ url, parsed }: { url: string; parsed: ParsedNaiImage }) {
+  useTranslation()
   const { width: w, height: h } = parsed.gen
   return (
     <div>

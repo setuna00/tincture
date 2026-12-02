@@ -1,4 +1,5 @@
 // Persist imported Vibe encodings so subsequent generation does not pay to encode them again.
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
 import { TooLargeError } from '@/lib/inflate'
 import { checkFileSize, ZIP_FILE_LIMIT } from '@/lib/import-budget'
@@ -7,10 +8,10 @@ import { CHARACTER_REF_DEFAULT, vibeDefaults } from '@/lib/nai-refs'
 import { readPngText } from '@/lib/nai-image'
 import { bundleFile, CHARACTER_ZIP_NAME, characterZipEntries, embeddedVibeText, isVibeFileName, isZipFile, parseCharacterZip, parseVibeText, readVibeFile, sha256Text, vibeFile, vibeImportBudget, type ParsedVibe, type VibeExport } from '@/lib/vibe-file'
 import { readZip, writeZip, type ZipEntry } from '@/lib/zip'
-import type { CharacterRef, Doc, DocSettings, ModelId, VibeRef } from '@/types'
+import type { CharacterRef, DocSettings, ModelId, VibeRef } from '@/types'
 import type { DocStore } from './doc'
-import { blobBase64, putRefImage, putRefImageAs, putVibeCode, refBlob, vibeCode, vibeCodeKey, vibeCodesOf } from './ref-images'
-import { addReference, useRefFlash } from './refs'
+import { blobBase64, putRefImage, putRefImageAs, putVibeCode, refBlob, vibeCode, vibeCodeKey, vibeCodesOf, type RefAssets } from './ref-images'
+import { addReference, undoReferenceSwitch, useRefFlash } from './refs'
 
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
@@ -46,30 +47,34 @@ function applyImport(store: DocStore, patch: Partial<DocSettings>, kind: 'vibe' 
   const after = store.getState().doc
   useRefFlash.setState((f) => ({ kind, n: f.n + 1 }))
   if (!patch.model || patch.model === before.settings.model) return void toast(text)
-  const undo = () => {
-    if (store.getState().doc === after) return store.temporal.getState().undo()
-    const keep: Partial<Doc['settings']> = kind === 'vibe' ? { vibes: before.settings.vibes } : { characterRefs: before.settings.characterRefs }
-    store.getState().updateSettings({ model: before.settings.model, ...keep })
-  }
-  toast(`${text}，模型已切换为 ${modelName(patch.model)}`, { action: { label: '撤销', onClick: undo } })
+  const undo = () => undoReferenceSwitch(store, kind, before, after)
+  toast(tr('gen.refs.importedWithModel', { v0: text, v1: modelName(patch.model) }), { action: { label: tr('common.undo'), onClick: undo } })
 }
 
-async function vibeRefOf(p: ParsedVibe, model: ModelId): Promise<VibeRef> {
+export async function vibeRefOf(p: ParsedVibe | File, model: ModelId, staged?: RefAssets): Promise<VibeRef> {
   const d = vibeDefaults(model)
+  if (p instanceof File) return { ...(await putRefImage(p, staged)), ...d }
   if (p.image) {
-    const ref = await putRefImage(imageBlob(fromBase64(p.image)))
-    for (const e of p.encodings) await putVibeCode(vibeCodeKey(ref.image, MODELS[e.model].api, e.info), new Blob([fromBase64(e.data) as BlobPart]))
+    const ref = await putRefImage(imageBlob(fromBase64(p.image)), staged)
+    for (const e of p.encodings) await putVibeCode(vibeCodeKey(ref.image, MODELS[e.model].api, e.info), new Blob([fromBase64(e.data) as BlobPart]), staged)
     return { ...ref, informationExtracted: p.info ?? d.informationExtracted, strength: p.strength ?? d.strength, enabled: true }
   }
   // Encoding-only entries use the encoding hash as image identity; the stored pixels, if any, are only a thumbnail.
   const e = p.encodings[0]
   const image = await sha256Text(e.data)
-  const size = p.thumbnail ? await putRefImageAs(image, dataUrlBlob(p.thumbnail)).catch((e) => {
+  const size = p.thumbnail ? await putRefImageAs(image, dataUrlBlob(p.thumbnail), staged).catch((e) => {
     if (e instanceof TooLargeError) throw e
     return { width: 0, height: 0 }
   }) : { width: 0, height: 0 }
-  await putVibeCode(vibeCodeKey(image, MODELS[e.model].api, e.info), new Blob([fromBase64(e.data) as BlobPart]))
+  await putVibeCode(vibeCodeKey(image, MODELS[e.model].api, e.info), new Blob([fromBase64(e.data) as BlobPart]), staged)
   return { image, ...size, informationExtracted: e.info, strength: p.strength ?? d.strength, enabled: true, encodedFor: e.model }
+}
+
+export async function readVibeSource(file: File, budget = vibeImportBudget()): Promise<(ParsedVibe | File)[]> {
+  if (isVibeFileName(file.name) || !file.type.startsWith('image/')) return (await readVibeFile(file, budget)) ?? []
+  const hidden = file.type === 'image/png' ? embeddedVibeText((await readPngText(file)).naidata) : null
+  const parsed = hidden && parseVibeText(hidden, budget)
+  return parsed && parsed.length ? parsed : [file]
 }
 
 export async function importVibeFiles(store: DocStore, files: File[]) {
@@ -79,18 +84,14 @@ export async function importVibeFiles(store: DocStore, files: File[]) {
   let bad = 0
   for (const f of files) {
     try {
-      if (isVibeFileName(f.name) || !f.type.startsWith('image/')) {
-        const got = await readVibeFile(f, budget)
-        if (got?.length) parsed.push(...got)
-        else bad++
-        continue
+      const items = await readVibeSource(f, budget)
+      if (!items.length) bad++
+      for (const item of items) {
+        if (item instanceof File) plain.push(item)
+        else parsed.push(item)
       }
-      const hidden = f.type === 'image/png' ? embeddedVibeText((await readPngText(f)).naidata) : null
-      const got = hidden ? parseVibeText(hidden, budget) : null
-      if (got?.length) parsed.push(...got)
-      else plain.push(f)
     } catch (e) {
-      if (e instanceof TooLargeError) return void toast.error('无法导入 Vibe Transfer 文件', { description: '文件过大' })
+      if (e instanceof TooLargeError) return void toast.error(tr('gen.refs.cannotImportVibe'), { description: tr('editor.import.fileTooLarge') })
       if (f.type.startsWith('image/') && !isVibeFileName(f.name)) plain.push(f)
       else bad++
     }
@@ -118,18 +119,18 @@ export async function importVibeFiles(store: DocStore, files: File[]) {
   }
   for (const f of plain) {
     try {
-      push({ ...(await putRefImage(f)), ...vibeDefaults(model) })
+      push(await vibeRefOf(f, model))
     } catch (e) {
       large ||= e instanceof TooLargeError
       bad++
     }
   }
   if (!added.length) {
-    if (dup && !bad) return void toast(dup > 1 ? '这些图已添加为 Vibe Transfer' : '这张图已添加为 Vibe Transfer')
-    return void toast.error('无法导入 Vibe Transfer 文件', large ? { description: '文件过大' } : undefined)
+    if (dup && !bad) return void toast(dup > 1 ? tr('gen.refs.alreadyVibes') : tr('gen.refs.alreadyVibe'))
+    return void toast.error(tr('gen.refs.cannotImportVibe'), large ? { description: tr('editor.import.fileTooLarge') } : undefined)
   }
-  applyImport(store, { model, vibes: [...(s.vibes ?? []), ...added] }, 'vibe', `已导入 ${added.length} 张 Vibe Transfer`)
-  if (bad) toast.error(`无法读取 ${bad} 个文件`, large ? { description: '文件过大' } : undefined)
+  applyImport(store, { model, vibes: [...(s.vibes ?? []), ...added] }, 'vibe', tr('gen.refs.importedVibes', { count: added.length, v0: added.length }))
+  if (bad) toast.error(tr('gen.refs.unreadableFiles', { count: bad, v0: bad }), large ? { description: tr('editor.import.fileTooLarge') } : undefined)
 }
 
 export async function importCharacterZip(store: DocStore, file: File) {
@@ -138,10 +139,10 @@ export async function importCharacterZip(store: DocStore, file: File) {
     checkFileSize(file, ZIP_FILE_LIMIT)
     entries = await readZip(await file.arrayBuffer())
   } catch (e) {
-    if (e instanceof TooLargeError) return void toast.error('无法导入精准参考 ZIP', { description: '文件过大' })
+    if (e instanceof TooLargeError) return void toast.error(tr('gen.refs.cannotImportPrecise'), { description: tr('editor.import.fileTooLarge') })
   }
   const items = parseCharacterZip(entries)
-  if (!items) return void toast.error('无法导入精准参考 ZIP', { description: '缺少 metadata.json' })
+  if (!items) return void toast.error(tr('gen.refs.cannotImportPrecise'), { description: tr('gen.refs.missingMetadata') })
   const refs: CharacterRef[] = []
   let large = false
   for (const it of items) {
@@ -152,10 +153,10 @@ export async function importCharacterZip(store: DocStore, file: File) {
       large ||= e instanceof TooLargeError
     }
   }
-  if (!refs.length) return void toast.error('无法导入精准参考 ZIP', { description: large ? '文件过大' : '没有可读取的图片' })
+  if (!refs.length) return void toast.error(tr('gen.refs.cannotImportPrecise'), { description: large ? tr('editor.import.fileTooLarge') : tr('gen.refs.noReadableImages') })
   const s = store.getState().doc.settings
-  applyImport(store, { model: refModelFor(s.model, 'character'), characterRefs: [...(s.characterRefs ?? []), ...refs] }, 'character', `已导入 ${refs.length} 张精准参考`)
-  if (large) toast.error('无法导入精准参考 ZIP', { description: '文件过大' })
+  applyImport(store, { model: refModelFor(s.model, 'character'), characterRefs: [...(s.characterRefs ?? []), ...refs] }, 'character', tr('gen.refs.importedPrecise', { count: refs.length, v0: refs.length }))
+  if (large) toast.error(tr('gen.refs.cannotImportPrecise'), { description: tr('editor.import.fileTooLarge') })
 }
 
 export const refFilesIn = (files: File[]) => ({ vibes: files.filter((f) => isVibeFileName(f.name)), zip: files.find(isZipFile) })
@@ -197,7 +198,7 @@ const json = (text: string) => new Blob([text], { type: 'application/json' })
 
 export async function exportVibe(s: DocSettings, v: VibeRef) {
   const e = await vibeExport(v, s)
-  if (!e) return void toast.error('无法读取参考图')
+  if (!e) return void toast.error(tr('gen.errors.cannotReadRef'))
   const f = await vibeFile(e)
   saveFile(json(f.text), f.name)
 }
@@ -206,7 +207,7 @@ export async function exportVibeBundle(s: DocSettings) {
   const list: VibeExport[] = []
   for (const v of (s.vibes ?? []).filter((x) => x.enabled)) {
     const e = await vibeExport(v, s)
-    if (!e) return void toast.error('无法读取参考图')
+    if (!e) return void toast.error(tr('gen.errors.cannotReadRef'))
     list.push(e)
   }
   if (!list.length) return
@@ -218,7 +219,7 @@ export async function exportCharacterZip(s: DocSettings) {
   const items = []
   for (const c of s.characterRefs ?? []) {
     const blob = await refBlob(c.image)
-    if (!blob) return void toast.error('无法读取参考图')
+    if (!blob) return void toast.error(tr('gen.errors.cannotReadRef'))
     const data = new Uint8Array(await blob.arrayBuffer())
     items.push({ type: blob.type || imageType(data), data, description: c.description, strength: c.strength, fidelity: c.fidelity, enabled: c.enabled })
   }

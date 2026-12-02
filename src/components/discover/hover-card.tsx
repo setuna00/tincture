@@ -72,7 +72,7 @@ export function HoverCard({ catalog, usage, official, unknown }: { catalog: Cata
         align="start"
         sideOffset={8}
         collisionPadding={12}
-        className="w-80 p-0"
+        className="w-80 max-w-(--radix-popover-content-available-width) p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
         onPointerEnter={() => clearTimeout(timer)}

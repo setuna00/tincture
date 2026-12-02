@@ -1,9 +1,9 @@
 import { Unpackr } from 'msgpackr'
 import { basePrompt, characterPrompt, exportString } from './nai'
-import { modelCenter, modelInfo } from './nai-models'
-import { activeRefs, DEFAULT_STRENGTH, refCost, refCostTotal, type RefCost } from './nai-refs'
+import { isV5FullMedium, modelCenter, modelInfo } from './nai-models'
+import { activeRefs, DEFAULT_STRENGTH, refCost, refCostTotal, vibeEncoded, type RefCost } from './nai-refs'
 import { composeUc, effectiveSettings, naiComment } from './nai-write'
-import type { Doc, DocSettings, UcPreset, VibeRef } from '@/types'
+import type { Doc, DocSettings, GenParams, UcPreset, VibeRef } from '@/types'
 
 export const HOST = 'https://image.novelai.net'
 export const SUBSCRIPTION_URL = `${HOST}/user/subscription`
@@ -63,33 +63,62 @@ export function maxSamplesForSize(w: number, h: number): number {
   return px <= 360_448 ? 8 : px <= 409_600 ? 6 : 4
 }
 
-export const imageIsOpusFree = (g: { width: number; height: number; steps: number }) => g.width * g.height <= 1_048_576 && g.steps <= 28
+const OPUS_FREE = { maxPixels: 1_048_576, maxSteps: 28 }
 
 /** NovelAI rejects per-image prices above 140 Anlas; -3 is its too-long sentinel. */
 export const PRICE_TOO_LONG = -3
+
+export type OpusFreeMiss = 'account_unknown' | 'no_opus' | 'opus_usage' | 'size' | 'steps' | 'precise_reference'
+type FreeInput = { width: number; height: number; steps: number; v5: boolean; noOpusFree?: boolean; account: NaiAccount | null }
+
+/** Why the one free Opus image per request does not apply; empty = it applies. imagePrice uses the same test. */
+export function opusFreeMisses(o: FreeInput): OpusFreeMiss[] {
+  const miss: OpusFreeMiss[] = []
+  if (!o.account) miss.push('account_unknown')
+  else if (!hasOpus(o.account)) miss.push('no_opus')
+  else if (o.v5 && o.account.usage?.isNegative) miss.push('opus_usage')
+  if (o.width * o.height > OPUS_FREE.maxPixels) miss.push('size')
+  if (o.steps > OPUS_FREE.maxSteps) miss.push('steps')
+  if (o.noOpusFree) miss.push('precise_reference')
+  return miss
+}
+
+/** The price shown next to Generate: image count capped by size, cached Vibe encodings counted as free. */
+export function genPrice(settings: DocSettings, account: NaiAccount | null, have: ReadonlySet<string>) {
+  const eff = effectiveSettings(settings)
+  const g = eff.gen
+  const n = Math.min(settings.gen.nSamples ?? 1, maxSamplesForSize(g.width, g.height))
+  return { n, parts: generationPriceParts(settings, n, account, vibeEncoded(have, naiModelId(eff))) }
+}
 
 export function generationPrice(s: DocSettings, nSamples: number, account: NaiAccount | null, encoded?: (v: VibeRef) => boolean): number {
   return generationPriceParts(s, nSamples, account, encoded).total
 }
 
-export function generationPriceParts(s: DocSettings, nSamples: number, account: NaiAccount | null, encoded: (v: VibeRef) => boolean = () => false): RefCost & { gen: number; total: number } {
+export function generationPriceParts(
+  s: DocSettings,
+  nSamples: number,
+  account: NaiAccount | null,
+  encoded: (v: VibeRef) => boolean = () => false,
+): RefCost & { gen: number; total: number; misses: OpusFreeMiss[] } {
   const eff = effectiveSettings(s)
   const { width, height, steps } = eff.gen
   const v5 = modelInfo(eff.model).group === 'new'
   const refs = activeRefs(eff)
-  const gen = imagePrice({
+  const img = {
     width,
     height,
     steps,
     n: nSamples,
     v5,
-    medium: eff.model === 'v5-full' && eff.effort === 'medium',
+    medium: isV5FullMedium(eff),
     strength: refs.base ? (eff.gen.strength ?? DEFAULT_STRENGTH) : undefined,
     noOpusFree: refs.characters.length > 0,
     account,
-  })
+  }
+  const gen = imagePrice(img)
   const cost = refCost(eff, nSamples, encoded)
-  return { gen, ...cost, total: gen === PRICE_TOO_LONG ? PRICE_TOO_LONG : gen + refCostTotal(cost) }
+  return { gen, ...cost, total: gen === PRICE_TOO_LONG ? PRICE_TOO_LONG : gen + refCostTotal(cost), misses: opusFreeMisses(img) }
 }
 
 /** Match NovelAI checkStableDiffusionPrice: V5 costs x1.5 and checks Opus usage before discounting one image.
@@ -97,14 +126,14 @@ export function generationPriceParts(s: DocSettings, nSamples: number, account: 
 export function imagePrice(o: { width: number; height: number; steps: number; n: number; v5: boolean; medium?: boolean; strength?: number; noOpusFree?: boolean; account: NaiAccount | null }): number {
   const px = o.width * o.height
   let n = o.n
-  if (!o.noOpusFree && imageIsOpusFree(o) && hasOpus(o.account) && !(o.v5 && o.account.usage?.isNegative)) n -= 1
+  if (!opusFreeMisses(o).length) n -= 1
   const d = Math.ceil(2951823174884865e-21 * px + 5753298233447344e-22 * px * o.steps * (o.medium ? 1 / 1.06521739 : 1)) * (o.v5 ? 1.5 : 1)
   const per = Math.max(Math.ceil(d * (o.strength ?? 1)), 2)
   return per > 140 ? PRICE_TOO_LONG : per * n
 }
 
 export function naiModelId(s: DocSettings): string {
-  if (s.model === 'v5-full' && s.effort === 'medium') return 'nai-diffusion-5-full-medium'
+  if (isV5FullMedium(s)) return 'nai-diffusion-5-full-medium'
   return modelInfo(s.model).api
 }
 
@@ -192,7 +221,7 @@ export function buildGenerateRequest(doc: Doc, opt: { seed: number; nSamples: nu
   const s = effectiveSettings(doc.settings)
   const info = modelInfo(s.model)
   const c = naiComment(doc)
-  const medium = s.model === 'v5-full' && s.effort === 'medium'
+  const medium = isV5FullMedium(s)
   const live = doc.characters.filter((ch) => ch.enabled && characterPrompt(ch).length > 0)
   const chars = live.map((ch) => ({
     prompt: characterPrompt(ch),
@@ -297,6 +326,17 @@ export interface StreamHandlers {
   intermediate(sample: number, step: number, image: Uint8Array): void
   final(sample: number, image: Uint8Array): void
   sampleError(sample: number, message: string): void
+}
+
+/** NAI HALF_STEP_SAMPLERS count two sampling steps as one progress step. */
+const HALF_STEP = new Set(['k_dpmpp_2s_ancestral', 'k_dpmpp_sde'])
+
+export function streamProgress({ steps, sampler }: Pick<GenParams, 'steps' | 'sampler'>, skip: number, latestSteps: readonly number[], done: readonly boolean[]) {
+  const perImage = (HALF_STEP.has(sampler) ? steps / 2 : steps) - skip
+  if (!done.length) return 0
+  if (perImage <= 0) return done.filter(Boolean).length / done.length
+  const total = done.reduce((sum, finished, i) => sum + (finished ? perImage : Math.min(perImage, Math.max(0, latestSteps[i] - skip))), 0)
+  return total / (perImage * done.length)
 }
 
 const field = (m: unknown, k: string): unknown => (m instanceof Map ? m.get(k) : (m as Record<string, unknown> | null)?.[k])

@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useDraggable } from '@dnd-kit/core'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -52,7 +54,7 @@ export function useArtistGroups(q: string): ArtistGroups | null {
   const sort = usePrefs((s) => s.artistSort)
   const pop = useArtistPopularity(isPopAlgo(sort.by))
   return useMemo(() => {
-    const all = !q || nameHit('画师', q)
+    const all = !q || nameHit(tr('editor.artistFolder.artist'), q)
     const dir = sort.desc ? -1 : 1
     const mode = nsfw ? 'all' : 'sfw'
     const byPop = isPopAlgo(sort.by) && pop ? sort.by : null
@@ -81,19 +83,21 @@ export function useArtistGroups(q: string): ArtistGroups | null {
 }
 
 export function ArtistFolder({ data, forceOpen }: { data: ArtistGroups; forceOpen: boolean }) {
+  useTranslation()
   const open = usePrefs((s) => forceOpen || !!s.openFolders[ARTISTS_KEY])
   useEffect(() => {
     if (open) loadArtistList().catch(() => undefined)
   }, [open])
   return (
     <div className="flex flex-col" data-testid="artist-folder">
-      <LibFolderRow name="画师" count={data.total} open={open} onToggle={() => usePrefs.getState().toggleFolder(ARTISTS_KEY)} depth={0} testId="lib-folder" folder="artists" />
+      <LibFolderRow name={tr('editor.artistFolder.artist')} count={data.total} open={open} onToggle={() => usePrefs.getState().toggleFolder(ARTISTS_KEY)} depth={0} testId="lib-folder" folder="artists" />
       {open && data.groups.map((g) => <CollectionFolder key={g.c.id} g={g} forceOpen={forceOpen} />)}
     </div>
   )
 }
 
 function CollectionFolder({ g, forceOpen }: { g: ArtistGroup; forceOpen: boolean }) {
+  useTranslation()
   const key = collKey(g.c.id)
   const open = usePrefs((s) => forceOpen || !!s.openFolders[key])
   const fav = g.c.id === FAV_COLLECTION
@@ -118,7 +122,7 @@ function CollectionFolder({ g, forceOpen }: { g: ArtistGroup; forceOpen: boolean
           g.items.map((a) => <ArtistRow key={a.name} a={a} coll={g.c.id} depth={2} />)
         ) : (
           <p className="py-1 text-[11px] text-ink-2" style={{ paddingLeft: 2 + 2 * INDENT + 40 }} data-testid="artist-collection-empty">
-            {fav ? '暂无收藏的画师' : '暂无画师'}
+            {fav ? tr('editor.artistFolder.noFavoriteArtists') : tr('editor.artistFolder.noArtists')}
           </p>
         ))}
     </>
@@ -146,22 +150,29 @@ function peekClear() {
   usePeek.setState({ shown: null })
 }
 
-function ArtistRow({ a, coll, depth }: { a: ArtistItem; coll: string; depth: number }) {
-  const id = artistDragId(coll, a.name)
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id })
+/** Shared hover-preview timing for artist rows (artist folder, similar artists): one card open at a time. */
+export function useArtistPeek(id: string) {
   const shown = usePeek((s) => s.shown === id)
-  useEffect(() => {
-    if (isDragging) peekClear()
-  }, [isDragging])
   useEffect(
     () => () => {
       if (target === id || usePeek.getState().shown === id) peekClear()
     },
     [id],
   )
+  return { shown, enter: () => peekEnter(id), leave: () => peekLeave(id), clear: peekClear }
+}
+
+function ArtistRow({ a, coll, depth }: { a: ArtistItem; coll: string; depth: number }) {
+  useTranslation()
+  const id = artistDragId(coll, a.name)
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id })
+  const { shown, enter, leave, clear } = useArtistPeek(id)
+  useEffect(() => {
+    if (isDragging) clear()
+  }, [isDragging, clear])
   return (
     <HoverCard open={shown}>
-      <ContextMenu onOpenChange={(o) => o && peekClear()}>
+      <ContextMenu onOpenChange={(o) => o && clear()}>
         <ContextMenuTrigger asChild>
           <HoverCardTrigger asChild>
             <div
@@ -170,8 +181,8 @@ function ArtistRow({ a, coll, depth }: { a: ArtistItem; coll: string; depth: num
               {...listeners}
               className="flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md pr-1 transition-opacity duration-(--dur) hover:bg-surface-2 data-[dragging]:opacity-40 data-[state=open]:bg-surface-2 [[data-nodoc]_&]:cursor-default [[data-nodoc]_&]:opacity-50"
               style={{ paddingLeft: 2 + depth * INDENT }}
-              onPointerEnter={() => peekEnter(id)}
-              onPointerLeave={() => peekLeave(id)}
+              onPointerEnter={enter}
+              onPointerLeave={leave}
               data-dragging={isDragging ? '' : undefined}
               data-lib-nav="artist"
               data-testid="artist-row"
@@ -192,30 +203,37 @@ function ArtistRow({ a, coll, depth }: { a: ArtistItem; coll: string; depth: num
         <ContextMenuContent className="w-52">
           <ContextMenuItem onSelect={() => openInArtistLibrary(a.name)} data-testid="artist-row-menu-open">
             <Icon size={14} icon={PaintBoardIcon} />
-            在画师库中查看
-          </ContextMenuItem>
+            {tr('editor.artistFolder.viewInArtistLibrary')}</ContextMenuItem>
           <ContextMenuItem onSelect={() => void copyText(`artist:${a.name}`, ` artist:${a.name}`)} data-testid="artist-row-menu-copy">
             <Icon size={14} icon={Copy01Icon} />
-            <span className="truncate">复制 artist:{a.name}</span>
+            <span className="truncate">{tr('editor.artistFolder.copyArtist')}{a.name}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      <HoverCardContent
-        side="right"
-        align="start"
-        sideOffset={20}
-        collisionPadding={8}
-        className="w-[248px] bg-surface-3 p-2 text-ink-1 shadow-(--shadow-pop) ring-line"
-        data-testid="artist-preview"
-        data-name={a.name}
-      >
-        <ArtistPeek name={a.name} count={a.count} />
-      </HoverCardContent>
+      <ArtistPeekCard name={a.name} count={a.count} />
     </HoverCard>
   )
 }
 
-function ArtistPeek({ name, count }: { name: string; count: number }) {
+/** Hover card body placed to the right of an artist row; `dragHint` keeps the folder's drag-to-add line. */
+export function ArtistPeekCard({ name, count, dragHint = true }: { name: string; count: number; dragHint?: boolean }) {
+  return (
+    <HoverCardContent
+      side="right"
+      align="start"
+      sideOffset={20}
+      collisionPadding={8}
+      className="w-[248px] bg-surface-3 p-2 text-ink-1 shadow-(--shadow-pop) ring-line"
+      data-testid="artist-preview"
+      data-name={name}
+    >
+      <ArtistPeek name={name} count={count} dragHint={dragHint} />
+    </HoverCardContent>
+  )
+}
+
+function ArtistPeek({ name, count, dragHint }: { name: string; count: number; dragHint: boolean }) {
+  useTranslation()
   const mode: RatingMode = usePrefs((s) => s.nsfw !== 'off') ? 'all' : 'sfw'
   const got = useArtistPosts(name, mode, true, 0)
   const posts = Array.isArray(got) ? coverFirstPosts(name, mode, got).slice(0, 3) : []
@@ -224,14 +242,15 @@ function ArtistPeek({ name, count }: { name: string; count: number }) {
       <ArtistMedia name={name} posts={posts} pool={Array.isArray(got) ? got : undefined} loading={got === undefined} failed={got === 'failed'} width={232} className="rounded-md" />
       <div className="flex items-baseline gap-2 px-0.5">
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{name}</span>
-        {count > 0 && <span className="shrink-0 text-[11px] text-ink-2 tabular-nums">{formatCount(count)} 张作品</span>}
+        {count > 0 && <span className="shrink-0 text-[11px] text-ink-2 tabular-nums">{formatCount(count)}{tr('editor.artistFolder.posts')}</span>}
       </div>
-      <p className="px-0.5 text-[11px] text-ink-2">拖动到区块中添加</p>
+      {dragHint && <p className="px-0.5 text-[11px] text-ink-2">{tr('editor.artistFolder.dragIntoABlockToAdd')}</p>}
     </div>
   )
 }
 
 export function ArtistGhost({ name }: { name: string }) {
+  useTranslation()
   const chip: Chip = { id: '', text: name, type: 'artist', weight: 1, disabled: false }
   return (
     <div className="chip" style={sectionVars('slate')} {...chipAttrs(chip)} data-chip-id={undefined} data-overlay="" data-testid="drag-artist">

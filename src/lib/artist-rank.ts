@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 export const POP_ALGOS = ['rep', 'hit', 'total'] as const
 export type PopAlgo = (typeof POP_ALGOS)[number]
 export type ArtistAlgo = 'count' | PopAlgo
@@ -17,4 +18,4 @@ export function rankOrder(values: readonly (number | null)[]): number[] {
   return out.sort((a, b) => values[b]! - values[a]! || a - b)
 }
 
-export const ARTIST_ALGO_LABEL: Record<ArtistAlgo, string> = { count: '作品数', rep: '代表作人气', hit: '好评率', total: '总人气' }
+export const ARTIST_ALGO_LABEL: Record<ArtistAlgo, string> = { get count() { return tr('artists.artistRank.postCount') }, get rep() { return tr('artists.artistRank.representativePostPopularity') }, get hit() { return tr('artists.artistRank.approvalRate') }, get total() { return tr('artists.artistRank.totalPopularity') } }

@@ -627,6 +627,13 @@ const pick = page.locator('[data-gid=img_0010]')
 await pick.click()
 const pickedTitle = (await page.getByTestId('gallery-detail-title').innerText()).replace(/^v\d+ · /, '')
 const pickedDoc = await page.evaluate(async () => (await window.__peImport('/src/store/gallery.ts')).useGallery.getState().images.find((x) => x.id === 'img_0010').tabId)
+// Its document was closed without saving: drop it from 我的文档, so 按文档 no longer lists it.
+await page.evaluate(async (docId) => {
+  const { useLibrary } = await window.__peImport('/src/store/library.ts')
+  for (const d of useLibrary.getState().docs) if (d.doc.meta.docId === docId) useLibrary.getState().removeDoc(d.id)
+}, pickedDoc)
+await page.waitForTimeout(200)
+check((await page.locator(`[data-scope="doc:${pickedDoc}"]`).count()) === 0, '关掉没保存的文档：左栏「按文档」不再列，图还在「全部」')
 const before = await page.evaluate(async () => (await window.__peImport('/src/store/tabs.ts')).useTabs.getState().order.length)
 check((await page.getByTestId('gallery-open-version').count()) === 0, '右栏没有「在新标签页打开」')
 await page.getByTestId('gallery-open').click()

@@ -29,10 +29,12 @@ await context.addInitScript(() => {
   window.__starts = []
   window.peApp = {
     setTheme() {},
+    setLanguage() {},
     token: { get: async () => 'pst-test', set: async () => {} },
     aiKeys: { get: async () => '', set: async () => {} },
     pickFolder: async () => null,
     onBeforeClose() {},
+    onBackground() {},
     dragOut: {
       find: async (key) => files.get(key) ?? null,
       write: async (f) => {
@@ -144,11 +146,14 @@ check((await other.getAttribute('draggable')) === 'true', '历史缩略图 dragg
 await dragStart(other)
 s = await nthStart(4)
 check(s?.paths.length === 1, '历史横条：拖一个文件')
-await other.evaluate((el) => el.click())
-await page.waitForTimeout(200)
-check((await page.locator('[data-testid=gen-history] [data-testid=history-item][data-current]').getAttribute('data-id')) === cur0, '拖完浏览器补的 click 不换选中')
-await other.click()
-check((await page.locator('[data-testid=gen-history] [data-testid=history-item][data-current]').getAttribute('data-id')) === (await other.getAttribute('data-id')), '再点一下照常选中')
+const original = items.and(page.locator(`[data-id="${cur0}"]`))
+const current = items.and(page.locator('[data-current]'))
+await other.press('Space')
+check(await current.getAttribute('data-id') === await other.getAttribute('data-id'), '拖完用空格键照常选中')
+await original.dispatchEvent('click', { detail: 1 })
+check(await current.getAttribute('data-id') === await other.getAttribute('data-id'), '拖完浏览器补的 click 不换选中')
+await original.click()
+check(await current.getAttribute('data-id') === cur0, '再点一下照常选中')
 
 await tid('history-expand').click()
 const gridItem = tid('history-grid-item').first()
@@ -239,7 +244,7 @@ await page.waitForTimeout(400)
 await dragStart(viewerImg)
 s = await nthStart(12)
 check(s?.paths.length === 1 && s.icon > 200, '图库看大图：拖一个文件')
-await viewerImg.evaluate((el) => el.click())
+await viewerImg.dispatchEvent('click', { detail: 1 })
 check(await tid('gallery-lightbox').count() === 0, '图库拖出后补的 click 不打开弹层')
 
 async function zoomAndPan(image, stage, label) {

@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Delete02Icon,
@@ -14,7 +16,8 @@ import {
   TextIcon,
 } from '@hugeicons/core-free-icons'
 import { EmptySlot, HeadButton } from '@/components/gacha/pool-card'
-import { poolHeadLabel, resolveLiveSource } from '@/components/gacha/data'
+import { cn } from '@/lib/utils'
+import { poolHeadLabel, resolveRuleSource } from '@/components/gacha/data'
 import { useArtistData, useArtistPopularity } from '@/lib/artist-db'
 import { usePrefs } from '@/store/prefs'
 import { useCharWorks } from '@/lib/char-works'
@@ -59,6 +62,7 @@ interface Props {
 }
 
 export const SectionCard = memo(function SectionCard({ section, chips }: Props) {
+  useTranslation()
   const actions = useActions()
   const [renaming, setRenaming] = useState(false)
   const menu = useAfterMenu({ refocus: false })
@@ -107,7 +111,7 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
           <div className="section-head">
             <KanbanColumnHandle
               className="section-grip -ml-1 grid h-5 w-4 touch-none place-items-center rounded-sm hover:bg-surface-2"
-              aria-label="拖动排序"
+              aria-label={tr('editor.sectionCard.dragToReorder')}
               data-testid="section-handle"
             >
               <Icon icon={DragDropVerticalIcon} size={16} />
@@ -115,8 +119,8 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
             {renaming ? (
               <NameEditor value={section.name} onDone={(name) => (setRenaming(false), name && actions.updateSection(section.id, { name }))} />
             ) : (
-              <Tip label="双击重命名">
-                <button type="button" className="section-name truncate text-left" onDoubleClick={() => setRenaming(true)} data-testid="section-name">
+              <Tip label={tr('editor.sectionCard.doubleClickToRename')}>
+                <button type="button" className={cn('section-name truncate text-left', section.random && 'max-w-[60%] shrink-0')} onDoubleClick={() => setRenaming(true)} data-testid="section-name">
                   {section.name}
                 </button>
               </Tip>
@@ -126,7 +130,7 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
               {active !== chips.length && <span className="opacity-60">/{chips.length}</span>}
             </span>
             {section.random && <Icon icon={DicesIcon} size={14} className="random-dice shrink-0 text-ink-2" />}
-            {section.muted && <span className="rounded bg-surface-2 px-1.5 text-[11px] text-ink-2">未启用 · 不导出</span>}
+            {section.muted && <span className="rounded bg-surface-2 px-1.5 text-[11px] text-ink-2">{tr('editor.sectionCard.disabledExcludedFromExport')}</span>}
 
             {section.random && <RandomHead id={section.id} rule={section.random} />}
             <div className={section.random ? 'section-tools flex items-center gap-0.5' : 'section-tools ml-auto flex items-center gap-0.5'}>
@@ -142,14 +146,14 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
                       const ui = useUi.getState()
                       if (on && chips.some((c) => ui.selectedChipIds.includes(c.id))) ui.select(null, section.id)
                     }}
-                    aria-label={section.textMode ? '切换为 tag 显示' : '切换成文本'}
+                    aria-label={section.textMode ? tr('editor.sectionCard.switchToTagView') : tr('editor.sectionCard.switchToText')}
                     aria-pressed={!!section.textMode}
                     data-testid="section-text-toggle"
                   >
                     <Icon icon={section.textMode ? Tag01Icon : TextIcon} size={16} />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{section.textMode ? '切换为 tag 显示' : '切换为文本显示（整段复制、粘贴）'}</TooltipContent>
+                <TooltipContent>{section.textMode ? tr('editor.sectionCard.switchToTagView') : tr('editor.sectionCard.switchToTextViewCopyAndPaste')}</TooltipContent>
               </Tooltip>
               <SectionMenu section={section} chips={chips} onRename={() => setRenaming(true)} />
               <Tooltip>
@@ -159,12 +163,12 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
                       size="sm"
                       checked={!section.muted}
                       onCheckedChange={(on) => actions.updateSection(section.id, { muted: !on })}
-                      aria-label={section.muted ? '启用此区块' : '停用此区块'}
+                      aria-label={section.muted ? tr('editor.sectionCard.enableThisBlock') : tr('editor.sectionCard.disableThisBlock')}
                       data-testid="section-enabled"
                     />
                   </span>
                 </TooltipTrigger>
-                <TooltipContent>{section.muted ? '已停用，不导出 · 点击启用' : '已启用 · 关闭后不导出（保留在原位）'}</TooltipContent>
+                <TooltipContent>{section.muted ? tr('editor.sectionCard.disabledExcludedFromExportClickToEnable') : tr('editor.sectionCard.enabledDisableToExcludeFromExportAnd')}</TooltipContent>
               </Tooltip>
             </div>
           </div>
@@ -197,6 +201,7 @@ export const SectionCard = memo(function SectionCard({ section, chips }: Props) 
 })
 
 function RandomHead({ id, rule }: { id: string; rule: RandomRule }) {
+  useTranslation()
   const store = useDocStore()
   const lists = useLists((s) => s.lists)
   useArtistData((s) => s.list)
@@ -204,22 +209,33 @@ function RandomHead({ id, rule }: { id: string; rule: RandomRule }) {
   usePrefs((s) => s.nsfw)
   useCharWorks()
   const scoped = hasScope(rule)
-  const pool = scoped ? poolOfRule(rule, resolveLiveSource) : null
-  const label = !scoped ? '未选择范围' : pool ? poolHeadLabel(pool, lists, rule.off) : '加载中…'
+  const pool = scoped ? poolOfRule(rule, resolveRuleSource) : null
+  const label = !scoped ? tr('editor.sectionCard.noScopeSelected') : pool ? poolHeadLabel(pool, lists, rule.off) : tr('editor.sectionCard.loading')
+  // The source shrinks first; the count after the last " · " stays visible, full text on hover.
+  const cut = label.lastIndexOf(' · ')
   return (
     <span className="ml-auto flex min-w-0 items-center gap-1" data-testid="random-head">
-      <span className="truncate text-[11px] text-ink-2" data-testid="random-source">
-        {label}
-      </span>
+      <Tip label={label}>
+        <span className="flex min-w-0 text-[11px] whitespace-nowrap text-ink-2" data-testid="random-source">
+          {cut < 0 ? (
+            <span className="truncate">{label}</span>
+          ) : (
+            <>
+              <span className="truncate">{label.slice(0, cut + 2)}</span>
+              <span className="shrink-0 whitespace-pre">{label.slice(cut + 2)}</span>
+            </>
+          )}
+        </span>
+      </Tip>
       <span className="ml-1 flex items-center gap-0.5">
         <HeadButton
           icon={rule.lockAll ? SquareLock02Icon : SquareUnlock02Icon}
-          label={rule.lockAll ? '解锁（可重抽）' : '锁定（重抽、修改范围时保持不变）'}
+          label={rule.lockAll ? tr('editor.sectionCard.unlockAllowReroll') : tr('editor.sectionCard.lockKeepWhenRerollingOrChangingScope')}
           on={!!rule.lockAll}
           onClick={() => lockRandom(store, id)}
           testId="random-lock"
         />
-        <HeadButton icon={Refresh01Icon} label="重抽" disabled={!scoped || !!rule.lockAll} onClick={() => void rerollRandom(store, id)} testId="random-reroll" />
+        <HeadButton icon={Refresh01Icon} label={tr('editor.sectionCard.reroll')} disabled={!scoped || !!rule.lockAll} onClick={() => void rerollRandom(store, id)} testId="random-reroll" />
       </span>
       <span className="mx-1 h-3.5 w-px bg-line" />
     </span>
@@ -227,14 +243,17 @@ function RandomHead({ id, rule }: { id: string; rule: RandomRule }) {
 }
 
 function RandomBody({ section, rule, shown }: { section: Section; rule: RandomRule; shown: Chip[] }) {
+  useTranslation()
   const locked = useMemo(() => {
+    if (rule.lockAll) return new Set(section.chips.map((c) => c.id))
     const set = new Set<string>()
     if (!rule.locked?.length) return set
     for (const slot of slotsOf(rule, section.chips, (t) => lookupTag(t)?.category === 'character')) if (rule.locked.includes(slot.tag)) for (const c of slot.chips) set.add(c.id)
     return set
   }, [rule, section.chips])
+  useLists((s) => s.lists)
   const scoped = hasScope(rule)
-  const pool = scoped ? poolOfRule(rule, resolveLiveSource) : null
+  const pool = scoped ? poolOfRule(rule, resolveRuleSource) : null
   const slots = rule.kind === 'char' ? slotsOf(rule, section.chips, (t) => lookupTag(t)?.category === 'character').length : section.chips.length
   const size = pool ? pool.tags.length : 0
   const empty = !scoped ? 1 : pool && rule.count[0] < size ? Math.max(0, Math.min(rule.count[1], size) - slots) : 0
@@ -244,13 +263,14 @@ function RandomBody({ section, rule, shown }: { section: Section; rule: RandomRu
         <ChipItem key={c.id} chip={c} sectionId={section.id} locked={locked.has(c.id)} />
       ))}
       {Array.from({ length: empty }, (_, i) => (
-        <EmptySlot key={i} label={countLabel({ tags: pool?.tags ?? [] }, rule.count)} hint={scoped ? undefined : '请在左栏选择范围'} />
+        <EmptySlot key={i} label={countLabel({ tags: pool?.tags ?? [] }, rule.count)} hint={scoped ? undefined : tr('editor.sectionCard.selectAScopeInTheLeftPanel')} />
       ))}
     </>
   )
 }
 
 function SectionTextBox({ sectionId, chips }: { sectionId: string; chips: Chip[] }) {
+  useTranslation()
   const actions = useActions()
   const text = useMemo(() => sectionText(chips), [chips])
   const [draft, setDraft] = useState<string | null>(null)
@@ -264,7 +284,7 @@ function SectionTextBox({ sectionId, chips }: { sectionId: string; chips: Chip[]
         ref={ref}
         className="section-textarea"
         value={draft ?? text}
-        placeholder="输入或粘贴 prompt，逗号分隔"
+        placeholder={tr('editor.sectionCard.enterOrPasteACommaSeparatedPrompt')}
         spellCheck={false}
         data-testid="section-text"
         onFocus={() => {
@@ -286,17 +306,18 @@ function SectionTextBox({ sectionId, chips }: { sectionId: string; chips: Chip[]
           }
         }}
       />
-      {off > 0 && <p className="section-text-note">另有 {off} 个已禁用的 tag 未显示在文本中，切换为 tag 显示可查看</p>}
+      {off > 0 && <p className="section-text-note">{tr('editor.sectionCard.also')}{off}{tr('editor.sectionCard.disabledTagsAreHiddenInTextView')}</p>}
     </div>
   )
 }
 
 function SectionMenu({ section, chips, onRename }: { section: Section; chips: Chip[]; onRename: () => void }) {
+  useTranslation()
   const menu = useAfterMenu({ refocus: false })
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label="更多" data-testid="section-more" onClick={(e) => e.stopPropagation()}>
+        <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label={tr('editor.sectionCard.more')} data-testid="section-more" onClick={(e) => e.stopPropagation()}>
           <Icon icon={MoreHorizontalIcon} size={16} />
         </Button>
       </DropdownMenuTrigger>
@@ -308,37 +329,43 @@ function SectionMenu({ section, chips, onRename }: { section: Section; chips: Ch
 }
 
 function SectionMenuItems({ kit: K, section, chips, onRename }: { kit: MenuKit; section: Section; chips: Chip[]; onRename: () => void }) {
+  useTranslation()
   const actions = useActions()
   const ops = useSectionOps()
-  const clean = useLibrary((s) => linkState(section, s.sectionTemplates).state === 'clean')
+  const cleanName = useLibrary((s) => {
+    const l = linkState(section, s.sectionTemplates)
+    return l.state === 'clean' ? l.template?.name : undefined
+  })
+  const clean = cleanName !== undefined
   return (
     <>
       <K.Item onSelect={onRename}>
         <Icon size={14} icon={PencilEdit02Icon} />
-        重命名
-      </K.Item>
-      <K.Label className="font-normal text-ink-3">颜色</K.Label>
+        {tr('common.rename')}</K.Item>
+      <K.Label className="font-normal text-ink-3">{tr('editor.sectionCard.color')}</K.Label>
       <FollowCharacter kit={K} section={section} />
       <ColorGrid value={section.color} onPick={(c) => actions.updateSection(section.id, { color: c })} testId="section-color-pick" />
       <K.Separator />
       <K.Sub>
         <K.SubTrigger>
           <Icon size={14} icon={FolderExportIcon} />
-          移至
-        </K.SubTrigger>
+          {tr('editor.sectionCard.moveTo')}</K.SubTrigger>
         <K.SubContent className="w-48">
           <MoveTargets kit={K} sectionId={section.id} />
         </K.SubContent>
       </K.Sub>
-      <K.Item disabled={clean} onSelect={() => ops.saveTemplate({ ...section, chips })} data-testid="save-template">
-        <Icon size={14} icon={FolderLibraryIcon} />
-        保存为区块模板
-      </K.Item>
+      {/* Disabled menu items take no pointer events, so the tooltip hangs on the wrapper span. */}
+      <Tip label={clean ? tr('editor.sectionCard.matchesTemplate', { v0: cleanName }) : undefined} side="left">
+        <span className="block">
+          <K.Item disabled={clean} onSelect={() => ops.saveTemplate({ ...section, chips })} data-testid="save-template">
+            <Icon size={14} icon={FolderLibraryIcon} />
+            {tr('editor.sectionCard.saveAsBlockTemplate')}</K.Item>
+        </span>
+      </Tip>
       <K.Separator />
       <K.Item variant="destructive" onSelect={() => ops.remove(section)}>
         <Icon size={14} icon={Delete02Icon} />
-        删除区块
-      </K.Item>
+        {tr('editor.sectionCard.deleteBlock')}</K.Item>
     </>
   )
 }
@@ -355,14 +382,15 @@ export function useSectionOps() {
     },
     remove: async (section: Section) => {
       const n = section.chips.length
-      if (n && !(await confirmDelete({ title: `删除区块「${section.name}」？`, body: `将同时删除其中的 ${n} 个 tag。`, action: '删除区块' }))) return
+      if (n && !(await confirmDelete({ title: tr('editor.sectionCard.deleteBlock2', { v0: section.name }), body: tr('editor.sectionCard.alsoDeleteItsTags', { count: n }), action: tr('editor.sectionCard.deleteBlock') }))) return
       actions.removeSection(section.id)
-      docUndoToast(store, `已删除区块「${section.name}」`)
+      docUndoToast(store, tr('editor.sectionCard.deletedBlock', { v0: section.name }))
     },
   }
 }
 
 function FollowCharacter({ kit: K, section }: { kit: MenuKit; section: Section }) {
+  useTranslation()
   const actions = useActions()
   const char = useDoc((s) => {
     const id = charOfSection(s.doc, section.id)
@@ -376,12 +404,12 @@ function FollowCharacter({ kit: K, section }: { kit: MenuKit; section: Section }
       data-testid="section-follow-char"
     >
       <span className="size-3 rounded-full" style={{ background: sectionTint(char.color) }} />
-      跟随角色
-    </K.CheckboxItem>
+      {tr('editor.sectionCard.inheritCharacterColor')}</K.CheckboxItem>
   )
 }
 
 function MoveTargets({ kit: K, sectionId }: { kit: MenuKit; sectionId: string }) {
+  useTranslation()
   const doc = useDoc((s) => s.doc)
   const actions = useActions()
   const here = findSection(doc, sectionId)
@@ -397,6 +425,7 @@ function MoveTargets({ kit: K, sectionId }: { kit: MenuKit; sectionId: string })
 }
 
 function NameEditor({ value, onDone }: { value: string; onDone: (v: string | null) => void }) {
+  useTranslation()
   const field = useDraftField({ value, onCommit: (t) => onDone(t || null), onCancel: () => onDone(null) })
   return (
     <input

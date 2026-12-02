@@ -1,29 +1,29 @@
+import { t as tr } from '@/i18n'
 import type { Chip, Gender, RandomRule, Section, SectionColor } from '@/types'
 import {
   applyWeights,
   candidates,
-  CHAR_MIN_OPTIONS,
   clampPop,
-  cleanArtistsSource,
+  clampW,
+  cleanSource,
   contentOf,
   DEFAULT_ARTIST_SOURCE,
   drawChip,
   drawPool,
   fitDraws,
-  genderPickKey,
   isLiveSource,
   normalizeCount,
   pickGender,
+  readGenderPicks,
   rerollDraws,
   tagChip,
   type Draw,
   type DrawCtx,
   type GachaPool,
-  type GenderPick,
   type PoolKind,
   type PoolSource,
 } from './gacha'
-import { cleanGenderDef, type GenderValue } from './gender'
+import type { GenderValue } from './gender'
 import { newId, toChip } from './nai'
 
 export interface RandomCtx extends DrawCtx {
@@ -35,13 +35,16 @@ export interface RandomCtx extends DrawCtx {
 }
 
 export function defaultRule(kind: PoolKind): RandomRule {
-  if (kind === 'char') return { kind, source: [{ kind: 'chars', minCount: 0 }], sourceTags: [[]], count: [1, 1], popularity: 1, genders: ['canon'] }
-  if (kind === 'artist') return { kind, source: [DEFAULT_ARTIST_SOURCE], sourceTags: [[]], count: [3, 3], popularity: 0, weight: 'main' }
+  if (kind === 'char') return { kind, source: [{ kind: 'chars', minCount: 0 }], sourceTags: [[]], count: [1, 1], popularity: 0.75, genders: ['canon'] }
+  if (kind === 'artist') return { kind, source: [DEFAULT_ARTIST_SOURCE], sourceTags: [[]], count: [3, 3], popularity: 0, weight: 'none' }
   return { kind, source: [], sourceTags: [], count: [1, 1], popularity: 0.5 }
 }
 
-export const RANDOM_NAME: Record<PoolKind, string> = { char: '角色', artist: '画师', tag: '随机区块' }
+export const RANDOM_NAME: Record<PoolKind, string> = { get char() { return tr('editor.randomBlock.character') }, get artist() { return tr('editor.randomBlock.artist') }, get tag() { return tr('editor.randomBlock.randomBlock') } }
 export const RANDOM_COLOR: Record<PoolKind, SectionColor> = { char: 'fuchsia', artist: 'rose', tag: 'sky' }
+
+/** Live in a rule: only the rule is stored, tags are read when drawing. User lists are live here (not in gacha files). */
+export const isRuleLive = (s: PoolSource) => isLiveSource(s) || s.kind === 'mylist'
 
 export const hasScope = (r: RandomRule) => r.source.length > 0 || (r.picked?.length ?? 0) > 0
 
@@ -54,7 +57,7 @@ export function charWorksScope(works: readonly string[], tagsOf: (s: Extract<Poo
 }
 
 export function poolOfRule(rule: RandomRule, live: RandomCtx['live']): GachaPool | null {
-  const parts = rule.source.map((s, i) => (isLiveSource(s) ? live(s) : (rule.sourceTags?.[i] ?? [])))
+  const parts = rule.source.map((s, i) => (isRuleLive(s) ? live(s) : (rule.sourceTags?.[i] ?? [])))
   if (parts.some((p) => p === undefined)) return null
   const sourceTags = parts.map((p) => p ?? [])
   const picked = rule.picked ?? []
@@ -71,12 +74,15 @@ export function poolOfRule(rule: RandomRule, live: RandomCtx['live']): GachaPool
     count: rule.count,
     popularity: rule.popularity,
     ...(rule.weight ? { weight: rule.weight } : {}),
+    ...(rule.weightMain !== undefined ? { weightMain: rule.weightMain } : {}),
+    ...(rule.weightRest !== undefined ? { weightRest: rule.weightRest } : {}),
+    ...(rule.weightRange ? { weightRange: rule.weightRange } : {}),
     ...(rule.genders ? { genders: rule.genders } : {}),
   }
 }
 
 export function scopeOfPool(p: Pick<GachaPool, 'source' | 'sourceTags' | 'picked'>): Pick<RandomRule, 'source' | 'sourceTags' | 'picked'> {
-  return { source: p.source, sourceTags: p.source.map((s, i) => (isLiveSource(s) ? [] : (p.sourceTags?.[i] ?? []))), picked: p.picked ?? [] }
+  return { source: p.source, sourceTags: p.source.map((s, i) => (isRuleLive(s) ? [] : (p.sourceTags?.[i] ?? []))), picked: p.picked ?? [] }
 }
 
 export function scopeSize(rule: RandomRule, live: RandomCtx['live']): number | null {
@@ -150,7 +156,7 @@ export function runRandom(rule: RandomRule, chips: readonly Chip[], op: RandomOp
     next = op.kind === 'fit' ? fitDraws(pool, prev, opts) : prev
     keep = new Set(prev.map((d) => d.tag))
   } else if (op.kind === 'reweigh') {
-    next = applyWeights(pool, prev.map((d) => (d.locked ? d : { tag: d.tag })), ctx.rng)
+    next = applyWeights(pool, prev.map((d) => (d.locked ? d : { tag: d.tag })), ctx)
     keep = new Set(prev.map((d) => d.tag))
   } else {
     if (!prev.length) {
@@ -190,23 +196,12 @@ export function toggleLocked(rule: RandomRule, tags: readonly string[]): string[
   return all ? cur.filter((t) => !tags.includes(t)) : [...new Set([...cur, ...tags])]
 }
 
-export const charsSourceName = (s: Extract<PoolSource, { kind: 'chars' }>) => (s.minCount ? `角色库 ≥${s.minCount}` : '角色库全部')
+export const charsSourceName = (s: Extract<PoolSource, { kind: 'chars' }>) => (s.minCount ? tr('editor.randomBlock.characterLibrary', { v0: s.minCount }) : tr('editor.randomBlock.allCharacters'))
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const KINDS: readonly string[] = ['tag', 'artist', 'char']
-
-function cleanSource(s: unknown): PoolSource | null {
-  if (!isObj(s)) return null
-  const min = typeof s.minCount === 'number' ? s.minCount : undefined
-  if (s.kind === 'list' && (s.list === 'a' || s.list === 'b' || s.list === 'c') && typeof s.path === 'string') return { kind: 'list', list: s.list, path: s.path, ...(min !== undefined ? { minCount: min } : {}) }
-  if (s.kind === 'mylist' && typeof s.list === 'string' && typeof s.node === 'string') return { kind: 'mylist', list: s.list, node: s.node }
-  if (s.kind === 'artists') return cleanArtistsSource(s)
-  if (s.kind === 'artistColl' && typeof s.coll === 'string') return { kind: 'artistColl', coll: s.coll }
-  if (s.kind === 'work' && typeof s.work === 'string') return { kind: 'work', work: s.work, ...(min !== undefined ? { minCount: min } : {}) }
-  if (s.kind === 'chars') return { kind: 'chars', ...(min !== undefined ? { minCount: CHAR_MIN_OPTIONS.filter((o) => o <= min).pop() ?? 0 } : {}) }
-  return null
-}
 
 export function cleanRandomRule(raw: unknown): RandomRule | undefined {
   if (!isObj(raw) || !KINDS.includes(String(raw.kind))) return undefined
@@ -216,7 +211,7 @@ export function cleanRandomRule(raw: unknown): RandomRule | undefined {
   const rawTags = Array.isArray(raw.sourceTags) ? raw.sourceTags : []
   rawSources.forEach((s, i) => {
     const src = cleanSource(s)
-    if (src) pairs.push([src, isLiveSource(src) ? [] : strs(rawTags[i])])
+    if (src) pairs.push([src, isRuleLive(src) ? [] : strs(rawTags[i])])
   })
   const rule: RandomRule = {
     kind,
@@ -232,13 +227,17 @@ export function cleanRandomRule(raw: unknown): RandomRule | undefined {
   const locked = strs(raw.locked)
   if (locked.length) rule.locked = locked
   if (raw.lockAll === true) rule.lockAll = true
-  if (kind === 'artist') rule.weight = raw.weight === 'none' || raw.weight === 'rand' || raw.weight === 'main' ? raw.weight : 'main'
-  if (kind === 'char') {
-    const gs: GenderPick[] = []
-    for (const g of Array.isArray(raw.genders) ? raw.genders : []) {
-      const v: GenderPick | undefined = typeof g === 'string' ? (['canon', 'female', 'male', 'other'].includes(g) ? (g as GenderPick) : undefined) : cleanGenderDef(g)
-      if (v && !gs.some((x) => genderPickKey(x) === genderPickKey(v))) gs.push(v)
+  if (kind === 'artist') {
+    rule.weight = raw.weight === 'none' || raw.weight === 'rand' || raw.weight === 'main' ? raw.weight : 'none'
+    if (isNum(raw.weightMain)) rule.weightMain = clampW(raw.weightMain)
+    if (isNum(raw.weightRest)) rule.weightRest = clampW(raw.weightRest)
+    if (Array.isArray(raw.weightRange) && raw.weightRange.length === 2 && raw.weightRange.every(isNum)) {
+      const [a, b] = (raw.weightRange as number[]).map(clampW)
+      rule.weightRange = [Math.min(a, b), Math.max(a, b)]
     }
+  }
+  if (kind === 'char') {
+    const gs = readGenderPicks(raw.genders)
     rule.genders = gs.length ? gs : ['canon']
   }
   return rule

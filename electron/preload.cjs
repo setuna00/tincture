@@ -14,6 +14,7 @@ if (process.argv.includes('--pe-dark')) {
 
 contextBridge.exposeInMainWorld('peApp', {
   setTheme: (theme) => ipcRenderer.send('pe:theme', theme),
+  setLanguage: (lang) => ipcRenderer.send('pe:language', lang),
   token: {
     get: () => ipcRenderer.invoke('pe:token-get'),
     set: (token) => ipcRenderer.invoke('pe:token-set', token),
@@ -24,6 +25,12 @@ contextBridge.exposeInMainWorld('peApp', {
   },
   pickFolder: (current) => ipcRenderer.invoke('pe:pick-folder', current),
   flash: () => ipcRenderer.send('pe:flash'),
+  // Background mode can start with the app (--background) or later, when it is launched again with --background.
+  onBackground: (cb) => {
+    ipcRenderer.on('pe:background', () => cb())
+    void ipcRenderer.invoke('pe:background').then((on) => on && cb())
+  },
+  unattended: () => ipcRenderer.invoke('pe:unattended'),
   dragOut: {
     find: (key) => ipcRenderer.invoke('pe:drag-find', key),
     write: (file) => ipcRenderer.invoke('pe:drag-write', file),
@@ -31,12 +38,14 @@ contextBridge.exposeInMainWorld('peApp', {
     onEnd: (cb) => ipcRenderer.on('pe:drag-end', () => cb()),
   },
   // Await the renderer flush before acknowledging close; echo the attempt id so reopening invalidates stale acknowledgements.
-  onBeforeClose: (cb) => {
+  onBeforeClose: (cb, onCancel) => {
+    ipcRenderer.on('pe:cancel-close', () => onCancel())
     ipcRenderer.on('pe:before-close', async (_e, id) => {
       try {
-        await cb()
-      } finally {
-        ipcRenderer.send('pe:close-ready', id)
+        if (await cb()) ipcRenderer.send('pe:close-ready', id)
+      } catch (e) {
+        // Only the main process deadline may close without a confirmed flush.
+        console.error('Could not confirm pending writes before close', e)
       }
     })
     ipcRenderer.send('pe:can-flush')

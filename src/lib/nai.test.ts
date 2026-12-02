@@ -186,6 +186,11 @@ describe('parsePrompt', () => {
     const chips = parsePrompt(src).map(toChip)
     expect(exportString([sec(chips)])).toBe(src)
   })
+  it('带权重的纯数字 tag 往返，后面的 tag 恢复普通权重', () => {
+    const out = exportString([sec([chip('3', 1.2), chip('cat')])])
+    expect(out).toBe('1.2::3 ::, cat')
+    expect(simple(out)).toEqual([['3', 1.2, 'tag'], ['cat', 1, 'tag']])
+  })
 })
 
 describe('stepWeight', () => {

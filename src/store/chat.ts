@@ -1,11 +1,15 @@
-import { produce } from 'immer'
+import { currentLang, t as tr } from '@/i18n'
+import { nothing, produce } from 'immer'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { askAi, type AiError, type AiFinishReason } from '@/lib/ai-api'
+import { pauseGridSlide } from '@/lib/grid-slide'
 import {
   actionNote,
   altOf,
   CHAT_ACTIONS,
+  canUndoCard,
+  cardUndoKey,
   chatCheck,
   chatMessages,
   chatSystem,
@@ -19,7 +23,6 @@ import {
   type ChatAiMsg,
   type ChatAlt,
   type ChatConv,
-  type ChatMsg,
   type ChatUsage,
   type ChatUserMsg,
 } from '@/lib/ai-chat'
@@ -31,7 +34,8 @@ import { AI_ERROR_TEXT, aiErrorText, currentService, serviceKey, serviceName, se
 import { aiOptions, previewAiPlan } from './ai-import'
 import { ASSIST_W, usePrefs } from './prefs'
 import { assistantMode } from './assistant-mode'
-import { chatStore } from './storage'
+import { docIdOf } from './doc'
+import { chatStore, type StoredChat } from './storage'
 import { getDocStore, useTabs } from './tabs'
 import { useLibrary } from './library'
 import { useUi } from './ui'
@@ -50,6 +54,10 @@ export interface ChatSending {
   ctrl: AbortController
 }
 
+interface StoredDraft extends StoredChat {
+  draft: string
+}
+
 interface ChatState {
   open: boolean
   openedSidebar: boolean
@@ -58,22 +66,24 @@ interface ChatState {
   cur: Record<string, string | null>
   sending: ChatSending | null
   picked: string[] | null
-  draft: string
+  drafts: Record<string, { id?: string; text: string } | undefined>
   editing: string | null
   focusTick: number
 }
 
-export const useChat = create<ChatState>()(() => ({ open: false, openedSidebar: false, byDoc: {}, cur: {}, sending: null, picked: null, draft: '', editing: null, focusTick: 0 }))
+export const useChat = create<ChatState>()(() => ({ open: false, openedSidebar: false, byDoc: {}, cur: {}, sending: null, picked: null, drafts: {}, editing: null, focusTick: 0 }))
 
 usePrefs.subscribe((s, prev) => {
   if (prev.assistOpen && !s.assistOpen && useChat.getState().openedSidebar) useChat.setState({ openedSidebar: false })
 })
 
 export function withoutSlide(fn: () => void) {
-  const grid = document.querySelector<HTMLElement>('[data-testid="editor-grid"]')
-  if (grid) grid.style.transition = 'none'
-  fn()
-  if (grid) setTimeout(() => (grid.style.transition = ''), 260)
+  const restore = pauseGridSlide(document.querySelector('[data-editor-grid]'))
+  try {
+    fn()
+  } finally {
+    restore()
+  }
 }
 
 export function openChat() {
@@ -106,25 +116,49 @@ export function toggleChat(onEditor: boolean, toEditor: () => void) {
 }
 
 const activeStore = () => getDocStore(useTabs.getState().activeId)
-export const docIdOf = (doc: Doc, tabId: string) => doc.meta.docId ?? tabId
 const activeDocId = () => docIdOf(activeStore().getState().doc, useTabs.getState().activeId)
+const isActiveDoc = (docId: string) => docId === activeDocId()
 
 const loading = new Map<string, Promise<void>>()
 export function loadChats(docId: string): Promise<void> {
-  if (useChat.getState().byDoc[docId]) return Promise.resolve()
+  if (useChat.getState().drafts[docId]?.id) return Promise.resolve()
   let p = loading.get(docId)
   if (!p) {
     p = chatStore
-      .list<ChatConv>(docId)
-      .catch(() => [] as ChatConv[])
-      .then((list) => {
-        if (useChat.getState().byDoc[docId]) return
-        useChat.setState((s) => ({ byDoc: { ...s.byDoc, [docId]: list } }))
+      .list<ChatConv | StoredDraft>(docId)
+      .then((records) => {
+        const saved = records.find((r): r is StoredDraft => 'draft' in r)
+        const state = useChat.getState()
+        const local = state.drafts[docId]
+        const id = saved?.id ?? newId('draft')
+        const text = local?.text ?? saved?.draft ?? ''
+        const list = records.filter((r): r is ChatConv => !('draft' in r))
+        const chats = new Map(list.map((c) => [c.id, c]))
+        for (const c of state.byDoc[docId] ?? []) chats.set(c.id, c)
+        useChat.setState({
+          byDoc: { ...state.byDoc, [docId]: [...chats.values()].sort((a, b) => b.updatedAt - a.updatedAt) },
+          drafts: { ...state.drafts, [docId]: { id, text } },
+        })
+        if (local && text !== saved?.draft) persistDraft(id, docId, text)
       })
+      .catch(() => {})
       .finally(() => loading.delete(docId))
     loading.set(docId, p)
   }
   return p
+}
+
+function persistDraft(id: string, docId: string, draft: string) {
+  const record: StoredDraft = { id, docId, draft, updatedAt: Date.now() }
+  chatStore.put(record)
+}
+
+export function setChatDraft(docId: string, text: string) {
+  const { drafts } = useChat.getState()
+  const id = drafts[docId]?.id
+  useChat.setState({ drafts: { ...drafts, [docId]: { id, text } } })
+  if (id) persistDraft(id, docId, text)
+  else void loadChats(docId)
 }
 
 export function currentConv(s: Pick<ChatState, 'byDoc' | 'cur'>, docId: string): ChatConv | null {
@@ -144,10 +178,11 @@ function putConv(c: ChatConv, { touch = true, save = true } = {}) {
   return conv
 }
 
-function updateConv(docId: string, convId: string, fn: (c: ChatConv) => void, opts?: { touch?: boolean }) {
+function updateConv(docId: string, convId: string, fn: (c: ChatConv) => void | typeof nothing, opts?: { touch?: boolean }) {
   const c = useChat.getState().byDoc[docId]?.find((x) => x.id === convId)
   if (!c) return null
-  return putConv(produce(c, fn), opts)
+  const next = produce<ChatConv | undefined>(c, (draft) => draft && fn(draft))
+  return next && putConv(next, opts)
 }
 
 export function newConv() {
@@ -173,11 +208,12 @@ export function toggleRule(id: string) {
 
 const label = (s: AiServiceConf) => `${serviceName(s)} · ${s.model.trim()}`
 
-async function run(o: { text?: string; edit?: boolean; retry?: string; regen?: string; conv?: ChatConv; note?: string; action?: ChatAction }) {
+async function run(o: { text?: string; edit?: boolean; retry?: string; regen?: string; conv?: ChatConv; note?: string; action?: ChatAction }, target?: { tabId: string; docId: string }) {
   const st = useAi.getState()
   const s = currentService(st)
   if (!s || useChat.getState().sending) return
-  const tabId = useTabs.getState().activeId
+  if (target && (target.tabId !== useTabs.getState().activeId || !isActiveDoc(target.docId))) return
+  const tabId = target?.tabId ?? useTabs.getState().activeId
   const store = getDocStore(tabId)
   const doc = store.getState().doc
   const docId = docIdOf(doc, tabId)
@@ -249,7 +285,7 @@ async function run(o: { text?: string; edit?: boolean; retry?: string; regen?: s
   )
   useChat.setState({ sending: null })
   const fail = (line: string, kind?: ChatUserMsg['failureKind'], reply?: ChatUserMsg['failedReply']) => {
-    if (regenOf) return void (line !== '已停止' && toast.error(line))
+    if (regenOf) return void (kind !== 'stopped' && toast.error(line))
     updateConv(docId, conv!.id, (c) => {
       const m = c.msgs.find((x) => x.id === userId) as ChatUserMsg | undefined
       if (m) {
@@ -259,14 +295,14 @@ async function run(o: { text?: string; edit?: boolean; retry?: string; regen?: s
       }
     })
   }
-  if (ctrl.signal.aborted) return fail('已停止', 'stopped')
+  if (ctrl.signal.aborted) return fail(tr('ai.stopped'), 'stopped')
   if (error) return fail(aiErrorText((error as AiError).error, s), (error as AiError).error)
   if (reason === 'content-filter') return fail(AI_ERROR_TEXT.blocked)
-  if (reason === 'length') return fail('回答过长，已被截断')
+  if (reason === 'length') return fail(tr('ai.responseTruncatedLengthLimitReached'))
   const json = findAiJson(out)
   if (edit && !json) {
     const d = diagnoseReply(out)
-    return fail(d.kind === 'format' ? `回答格式错误：${d.zh}` : 'AI 未返回修改', d.kind, {
+    return fail(d.kind === 'format' ? tr('ai.invalidResponseFormat', { v0: currentLang() === 'en' ? d.en : d.zh }) : tr('ai.aiReturnedNoChanges'), d.kind, {
       raw: out,
       label: label(s),
       preset: s.preset,
@@ -275,32 +311,37 @@ async function run(o: { text?: string; edit?: boolean; retry?: string; regen?: s
   }
   const alt: ChatAlt = { raw: out, label: label(s), preset: s.preset, at: Date.now(), ...(usage ? { usage } : {}), ...(edit && json ? { card: { status: 'none' as CardStatus } } : {}), ...(!edit && json ? { hidden: true as const } : {}) }
   updateConv(docId, conv.id, (c) => {
-    const r = regenOf && (c.msgs.find((x) => x.id === regenOf!.id) as ChatAiMsg | undefined)
-    if (r) {
+    const r = regenOf && c.msgs.find((x) => x.id === regenOf?.id)
+    if (r?.role === 'ai') {
       r.alts.push(alt)
       r.alt = r.alts.length - 1
     } else c.msgs.push({ id: newId('m'), role: 'ai', alts: [alt], alt: 0 })
   })
 }
 
-export function sendChat(text: string) {
-  if (!text.trim()) return
-  useChat.setState({ draft: '' })
+export function sendChat(docId: string) {
+  const { drafts, sending } = useChat.getState()
+  const text = drafts[docId]?.text
+  if (!text?.trim() || !isActiveDoc(docId) || sending || !currentService(useAi.getState())) return
   void run({ text })
+  setChatDraft(docId, '')
 }
 let preparing = false
 export async function sendAction(id: ChatActionId) {
   const a = CHAT_ACTIONS.find((x) => x.id === id)
   if (!a || preparing || useChat.getState().sending || !currentService(useAi.getState())) return
+  const tabId = useTabs.getState().activeId
+  const doc = getDocStore(tabId).getState().doc
+  const target = { tabId, docId: docIdOf(doc, tabId) }
   preparing = true
   let r: ReturnType<typeof actionNote>
   try {
-    const check = id === 'conflicts' ? undefined : chatCheck(activeStore().getState().doc, useLibrary.getState().variants)
+    const check = id === 'conflicts' ? undefined : chatCheck(doc, useLibrary.getState().variants)
     r = actionNote(id, check && id === 'spelling' ? await withSimilar(check) : check)
   } finally {
     preparing = false
   }
-  void run({ text: a.name, edit: a.edit, note: r.note, action: { id, found: r.found } })
+  void run({ text: a.name, edit: a.edit, note: r.note, action: { id, found: r.found } }, target)
 }
 
 export const retryChat = (userId: string) => void run({ retry: userId })
@@ -321,7 +362,7 @@ export function resendEdited(userId: string, text: string) {
     title: chatTitle(text),
     createdAt: now,
     updatedAt: now,
-    msgs: [...structuredClone(conv.msgs.slice(0, i)), { id: newId('m'), role: 'note', text: `从「${conv.title || '未命名对话'}」第 ${nth} 条编辑后分出` }],
+    msgs: [...structuredClone(conv.msgs.slice(0, i)), { id: newId('m'), role: 'note', text: tr('ai.branchedFromAfterEditingMessage', { v0: conv.title || tr('ai.untitledConversation'), v1: nth }) }],
   }
   useChat.setState({ editing: null })
   void run({ text, edit: m.edit, conv: nc })
@@ -330,7 +371,11 @@ export function resendEdited(userId: string, text: string) {
 export function setAlt(aiId: string, alt: number) {
   const docId = activeDocId()
   const conv = currentConv(useChat.getState(), docId)
-  if (conv) updateConv(docId, conv.id, (c) => void ((c.msgs.find((x) => x.id === aiId) as ChatAiMsg).alt = alt), { touch: false })
+  if (conv) updateConv(docId, conv.id, (c) => {
+    const msg = c.msgs.find((m) => m.id === aiId)
+    if (msg?.role !== 'ai') return nothing
+    msg.alt = alt
+  }, { touch: false })
 }
 
 interface CardCtx {
@@ -339,10 +384,9 @@ interface CardCtx {
   ai: ChatAiMsg
   alt: ChatAlt
   user: ChatUserMsg
-  plan: AiPlan
 }
-export function cardPlan(user: ChatUserMsg, alt: ChatAlt): AiPlan {
-  return planReply(user.doc, findAiJson(alt.raw) ?? {}, aiOptions())
+export function cardPlan({ doc }: Pick<ChatUserMsg, 'doc'>, alt: ChatAlt): AiPlan {
+  return planReply(doc, findAiJson(alt.raw) ?? {}, aiOptions())
 }
 function cardCtx(aiId: string): CardCtx | null {
   const docId = activeDocId()
@@ -351,65 +395,76 @@ function cardCtx(aiId: string): CardCtx | null {
   const user = conv && ai && userOf(conv.msgs, ai)
   if (!conv || !ai || !user) return null
   const alt = altOf(ai)
-  return { docId, conv, ai, alt, user, plan: cardPlan(user, alt) }
+  return { docId, conv, ai, alt, user }
 }
 const allOn = (plan: AiPlan) => new Set(plan.changes.filter((c) => c.defaultOn).map((c) => c.key))
-const cardResult = (x: CardCtx) => applyPlan(x.user.doc, x.plan, allOn(x.plan))
 
 function setCard(x: CardCtx, patch: Partial<NonNullable<ChatAlt['card']>>) {
   updateConv(x.docId, x.conv.id, (c) => {
-    const a = altOf(c.msgs.find((m) => m.id === x.ai.id) as ChatAiMsg)
+    const msg = c.msgs.find((m) => m.id === x.ai.id)
+    if (msg?.role !== 'ai') return nothing
+    const a = altOf(msg)
     if (a.card) Object.assign(a.card, patch)
   }, { touch: false })
 }
 
+const appliedCardKeys = (doc: Doc) => ({ afterKey: docKey(doc, aiOptions()), undoKey: cardUndoKey(doc) })
+
 /** Require the document to match the sent snapshot so applying an AI reply cannot overwrite intervening edits. */
 export function applyCard(aiId: string) {
   const x = cardCtx(aiId)
-  if (!x || !x.plan.changes.length) return
+  if (!x) return
   const store = activeStore()
+  const { doc } = store.getState()
   const opts = aiOptions()
-  if (docKey(store.getState().doc, opts) !== docKey(x.user.doc, opts)) return previewCard(aiId)
+  const matches = docKey(doc, opts) === docKey(x.user.doc, opts)
+  const plan = cardPlan(matches ? { doc } : x.user, x.alt)
+  if (!plan.changes.length) return
+  if (!matches) return previewCard(aiId)
   useUi.getState().blur()
-  store.getState().applyDoc({ ...cardResult(x), meta: store.getState().doc.meta })
+  const picked = allOn(plan)
+  store.getState().applyDoc({ ...applyPlan(doc, plan, picked), meta: doc.meta })
   const after = store.getState().doc
-  setCard(x, { status: 'applied', afterKey: docKey(after, aiOptions()) })
-  void recordAiVersion(after, x.plan.changes.filter((c) => c.defaultOn).length, x.user.text)
+  setCard(x, { status: 'applied', ...appliedCardKeys(after) })
+  void recordAiVersion(x.docId, after, picked.size, x.user.text)
 }
 
 export function undoCard(aiId: string) {
   const x = cardCtx(aiId)
   if (!x) return
   const store = activeStore()
-  if (x.alt.card?.afterKey === docKey(store.getState().doc, aiOptions())) store.temporal.getState().undo()
-  setCard(x, { status: 'none', afterKey: undefined })
+  if (canUndoCard(x.alt.card, store.getState().doc)) store.temporal.getState().undo()
+  setCard(x, { status: 'none', afterKey: undefined, undoKey: undefined })
 }
 
 export function previewCard(aiId: string) {
   const x = cardCtx(aiId)
   if (!x) return
-  previewAiPlan(x.alt.raw, x.user.text, (picked, total, after) => {
+  previewAiPlan(x.alt.raw, x.user.text, (picked, total, after, rejected) => {
     const y = cardCtx(aiId)
-    if (y) setCard(y, { status: picked < total ? 'reviewed' : 'applied', afterKey: docKey(after, aiOptions()) })
+    const part = picked < total || rejected.length > 0
+    if (y) setCard(y, { status: part ? 'reviewed' : 'applied', ...appliedCardKeys(after), rejected: part ? rejected : undefined })
   })
 }
 
 export function openCardInTab(aiId: string) {
   const x = cardCtx(aiId)
   if (!x) return
+  const upto = structuredClone(x.conv.msgs.slice(0, x.conv.msgs.indexOf(x.ai) + 1))
+  const last = upto[upto.length - 1]
+  if (last?.role !== 'ai') return
   const from = useTabs.getState().activeId
-  const fromTitle = getDocStore(from).getState().doc.meta.title || '未命名'
-  const result = cardResult(x)
+  const fromTitle = getDocStore(from).getState().doc.meta.title || tr('common.untitled')
+  const plan = cardPlan(x.user, x.alt)
+  const result = applyPlan(x.user.doc, plan, allOn(plan))
   const tab = useTabs.getState().forkTab(from)
   const ns = getDocStore(tab)
   ns.getState().applyDoc({ ...result, meta: ns.getState().doc.meta })
   const newDocId = docIdOf(ns.getState().doc, tab)
-  const upto = structuredClone(x.conv.msgs.slice(0, x.conv.msgs.indexOf(x.ai) + 1)) as ChatMsg[]
-  const last = upto[upto.length - 1] as ChatAiMsg
   const card = altOf(last).card
-  if (card) Object.assign(card, { status: 'here', afterKey: docKey(ns.getState().doc, aiOptions()) })
+  if (card) Object.assign(card, { status: 'here', ...appliedCardKeys(ns.getState().doc) })
   const now = Date.now()
-  const nc: ChatConv = { id: newId('chat'), docId: newDocId, title: x.conv.title, createdAt: now, updatedAt: now, msgs: [...upto, { id: newId('m'), role: 'note', text: `从「${fromTitle}」分出` }] }
+  const nc: ChatConv = { id: newId('chat'), docId: newDocId, title: x.conv.title, createdAt: now, updatedAt: now, msgs: [...upto, { id: newId('m'), role: 'note', text: tr('ai.branchedFrom', { v0: fromTitle }) }] }
   putConv(nc, { touch: false })
   useChat.setState((s) => ({ cur: { ...s.cur, [newDocId]: nc.id } }))
   setCard(x, { status: 'branch' })

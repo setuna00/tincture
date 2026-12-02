@@ -60,12 +60,25 @@ describe('新文档的默认设置', () => {
     expect('rightW' in migratePrefs({ theme: 'light' })).toBe(false)
   })
 
+  it('prefs v11 → v12: artist weight settings start at the V5 defaults; saved ones are cleaned', () => {
+    expect(migratePrefs({ theme: 'light' }, 11).artistWeights).toEqual({ main: 0.45, rest: 0.35, range: [0.25, 0.45] })
+    expect(migratePrefs({ artistWeights: { main: 0.6, rest: 0.05, range: [0.5, 0.2] } }, 12).artistWeights).toEqual({ main: 0.6, rest: 0.1, range: [0.2, 0.5] })
+  })
+
   it('prefs v9 → v10: the old default becomes automatic; manual widths survive', () => {
     expect('rightW' in migratePrefs({ rightW: 640 })).toBe(false)
     expect('rightW' in migratePrefs({ rightW: { gen: 640 } })).toBe(false)
     expect(migratePrefs({ rightW: 500 }).rightW).toBe(500)
     expect(migratePrefs({ rightW: 720 }).rightW).toBe(720)
     expect('rightW' in migratePrefs({ rightW: null })).toBe(false)
+  })
+
+  it('按存档版本保留右栏宽度和历史高度', () => {
+    expect(migratePrefs({ rightW: 640, historyH: 136 }, 11)).toMatchObject({ rightW: 640, historyH: 136 })
+    expect(migratePrefs({ rightW: { gen: 640 } }, 10).rightW).toBe(640)
+    expect(migratePrefs({ rightW: 640 }, 9)).not.toHaveProperty('rightW')
+    expect(migratePrefs({ historyH: 136 }, 8).historyH).toBe(136)
+    expect(migratePrefs({ historyH: 136 }, 7).historyH).toBe(124)
   })
 
   it('空白 / 示例用设置页里的默认；示例模板照旧 V5 默认', () => {

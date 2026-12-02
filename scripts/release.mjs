@@ -1,9 +1,8 @@
 // better-sqlite3 13 ships N-API binaries usable by Electron without an ABI rebuild.
 // Ship our LICENSE and THIRD_PARTY_NOTICES.md alongside LICENSE.electron.txt and LICENSES.chromium.html to retain redistribution notices.
 // LICENSES.npm.txt covers renderer, Worker and main bundles, plus copied SQLite and inlined CSS packages.
-// Keep the packager's directory name: antivirus scanning the new executable can make renaming fail with EPERM.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdtempDisposable, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { packager } from '@electron/packager'
@@ -11,6 +10,7 @@ import { flipFuses, FuseVersion, FuseV1Options } from '@electron/fuses'
 import license from 'rollup-plugin-license'
 import { build } from 'vite'
 import { resolveLicenseTexts } from './lib/license-texts.mjs'
+import { publishRelease } from './lib/publish-release.mjs'
 
 const root = process.cwd()
 const APP_NAME = readFileSync('server/config.ts', 'utf8').match(/export const APP_NAME = '([^']+)'/)[1]
@@ -19,16 +19,10 @@ const electronVersion = JSON.parse(readFileSync('node_modules/electron/package.j
 const dirOnly = process.argv.includes('--dir')
 
 const out = path.resolve('release')
-const stage = path.join(out, '.stage')
-const appDir = path.join(stage, 'app')
-const final = path.join(out, `${APP_NAME}-win32-x64`)
-const zip = path.join(out, `${APP_NAME}-${version}.zip`)
-
-// Node 24 rmSync crashes on Chinese paths (0xC0000409); asynchronous rm avoids it.
-await rm(stage, { recursive: true, force: true })
-await rm(final, { recursive: true, force: true })
-await rm(zip, { force: true })
-mkdirSync(appDir, { recursive: true })
+mkdirSync(out, { recursive: true })
+await using stage = await mkdtempDisposable(path.join(out, '.tmp-'))
+const appDir = path.join(stage.path, 'app')
+mkdirSync(appDir)
 
 const bundled = new Map()
 const licenses = () => license({ thirdParty: { multipleVersions: true, output: (deps) => deps.forEach((d) => bundled.set(`${d.name}@${d.version}`, d)) } })
@@ -60,7 +54,7 @@ for (const f of ['package.json', 'LICENSE', 'lib', path.join('prebuilds', 'win32
 const npmLicenseText = npmLicenses()
 const [made] = await packager({
   dir: appDir,
-  out,
+  out: stage.path,
   name: APP_NAME,
   executableName: APP_NAME,
   icon: path.resolve('electron/icon.ico'),
@@ -88,13 +82,15 @@ cpSync('LICENSE', path.join(made, 'LICENSE'))
 cpSync('THIRD_PARTY_NOTICES.md', path.join(made, 'THIRD_PARTY_NOTICES.md'))
 writeFileSync(path.join(made, 'LICENSES.npm.txt'), npmLicenseText)
 console.log(`LICENSES.npm.txt  ${bundled.size} bundled packages + the copied / CSS ones`)
-await rm(stage, { recursive: true, force: true })
-console.log(`${final}  ${(dirSize(final) / 1024 / 1024).toFixed(0)} MB`)
-
+const artifacts = [path.basename(made)]
+const sizes = [dirSize(made)]
 if (!dirOnly) {
-  writeZip(zip, final, APP_NAME)
-  console.log(`${zip}  ${(readFileSync(zip).length / 1024 / 1024).toFixed(0)} MB`)
+  const zip = `${APP_NAME}-${version}.zip`
+  sizes.push(writeZip(path.join(stage.path, zip), made, APP_NAME))
+  artifacts.push(zip)
 }
+await publishRelease(stage.path, artifacts)
+artifacts.forEach((name, i) => console.log(`${path.join(out, name)}  ${(sizes[i] / 1024 / 1024).toFixed(0)} MB`))
 
 /** Read license text directly for copied packages that the bundle license plugin cannot see. */
 function packageInfo(name) {
@@ -182,4 +178,5 @@ function writeZip(file, dir, prefix) {
   end.writeUInt32LE(size, 12)
   end.writeUInt32LE(offset, 16)
   writeFileSync(file, Buffer.concat([...body, ...central, end]))
+  return offset + size + end.length
 }

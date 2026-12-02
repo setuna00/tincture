@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -6,6 +8,7 @@ import { usePrefs } from '@/store/prefs'
 import { RAIL_W, RIGHT_MIN, rightDefault, rightMax } from './gen/layout'
 
 export function RightSplit({ open, areaW, editor, right }: { open: boolean; areaW: number; editor: ReactNode; right: ReactNode }) {
+  useTranslation()
   const pref = usePrefs((s) => s.rightW)
   const panel = usePanelRef()
   const min = open ? RIGHT_MIN : RAIL_W
@@ -61,7 +64,7 @@ export function RightSplit({ open, areaW, editor, right }: { open: boolean; area
           usePrefs.getState().set({ rightW: null })
           setTimeout(() => setAnimate(false), 300)
         }}
-        aria-label="调整右栏宽度"
+        aria-label={tr('common.resizeRight')}
         data-testid="right-resize"
       />
       <ResizablePanel

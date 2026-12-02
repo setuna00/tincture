@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import type { ArtistWeight, Count, GenderPick, PoolKind, PoolSource } from '@/lib/gacha'
 
 /** textrender uses NAI's Text: syntax for text drawn inside the image. */
@@ -39,6 +40,12 @@ export interface RandomRule {
   count: Count
   popularity: number
   weight?: ArtistWeight
+  /** Missing = follow Settings → Advanced (prefs.artistWeights); range 0.1–2, step 0.05. */
+  weightMain?: number
+  /** Main mode's weight for every artist after the first; missing = follow settings. */
+  weightRest?: number
+  /** Missing = follow settings; sorted, each 0.1–2, step 0.05. */
+  weightRange?: [number, number]
   genders?: GenderPick[]
   locked?: string[]
   lockAll?: boolean
@@ -63,6 +70,8 @@ export interface Character {
   work?: string
   templateId?: string
   templateEdited?: boolean
+  /** Ids of the sections that came from (or were saved to) the linked character template; other sections are image-specific and never mark the character edited. */
+  baseSections?: string[]
   prompt: Section[]
   uc: Section[]
   enabled: boolean
@@ -161,6 +170,8 @@ export interface ForkedFrom {
 
 export interface DocMeta {
   title: string
+  /** The new-document preferences at creation, independent of later preference edits. */
+  blankSettings?: DocSettings
   /** Migrated open tabs use their tab ID as docId so existing image history remains attached. */
   docId?: string
   forkedFrom?: ForkedFrom
@@ -174,18 +185,18 @@ export type BoxField = 'prompt' | 'uc'
 export type BoxRef = { kind: 'base'; field: BoxField } | { kind: 'char'; charId: string; field: BoxField }
 
 export const SECTION_COLORS = {
-  slate: { h: 275, c: 0.02, label: '灰' },
-  rose: { h: 12, c: 0.13, label: '红' },
-  orange: { h: 45, c: 0.13, label: '橙' },
-  amber: { h: 75, c: 0.13, label: '琥珀' },
-  lime: { h: 125, c: 0.13, label: '青柠' },
-  green: { h: 152, c: 0.12, label: '绿' },
-  teal: { h: 185, c: 0.11, label: '青' },
-  sky: { h: 235, c: 0.12, label: '蓝' },
-  indigo: { h: 268, c: 0.12, label: '靛' },
-  violet: { h: 295, c: 0.13, label: '紫' },
-  fuchsia: { h: 322, c: 0.13, label: '品红' },
-  pink: { h: 350, c: 0.13, label: '粉' },
+  slate: { h: 275, c: 0.02, get label() { return tr('editor.colors.slate') } },
+  rose: { h: 12, c: 0.13, get label() { return tr('editor.colors.rose') } },
+  orange: { h: 45, c: 0.13, get label() { return tr('editor.colors.orange') } },
+  amber: { h: 75, c: 0.13, get label() { return tr('editor.colors.amber') } },
+  lime: { h: 125, c: 0.13, get label() { return tr('editor.colors.lime') } },
+  green: { h: 152, c: 0.12, get label() { return tr('editor.colors.green') } },
+  teal: { h: 185, c: 0.11, get label() { return tr('editor.colors.teal') } },
+  sky: { h: 235, c: 0.12, get label() { return tr('editor.colors.sky') } },
+  indigo: { h: 268, c: 0.12, get label() { return tr('editor.colors.indigo') } },
+  violet: { h: 295, c: 0.13, get label() { return tr('editor.colors.violet') } },
+  fuchsia: { h: 322, c: 0.13, get label() { return tr('editor.colors.fuchsia') } },
+  pink: { h: 350, c: 0.13, get label() { return tr('editor.colors.pink') } },
 } as const
 export type SectionColor = keyof typeof SECTION_COLORS
 

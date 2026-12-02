@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { Fragment, useMemo, useState } from 'react'
 import { MagicWand01Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
@@ -10,7 +12,7 @@ import { sendAction, useChat } from '@/store/chat'
 import { useDoc } from '@/store/context'
 import { useLibrary } from '@/store/library'
 
-const NONE = '暂无未识别的 tag'
+const none = () => tr('ai.noUnrecognizedTags')
 
 function useUnknownCount(): number {
   const doc = useDoc((s) => s.doc)
@@ -25,13 +27,14 @@ function useBlocked() {
 }
 
 export function ActionsMenu() {
+  useTranslation()
   const { noService, off } = useBlocked()
   const [open, setOpen] = useState(false)
   return (
     <DropdownMenu open={open && !off} onOpenChange={(o) => setOpen(o && !off)}>
       <DropdownMenuTrigger asChild>
-        <Tip side="bottom" label={noService ? '未设置 AI 服务' : '常用要求'}>
-          <button type="button" className="chat-rules chat-wand" aria-disabled={off || undefined} aria-label="常用要求" data-testid="ai-chat-actions-menu-btn">
+        <Tip side="bottom" label={noService ? tr('ai.noAiServiceConfigured') : tr('ai.commonRequests')}>
+          <button type="button" className="chat-rules chat-wand" aria-disabled={off || undefined} aria-label={tr('ai.commonRequests')} data-testid="ai-chat-actions-menu-btn">
             <Icon icon={MagicWand01Icon} size={15} />
           </button>
         </Tip>
@@ -44,10 +47,11 @@ export function ActionsMenu() {
 }
 
 function ActionItems({ onPick }: { onPick: () => void }) {
+  useTranslation()
   const n = useUnknownCount()
   return (
     <>
-      <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">常用要求</DropdownMenuLabel>
+      <DropdownMenuLabel className="text-[11px] font-normal text-ink-3">{tr('ai.commonRequests')}</DropdownMenuLabel>
       {CHAT_ACTIONS.map((a) => {
         const zero = a.id === 'spelling' && !n
         const item = (
@@ -61,11 +65,11 @@ function ActionItems({ onPick }: { onPick: () => void }) {
             data-action={a.id}
           >
             {a.name}
-            {a.id === 'spelling' ? <DropdownMenuShortcut className="tabular-nums">{n}</DropdownMenuShortcut> : !a.edit && <DropdownMenuShortcut>问答</DropdownMenuShortcut>}
+            {a.id === 'spelling' ? <DropdownMenuShortcut className="tabular-nums">{n}</DropdownMenuShortcut> : !a.edit && <DropdownMenuShortcut>{tr('ai.chat')}</DropdownMenuShortcut>}
           </DropdownMenuItem>
         )
         return zero ? (
-          <Tip key={a.id} side="right" label={NONE}>
+          <Tip key={a.id} side="right" label={none()}>
             <div>{item}</div>
           </Tip>
         ) : (
@@ -77,6 +81,7 @@ function ActionItems({ onPick }: { onPick: () => void }) {
 }
 
 export function EmptyActions() {
+  useTranslation()
   const n = useUnknownCount()
   const { off } = useBlocked()
   return (
@@ -84,7 +89,7 @@ export function EmptyActions() {
       {CHAT_ACTIONS.map((a) => {
         const zero = a.id === 'spelling' && !n
         return (
-          <Tip key={a.id} label={zero && !off ? NONE : undefined}>
+          <Tip key={a.id} label={zero && !off ? none() : undefined}>
             <span className="flex min-w-0">
               <Button variant="outline" size="lg" className="w-full min-w-0 font-normal" disabled={off || zero} onClick={() => void sendAction(a.id)} data-testid="ai-chat-action" data-action={a.id}>
                 {a.name}

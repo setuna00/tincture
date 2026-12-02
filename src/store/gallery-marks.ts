@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
 import { restore, toTrash } from '@/lib/gallery'
 import { create } from 'zustand'
@@ -29,10 +30,10 @@ export function moveImagesToTrash(ids: readonly string[], onUndo?: () => void) {
   const fresh = ids.filter((id) => !(id in useMarks.getState().trash))
   if (!fresh.length) return
   useMarks.setState(toTrash(useMarks.getState(), fresh, Date.now()))
-  toast(fresh.length > 1 ? `已将 ${fresh.length} 张图片移至回收站` : '已将图片移至回收站', {
+  toast(fresh.length > 1 ? tr('gallery.galleryMarks.movedImagesToTrash', { v0: fresh.length, count: fresh.length }) : tr('gallery.galleryMarks.movedImageToTrash'), {
     id: 'gallery-trash',
     action: {
-      label: '撤销',
+      label: tr('gallery.galleryMarks.undo'),
       onClick: () => {
         useMarks.setState(restore(useMarks.getState(), fresh))
         onUndo?.()

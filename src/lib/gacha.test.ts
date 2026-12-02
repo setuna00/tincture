@@ -3,6 +3,8 @@ import {
   addPicked,
   addSources,
   applyWeights,
+  cleanArtistWeights,
+  DEFAULT_ARTIST_WEIGHTS,
   childKey,
   clampPop,
   cloneCollection,
@@ -81,11 +83,12 @@ describe('不放回抽', () => {
     expect(new Set(out).size).toBe(6)
     expect(out.every((t) => t in COUNTS)).toBe(true)
   })
-  it('跟人气（1）：作品数多的常出（day 占一半以上）', () => {
+  it('跟人气（1）：第 1 名常出（day ≈ 41%，是 fog 的 6 倍）', () => {
     const c = ctx(11)
     let day = 0
     for (let i = 0; i < 400; i++) if (sample(Object.keys(COUNTS), 1, 1, c)[0] === 'day') day++
-    expect(day).toBeGreaterThan(250)
+    expect(day).toBeGreaterThan(130)
+    expect(day).toBeLessThan(200)
   })
   it('纯随机（0）：每个差不多一样（fog 也抽得到）', () => {
     const c = ctx(5)
@@ -103,7 +106,7 @@ describe('不放回抽', () => {
   })
 })
 
-describe('抽法 = 作品数^k', () => {
+describe('抽法 = 名次^(−k)', () => {
   const tags = Object.keys(COUNTS)
   const share = (k: number, n = 6000, seed = 47) => {
     const c = ctx(seed)
@@ -115,34 +118,47 @@ describe('抽法 = 作品数^k', () => {
     return Object.fromEntries(tags.map((t) => [t, (hit[t] ?? 0) / n]))
   }
   const expected = (k: number) => {
-    const w = tags.map((t) => Math.pow(COUNTS[t], k))
+    const w = tags.map((_, i) => Math.pow(i + 1, -k))
     const sum = w.reduce((a, b) => a + b, 0)
     return Object.fromEntries(tags.map((t, i) => [t, w[i] / sum]))
   }
-  it('k = 0 每个一样，k = 1 跟作品数成正比，k = −1 跟 1 / 作品数成正比，0.5 在中间：抽 6000 次和算出来的差不到 2%', () => {
+  it('k = 0 每个一样，k = 1 跟 1 / 名次成正比，k = −1 跟名次成正比，0.5 在中间：抽 6000 次和算出来的差不到 2%', () => {
     for (const k of [0, 1, -1, 0.5, -0.5]) {
       const got = share(k)
       const want = expected(k)
       for (const t of tags) expect(Math.abs(got[t] - want[t]), `k=${k} ${t}`).toBeLessThan(0.02)
     }
     expect(share(0).fog).toBeGreaterThan(0.14)
-    expect(share(1).day).toBeGreaterThan(0.7)
-    expect(share(-1).fog).toBeGreaterThan(0.95)
+    expect(share(1).day).toBeGreaterThan(0.35)
+    expect(share(-1).fog).toBeGreaterThan(0.25)
+    expect(share(-1).fog).toBeGreaterThan(share(-1).day * 5)
     expect(share(0.5).day).toBeGreaterThan(share(0).day)
     expect(share(0.5).day).toBeLessThan(share(1).day)
   })
-  it('权重：作品数^k；0 时都是 1', () => {
-    const c = { countOf: (t: string) => ({ a: 100, b: 400 })[t] ?? 0 }
+  it('权重：名次^(−k)，按分数从高到低、从 1 起；0 时都是 1；分数差多少倍不影响', () => {
+    const c = { countOf: (t: string) => ({ a: 100, b: 400, d: 401 })[t] ?? 0 }
     expect(weightsOf(['a', 'b'], 0, c)).toEqual([1, 1])
-    expect(weightsOf(['a', 'b'], 1, c)).toEqual([100, 400])
-    expect(weightsOf(['a', 'b'], -1, c)).toEqual([0.01, 0.0025])
-    expect(weightsOf(['a', 'b'], 0.5, c)).toEqual([10, 20])
+    expect(weightsOf(['a', 'b'], 1, c)).toEqual([0.5, 1])
+    expect(weightsOf(['a', 'b'], -1, c)).toEqual([2, 1])
+    expect(weightsOf(['a', 'b', 'd'], 1, c)).toEqual([1 / 3, 0.5, 1])
+    expect(weightsOf(['a', 'b'], 0.5, c)).toEqual([Math.SQRT1_2, 1])
   })
-  it('查不到作品数的按这批里最小的已知作品数算（k 取负时不会每次都抽到它，k = 1 时也不是几乎抽不到）；整批都查不到就都一样', () => {
-    const c = { countOf: (t: string) => COUNTS[t] ?? 0 }
-    expect(weightsOf(['mystery', 'fog', 'day'], -1, c)).toEqual([0.01, 0.01, 1e-6])
-    expect(weightsOf(['mystery', 'fog', 'day'], 1, c)).toEqual([100, 100, 1e6])
+  it('分数相同取同一名次（并列取最小）；查不到分数的都算最后一名（有分数的个数 + 1）；整批都查不到就都一样', () => {
+    const c = { countOf: (t: string) => ({ ...COUNTS, tie: 300000 })[t] ?? 0 }
+    expect(weightsOf(['night', 'tie', 'day', 'fog'], 1, c)).toEqual([0.5, 0.5, 1, 0.25])
+    expect(weightsOf(['mystery', 'fog', 'day', 'other'], 1, c)).toEqual([1 / 3, 0.5, 1, 1 / 3])
+    expect(weightsOf(['mystery', 'fog', 'day'], -1, c)).toEqual([3, 2, 1])
     expect(weightsOf(['x', 'y'], -1, c)).toEqual([1, 1])
+  })
+  it('画师前 1000、抽法 1：抽到的多在前 100（1 / 名次 → 约 69%）', () => {
+    const names = Array.from({ length: 1000 }, (_, i) => `a${i}`)
+    const score = new Map(names.map((t, i) => [t, 1.9 - i / 1000]))
+    const c = { countOf: (t: string) => score.get(t) ?? 0, rng: seeded(21) }
+    let top = 0
+    const n = 3000
+    for (let i = 0; i < n; i++) if (score.get(sample(names, 1, 1, c)[0])! > 1.9 - 100 / 1000) top++
+    expect(top / n).toBeGreaterThan(0.64)
+    expect(top / n).toBeLessThan(0.74)
   })
   it('夹到 −1…1、保留两位', () => {
     expect(clampPop(1.7)).toBe(1)
@@ -231,6 +247,57 @@ describe('抽一个池子', () => {
   })
 })
 
+describe('画师随机避开相近画风', () => {
+  // 30 artists in 6 style groups of 5; every artist's close list is the rest of its group (one-way, as in the table).
+  const names = Array.from({ length: 30 }, (_, i) => `a${i}`)
+  const group = (t: string) => Math.floor(Number(t.slice(1)) / 5)
+  const nearOf = (t: string) => names.filter((x) => x !== t && group(x) === group(t))
+  const artists = (patch = {}) => newPool('artist', 'prompt', { picked: names, count: [3, 3], ...patch })
+  const actx = (seed: number, near: DrawCtx['near'] = nearOf): DrawCtx => ({ countOf: () => 1, allowed: () => true, rng: seeded(seed), near })
+  const apart = (tags: string[]) => tags.every((a, i) => tags.every((b, j) => i === j || (!nearOf(a).includes(b) && !nearOf(b).includes(a))))
+
+  it('一次抽 3 个：两两不在对方的相近名单里', () => {
+    for (let s = 1; s < 40; s++) {
+      const out = drawPool(artists(), [], { count: [3, 3], popularity: 0, exclude: [], ctx: actx(s) }).map((d) => d.tag)
+      expect(out).toHaveLength(3)
+      expect(apart(out)).toBe(true)
+    }
+  })
+  it('只在一个方向上算相近也避开', () => {
+    const oneWay = (t: string) => (t === 'a0' ? ['a1'] : [])
+    for (let s = 1; s < 40; s++) {
+      expect(sample(['a0', 'a7'], 1, 0, actx(s, oneWay), ['a1'])).toEqual(['a7'])
+      expect(sample(['a1', 'a7'], 1, 0, actx(s, oneWay), ['a0'])).toEqual(['a7'])
+    }
+  })
+  it('重抽：不抽被换掉那位的相近画师，也不和这次新抽的相近', () => {
+    const prev: Draw[] = [{ tag: 'a0' }, { tag: 'a5' }, { tag: 'a10', locked: true }]
+    for (let s = 1; s < 40; s++) {
+      const out = rerollDraws(artists(), prev, ['a0', 'a5'], { popularity: 0, exclude: [], ctx: actx(s) }).map((d) => d.tag)
+      expect(out[2]).toBe('a10')
+      for (const t of out.slice(0, 2)) expect([...nearOf('a0'), ...nearOf('a5')]).not.toContain(t)
+      expect(apart(out.slice(0, 2))).toBe(true)
+      const one = drawPool(artists(), prev, { count: [3, 3], popularity: 0, exclude: [], ctx: actx(s) }).map((d) => d.tag)
+      for (const t of [one[0], one[1]]) expect([...nearOf('a0'), ...nearOf('a5')]).not.toContain(t)
+    }
+  })
+  it('候选不够时放回，照旧抽满', () => {
+    const p = artists({ picked: names.slice(0, 5), count: [4, 4] })
+    for (let s = 1; s < 20; s++) {
+      const out = drawPool(p, [], { count: [4, 4], popularity: 0, exclude: [], ctx: actx(s) }).map((d) => d.tag)
+      expect(new Set(out).size).toBe(4)
+    }
+    expect(rerollDraws(p, [{ tag: 'a0' }], ['a0'], { popularity: 0, exclude: [], ctx: actx(3) })[0].tag).not.toBe('a0')
+  })
+  it('没有相近表时和原来抽法一样', () => {
+    for (let s = 1; s < 20; s++) {
+      const a = drawPool(artists(), [], { count: [3, 3], popularity: 0, exclude: [], ctx: { ...actx(s), near: undefined } })
+      const b = drawPool(artists(), [], { count: [3, 3], popularity: 0, exclude: [], ctx: { countOf: () => 1, allowed: () => true, rng: seeded(s) } })
+      expect(a).toEqual(b)
+    }
+  })
+})
+
 describe('改了抽几个', () => {
   it('比最少少：补新的（不重复）；比最多多：从后面拿掉没锁的；在范围里不动', () => {
     const p = pool()
@@ -246,24 +313,48 @@ describe('改了抽几个', () => {
 
 describe('画师池', () => {
   const art = newPool('artist', 'prompt', { source: [], sourceTags: [], picked: ['mika pikazo', 'ciloranko', 'huke'], weight: 'main' })
-  it('主次按位置：第 1 位 1.15，其余 0.9；写成 1.15::artist:x::', () => {
-    const out = applyWeights(art, [{ tag: 'ciloranko' }, { tag: 'huke' }], seeded())
-    expect(out.map((d) => d.w)).toEqual([1.15, 0.9])
-    expect(drawText(art, out[0])).toBe('1.15::artist:ciloranko::')
+  const r = (seed?: number) => ({ rng: seeded(seed) })
+  it('主次按位置：默认第 1 位 0.45、其余 0.35；写成 0.45::artist:x::；块里的值优先', () => {
+    const out = applyWeights(art, [{ tag: 'ciloranko' }, { tag: 'huke' }, { tag: 'mika pikazo' }], r())
+    expect(out.map((d) => d.w)).toEqual([0.45, 0.35, 0.35])
+    expect(drawText(art, out[0])).toBe('0.45::artist:ciloranko::')
+    expect(drawText(art, out[1])).toBe('0.35::artist:huke::')
+    expect(applyWeights({ ...art, weightMain: 1.5, weightRest: 1 }, [{ tag: 'a' }, { tag: 'b' }], r()).map((d) => d.w)).toEqual([1.5, 1])
+    expect(drawText(art, { tag: 'huke', w: 1 })).toBe('artist:huke')
   })
-  it('随机：每位 0.6–1.3，按 0.05 取整；锁住的权重留着', () => {
+  it('没单独设的跟着设置（ctx.weights）', () => {
+    const weights = { main: 0.6, rest: 0.3, range: [0.2, 0.25] as [number, number] }
+    expect(applyWeights(art, [{ tag: 'a' }, { tag: 'b' }], { rng: seeded(), weights }).map((d) => d.w)).toEqual([0.6, 0.3])
+    expect(applyWeights({ ...art, weightRest: 0.5 }, [{ tag: 'a' }, { tag: 'b' }], { rng: seeded(), weights }).map((d) => d.w)).toEqual([0.6, 0.5])
+    for (const d of applyWeights({ ...art, weight: 'rand' }, [{ tag: 'a' }, { tag: 'b' }, { tag: 'c' }], { rng: seeded(3), weights })) expect([0.2, 0.25]).toContain(d.w)
+  })
+  it('随机：设了范围就在范围里', () => {
+    const p = { ...art, weight: 'rand' as const, weightRange: [1.1, 1.25] as [number, number] }
+    const ctx = r(4)
+    for (let i = 0; i < 50; i++)
+      for (const d of applyWeights(p, [{ tag: 'a' }, { tag: 'b' }], ctx)) {
+        expect(d.w!).toBeGreaterThanOrEqual(1.1)
+        expect(d.w!).toBeLessThanOrEqual(1.25)
+      }
+  })
+  it('随机：默认每位 0.25–0.45，按 0.05 取整；锁住的权重留着', () => {
     const p = { ...art, weight: 'rand' as const }
-    const out = applyWeights(p, [{ tag: 'a', w: 1.2, locked: true }, { tag: 'b' }, { tag: 'c' }], seeded(9))
+    const out = applyWeights(p, [{ tag: 'a', w: 1.2, locked: true }, { tag: 'b' }, { tag: 'c' }], r(9))
     expect(out[0].w).toBe(1.2)
     for (const d of out.slice(1)) {
-      expect(d.w!).toBeGreaterThanOrEqual(0.6)
-      expect(d.w!).toBeLessThanOrEqual(1.3)
+      expect(d.w!).toBeGreaterThanOrEqual(0.25)
+      expect(d.w!).toBeLessThanOrEqual(0.45)
       expect(Math.round(d.w! * 20)).toBeCloseTo(d.w! * 20)
     }
   })
+  it('设置的值：夹到 0.1–2、步长 0.05，范围排好序，读不懂的用默认', () => {
+    expect(cleanArtistWeights({ main: 0.03, rest: 2.7, range: [0.9, 0.33] })).toEqual({ main: 0.1, rest: 2, range: [0.35, 0.9] })
+    expect(cleanArtistWeights(undefined)).toEqual(DEFAULT_ARTIST_WEIGHTS)
+    expect(cleanArtistWeights({ main: 'x', range: [1] })).toEqual(DEFAULT_ARTIST_WEIGHTS)
+  })
   it('都不加：artist:x；普通池原样', () => {
     const p = { ...art, weight: 'none' as const }
-    expect(drawText(p, applyWeights(p, [{ tag: 'huke', w: 0.9 }], seeded())[0])).toBe('artist:huke')
+    expect(drawText(p, applyWeights(p, [{ tag: 'huke', w: 0.9 }], r())[0])).toBe('artist:huke')
     expect(drawText(pool(), { tag: 'rain' })).toBe('rain')
   })
 })

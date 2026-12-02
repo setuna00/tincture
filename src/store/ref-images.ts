@@ -1,7 +1,8 @@
 // Encoding keys use vibe-enc:<first 24 hash characters>:<model without nai-diffusion->:<information level> to fit the 100-character path limit.
-import { useEffect, useState } from 'react'
 import { create } from 'zustand'
+import { IMAGE_CACHE_LIMIT, ImageUrlCache, useCachedImageUrl } from '@/lib/image-url-cache'
 import { checkImageFile, checkImageSize } from '@/lib/import-budget'
+import { RefError } from '@/lib/ref-request'
 import type { RefImage } from '@/types'
 import { assetStore } from './storage'
 
@@ -14,27 +15,37 @@ export async function sha256Hex(data: BufferSource): Promise<string> {
 }
 
 const blobs = new Map<string, Blob>()
-const urls = new Map<string, string>()
 
-export async function putRefImage(blob: Blob): Promise<RefImage> {
+function remember<T>(cache: Map<string, T>, key: string, value: T): T {
+  cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > IMAGE_CACHE_LIMIT) cache.delete(cache.keys().next().value!)
+  return value
+}
+
+export type RefAssets = { images: Map<string, Blob>; codes: Map<string, Blob> }
+
+export async function putRefImage(blob: Blob, staged?: RefAssets): Promise<RefImage> {
   await checkImageFile(blob)
   const image = await sha256Hex(await blob.arrayBuffer())
   const size = await referenceSize(blob)
-  if (!blobs.has(image)) {
-    blobs.set(image, blob)
-    await assetStore.set(REF + image, blob)
-  }
+  await saveRefImage(image, blob, staged)
   return { image, ...size }
 }
 
-export async function putRefImageAs(image: string, blob: Blob): Promise<{ width: number; height: number }> {
+export async function putRefImageAs(image: string, blob: Blob, staged?: RefAssets): Promise<{ width: number; height: number }> {
   await checkImageFile(blob)
   const size = await referenceSize(blob)
-  if (!blobs.has(image)) {
-    blobs.set(image, blob)
-    await assetStore.set(REF + image, blob)
-  }
+  await saveRefImage(image, blob, staged)
   return size
+}
+
+export async function saveRefImage(image: string, blob: Blob, staged?: RefAssets) {
+  if (staged) staged.images.set(image, blob)
+  else if (!blobs.has(image)) {
+    await assetStore.set(REF + image, blob)
+    remember(blobs, image, blob)
+  }
 }
 
 async function referenceSize(blob: Blob) {
@@ -49,32 +60,22 @@ async function referenceSize(blob: Blob) {
 
 export async function refBlob(image: string): Promise<Blob | undefined> {
   const hit = blobs.get(image)
-  if (hit) return hit
+  if (hit) return remember(blobs, image, hit)
   const b = await assetStore.get<Blob>(REF + image).catch(() => undefined)
-  if (b) blobs.set(image, b)
+  if (b) remember(blobs, image, b)
   return b
 }
 
+export const refImageUrls = new ImageUrlCache(async (image) => {
+  const blob = await refBlob(image)
+  return blob ? URL.createObjectURL(blob) : null
+})
+
 export function useRefUrl(image: string): string | null {
-  const [got, setGot] = useState<{ image: string; url: string } | null>(null)
-  useEffect(() => {
-    if (urls.has(image)) return
-    let live = true
-    void refBlob(image).then((b) => {
-      if (!b || !live) return
-      let u = urls.get(image)
-      if (!u) urls.set(image, (u = URL.createObjectURL(b)))
-      setGot({ image, url: u })
-    })
-    return () => {
-      live = false
-    }
-  }, [image])
-  return urls.get(image) ?? (got?.image === image ? got.url : null)
+  return useCachedImageUrl(refImageUrls, image)
 }
 
-/** NAI encodings depend on both model and information level; neither can share an encoding with another value. */
-export const vibeCodeKey = (image: string, model: string, info: number) => `${image.slice(0, 24)}:${model.replace(/^nai-diffusion-/, '')}:${info.toFixed(2)}`
+export { vibeCodeKey } from '@/lib/nai-refs'
 
 export const useVibeCodes = create<{ have: Set<string> }>(() => ({ have: new Set() }))
 
@@ -93,14 +94,29 @@ export function loadVibeCodes(): Promise<void> {
 
 export async function vibeCode(key: string): Promise<string | null> {
   const hit = codes.get(key)
-  if (hit) return hit
+  if (hit) return remember(codes, key, hit)
   await loadVibeCodes()
   if (!useVibeCodes.getState().have.has(key)) return null
   const b = await assetStore.get<Blob>(ENC + key).catch(() => undefined)
-  if (!b) return null
-  const s = await blobBase64(b)
-  codes.set(key, s)
-  return s
+  if (!b?.size) return null
+  const s = await blobBase64(b).catch(() => null)
+  if (!s) return null
+  return remember(codes, key, s)
+}
+
+/** Read every indexed encoding before the first paid request in a batch. */
+export async function checkVibeCodes(keys: string[], quoted: ReadonlySet<string>) {
+  if (!keys.length) return
+  await loadVibeCodes()
+  const { have } = useVibeCodes.getState()
+  const unreadable = new Set<string>()
+  for (const key of keys) {
+    if ((quoted.has(key) || have.has(key)) && !(await vibeCode(key))) unreadable.add(key)
+  }
+  if (unreadable.size) {
+    useVibeCodes.setState((s) => ({ have: new Set([...s.have].filter((key) => !unreadable.has(key))) }))
+    throw new RefError('encoding')
+  }
 }
 
 export async function vibeCodesOf(image: string): Promise<{ model: string; info: number; key: string }[]> {
@@ -114,10 +130,11 @@ export async function vibeCodesOf(image: string): Promise<{ model: string; info:
     })
 }
 
-export async function putVibeCode(key: string, data: Blob) {
-  codes.set(key, await blobBase64(data))
-  useVibeCodes.setState((s) => ({ have: new Set([...s.have, key]) }))
+export async function putVibeCode(key: string, data: Blob, staged?: RefAssets) {
+  if (staged) return void staged.codes.set(key, data)
   await assetStore.set(ENC + key, new Blob([data], { type: 'application/octet-stream' }))
+  remember(codes, key, await blobBase64(data))
+  useVibeCodes.setState((s) => ({ have: new Set([...s.have, key]) }))
 }
 
 export async function blobBase64(b: Blob): Promise<string> {

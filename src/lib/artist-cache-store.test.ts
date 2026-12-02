@@ -56,6 +56,14 @@ describe('cached()：过期了、请求又失败就先用旧的', () => {
 })
 
 describe('pruneCache：过期的删掉，要留的画师留着旧的', () => {
+  it('uses the original lifetime for each prefix and 90 days for unknown keys', async () => {
+    const { pruneCache } = await fresh()
+    const keys = ['posts:sfw:a:b', 'topic:all:a', 'alias:a', 'urls:a', 'related:all:a', 'nsfw:a', 'other:a', 'posts']
+    for (const key of keys) db.set('dan:' + key, { at: Date.now() - 40 * DAY })
+    await pruneCache()
+    expect([...db.keys()]).toEqual(['dan:urls:a', 'dan:related:all:a', 'dan:nsfw:a', 'dan:other:a', 'dan:posts'])
+  })
+
   it('留 keep 里的画师；别的过期的删；没过期的不动；按题材找的照旧删', async () => {
     const { pruneCache, artistOfKey } = await fresh()
     const old = { at: Date.now() - 100 * DAY, v: 1 }

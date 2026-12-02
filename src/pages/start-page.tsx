@@ -1,10 +1,13 @@
+import { PresenceDiv } from '@/components/presence-div'
+import { useTranslation } from 'react-i18next'
+import { currentLang, t as tr } from '@/i18n'
+import { nameTaken } from '@/lib/names'
 import { characterLabel } from '@/lib/character-label'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useHotkeys } from 'react-hotkeys-hook'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type Ref } from 'react'
+import { AnimatePresence, useIsPresent } from 'motion/react'
 import { toast } from 'sonner'
 import { confirmDelete } from '@/store/confirm'
-import { Add01Icon, ArrowLeft01Icon, ArrowUpRight01Icon, Delete02Icon, Image02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowUpRight01Icon, Delete02Icon, GitForkIcon, Image02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { sectionTint } from '@/components/editor/labels'
 import { useAfterMenu } from '@/components/after-menu'
@@ -18,12 +21,13 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tip } from '@/components/tip'
 import { chipLiteral, exportString } from '@/lib/nai'
 import { chipZh } from '@/lib/tagdb'
+import { markShown, thumbUrl, wantThumb, wasShown } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
-import { allSections, nextCharColor } from '@/store/doc'
-import { useLibrary, type RecentDoc, type SavedDoc } from '@/store/library'
-import { DOC_PRESETS, presetDoc, type DocPreset } from '@/store/presets'
-import { useStartView } from '@/store/start'
-import { getDocStore, tabOfSaved, useTabs } from '@/store/tabs'
+import { allSections } from '@/store/doc'
+import { imageBlob, useGen, useShownHistory, type GenImage } from '@/store/gen'
+import { isRecentLink, recentViews, useLibrary, type RecentView, type SavedDoc } from '@/store/library'
+import { newBlankDoc } from '@/store/new-doc'
+import { forkDoc, getDocStore, tabOfSaved, useTabs } from '@/store/tabs'
 import type { Doc, SectionColor } from '@/types'
 
 const countChips = (d: Doc) => allSections(d).reduce((n, s) => n + s.chips.length, 0)
@@ -44,54 +48,53 @@ function relTime(t: number) {
   const d = new Date(t)
   const now = new Date()
   const min = Math.floor((now.getTime() - t) / 60000)
-  if (min < 1) return '刚刚'
-  if (min < 60) return `${min} 分钟前`
+  if (min < 1) return tr('start.justNow')
+  if (min < 60) return tr('start.minutesAgo', { count: min })
   const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
   const days = Math.round((day(now) - day(d)) / 86400000)
-  if (days === 0) return `今天 ${hm}`
-  if (days === 1) return `昨天 ${hm}`
-  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`
+  if (days === 0) return tr('start.today', { v0: hm })
+  if (days === 1) return tr('start.yesterday', { v0: hm })
+  if (d.getFullYear() === now.getFullYear()) return tr('start.monthDay', { v0: d.getMonth() + 1, v1: d.getDate() })
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
 }
 
 const filledSections = (doc: Doc) => doc.base.prompt.filter((s) => s.chips.length)
-const characterNames = (doc: Doc) => doc.characters.map((c) => characterLabel(doc, c)).join(' · ')
-
-const PAGE_FADE = { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -4 }, transition: { duration: 0.18, ease: 'easeOut' } } as const
+const characterNames = (doc: Doc) => doc.characters.map((c, i) => currentLang() === 'en' && !c.name.trim() ? tr('parameters.characterFallback', { n: i + 1 }) : characterLabel(doc, c)).join(' · ')
 
 export function StartPage({ tabId }: { tabId: string }) {
-  const picking = useStartView((s) => s.picking === tabId)
-  const setPicking = (on: boolean) => useStartView.setState({ picking: on ? tabId : null })
-  useEffect(() => () => useStartView.setState((s) => (s.picking === tabId ? { picking: null } : s)), [tabId])
   return (
     <ScrollArea className="h-full" data-testid="start-page">
-      <AnimatePresence mode="wait" initial={false}>
-        {picking ? (
-          <motion.div key="pick" {...PAGE_FADE}>
-            <PresetPicker tabId={tabId} onBack={() => setPicking(false)} />
-          </motion.div>
-        ) : (
-          <motion.div key="home" {...PAGE_FADE}>
-            <StartHome tabId={tabId} onNew={() => setPicking(true)} />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <StartHome tabId={tabId} />
     </ScrollArea>
   )
 }
 
-function StartHome({ tabId, onNew }: { tabId: string; onNew: () => void }) {
+function useGridColumns(dep: number) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [columns, setColumns] = useState(1)
+  useLayoutEffect(() => {
+    const grid = ref.current
+    if (!grid) return
+    const measure = () => setColumns(getComputedStyle(grid).gridTemplateColumns.split(' ').length)
+    const observer = new ResizeObserver(measure)
+    observer.observe(grid)
+    measure()
+    return () => observer.disconnect()
+  }, [dep])
+  return [ref, columns] as const
+}
+
+function StartHome({ tabId }: { tabId: string }) {
+  useTranslation()
   const openInTab = useTabs((s) => s.openInTab)
   const docs = useLibrary((s) => s.docs)
   const recent = useLibrary((s) => s.recent)
   const [q, setQ] = useState('')
   const [active, setActive] = useState(-1)
   const [expanded, setExpanded] = useState(false)
-  const [columns, setColumns] = useState(1)
-  const reducedMotion = useReducedMotion()
+  const [recentExpanded, setRecentExpanded] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
   const resultsId = `start-results-${tabId}`
 
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -101,54 +104,58 @@ function StartHome({ tabId, onNew }: { tabId: string; onNew: () => void }) {
     return words.every((w) => hay.includes(w))
   }
   const mine = [...docs].sort((a, b) => b.savedAt - a.savedAt).filter((d) => match(d.title, d.doc))
-  const rec = recent.filter((r) => match(r.title, r.doc))
+  const views = recentViews(recent, docs)
+  const rec = views.filter((v) => match(v.title, v.doc))
+  const [gridRef, columns] = useGridColumns(mine.length)
+  const [recentRef, recentColumns] = useGridColumns(rec.length)
   const visibleMine = words.length || expanded ? mine : mine.slice(0, columns * 2)
-  useLayoutEffect(() => {
-    const grid = gridRef.current
-    if (!grid) return
-    const measure = () => setColumns(getComputedStyle(grid).gridTemplateColumns.split(' ').length)
-    const observer = new ResizeObserver(measure)
-    observer.observe(grid)
-    measure()
-    return () => observer.disconnect()
-  }, [mine.length])
+  const visibleRec = words.length || recentExpanded ? rec : rec.slice(0, recentColumns)
 
+  const newBlank = () => openInTab(tabId, newBlankDoc())
   const openSaved = (d: SavedDoc) => {
     const open = tabOfSaved(d.id)
     if (open) useTabs.getState().activate(open)
     else openInTab(tabId, structuredClone(d.doc), d.id)
   }
-  const openRecent = (r: RecentDoc) => {
-    const link = r.savedId && useLibrary.getState().docs.some((d) => d.id === r.savedId) && !tabOfSaved(r.savedId) ? r.savedId : undefined
-    openInTab(tabId, structuredClone(r.doc), link)
+  const duplicateSaved = (d: SavedDoc) => openInTab(tabId, forkDoc(d.doc, d.id))
+  const openRecent = ({ r, saved }: RecentView) => {
+    if (isRecentLink(r)) {
+      if (saved) openSaved(saved)
+    } else {
+      const link = saved && !tabOfSaved(saved.id) ? saved.id : undefined
+      openInTab(tabId, structuredClone(r.doc), link)
+    }
     useLibrary.getState().removeRecent(r.id)
   }
   const removeDoc = async (d: SavedDoc) => {
     const open = tabOfSaved(d.id)
-    if (!(await confirmDelete({ title: `删除「${d.title}」？`, body: open ? '已打开的 tab 保留，变为未保存' : null, action: '删除文档' }))) return
+    if (!(await confirmDelete({ title: tr('start.deleteDocumentConfirm', { v0: d.title }), body: open ? tr('start.openTabKept') : null, action: tr('start.deleteDocument') }))) return
     const index = useLibrary.getState().docs.findIndex((x) => x.id === d.id)
     useLibrary.getState().removeDoc(d.id)
-    toast(`已删除「${d.title}」`, { action: { label: '撤销', onClick: () => useLibrary.getState().restoreDoc(d, index) } })
+    toast(tr('start.documentDeleted', { v0: d.title }), { action: { label: tr('common.undo'), onClick: () => useLibrary.getState().restoreDoc(d, index) } })
   }
   const renameDoc = (d: SavedDoc, title: string) => {
     const next = title.trim()
     if (!next || next === d.title) return
+    const clash = nameTaken(useLibrary.getState().docs, next, (x) => x.title, d.id)
+    if (clash) return void toast.error(tr('start.documentNameTaken', { v0: clash.title }))
     const apply = (t: string) => {
       useLibrary.getState().renameDoc(d.id, t)
       const open = tabOfSaved(d.id)
       if (open) getDocStore(open).getState().setTitle(t)
     }
     apply(next)
-    toast(`已重命名为「${next}」`, { action: { label: '撤销', onClick: () => apply(d.title) } })
+    toast(tr('start.renamed', { v0: next }), { action: { label: tr('common.undo'), onClick: () => apply(d.title) } })
   }
 
-  const results = [...visibleMine.map((d) => () => openSaved(d)), ...rec.map((r) => () => openRecent(r))]
-  const resultIds = [...visibleMine.map((d) => `start-doc-${d.id}`), ...rec.map((r) => `start-recent-${r.id}`)]
+  const results = [...visibleRec.map((r) => () => openRecent(r)), ...visibleMine.map((d) => () => openSaved(d))]
+  const resultIds = [...visibleRec.map((v) => `start-recent-${v.r.id}`), ...visibleMine.map((d) => `start-doc-${d.id}`)]
   const cur = results.length ? Math.min(active, results.length - 1) : -1
+  const activeResultId = resultIds[cur]
   useEffect(() => {
-    if (cur < 0) return
-    listRef.current?.querySelectorAll('[data-result]')[cur]?.scrollIntoView({ block: 'nearest' })
-  }, [cur])
+    if (!activeResultId) return
+    listRef.current?.querySelector(`[data-result][id="${CSS.escape(activeResultId)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [activeResultId])
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
     if (e.key === 'Escape') {
@@ -164,160 +171,103 @@ function StartHome({ tabId, onNew }: { tabId: string; onNew: () => void }) {
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (cur >= 0) results[cur]()
-      else if (!words.length) onNew()
+      else if (!words.length) newBlank()
     }
   }
+  const docCard = (d: SavedDoc, i: number) => (
+    <DocCard key={d.id} d={d} active={cur === visibleRec.length + i} onOpen={() => openSaved(d)} onDuplicate={() => duplicateSaved(d)} onRemove={() => void removeDoc(d)} onRename={(title) => renameDoc(d, title)} />
+  )
+  const recentCard = (v: RecentView, i: number) => <RecentCard key={v.r.id} v={v} active={cur === i} onOpen={() => openRecent(v)} />
 
   return (
     <div ref={listRef} className="mx-auto flex max-w-4xl flex-col gap-7 px-8 py-8 max-md:px-4">
-      <header className="flex items-center gap-3">
-        <h1 className="mr-auto truncate text-[17px] font-semibold text-ink-1">新标签页</h1>
-        <div className="relative w-60 shrink-0 max-sm:w-44">
-          <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-          <Input
-            autoFocus
-            className="pl-8"
-            placeholder="搜索我的文档、最近关闭"
-            aria-label="搜索我的文档、最近关闭"
-            role="combobox"
-            aria-expanded={results.length > 0}
-            aria-controls={resultsId}
-            aria-activedescendant={resultIds[cur]}
-            value={q}
-            onChange={(e) => (setQ(e.target.value), setActive(e.target.value.trim() ? 0 : -1))}
-            onKeyDown={onKeyDown}
-            data-testid="start-search"
-          />
-        </div>
-      </header>
-
       <section className="flex flex-col gap-2.5">
-        <Heading>新建</Heading>
-        <div className={GRID}>
-          <NewTile primary icon={Add01Icon} title="新建" note={DOC_PRESETS.map((p) => p.name).join(' / ')} onClick={onNew} testId="start-new" />
+        <Heading>{tr('start.new')}</Heading>
+        <div className="grid grid-cols-3 gap-2.5 max-md:grid-cols-1">
+          <NewTile primary icon={Add01Icon} title={tr('start.new')} note={tr('start.blankDocument')} onClick={newBlank} testId="start-new" />
           <ImportTile />
         </div>
       </section>
 
       <div className="sr-only" aria-live="polite" data-testid="start-search-status">
-        {words.length > 0 && (results.length ? `${results.length} 个结果` : `未找到匹配「${q.trim()}」的文档或记录`)}
+        {words.length > 0 && (results.length ? tr('start.resultCount', { count: results.length }) : tr('start.noMatchingDocumentsOrRecords', { v0: q.trim() }))}
       </div>
-      <div id={resultsId} role="listbox" aria-label="我的文档、最近关闭" className="flex flex-col gap-7">
-        <section className="flex flex-col gap-2.5">
-          <Heading count={docs.length}>我的文档</Heading>
-          {mine.length ? (
-            <div ref={gridRef} className={GRID} data-testid="start-doc-grid">
-              {visibleMine.slice(0, columns * 2).map((d, i) => (
-                <DocCard key={d.id} d={d} active={cur === i} onOpen={() => openSaved(d)} onRemove={() => void removeDoc(d)} onRename={(title) => renameDoc(d, title)} />
-              ))}
-              <AnimatePresence initial={false}>
-                {visibleMine.length > columns * 2 && (
-                  <motion.div key="more" className={cn(GRID, 'col-span-full overflow-hidden')} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
-                    {visibleMine.slice(columns * 2).map((d, i) => (
-                      <DocCard key={d.id} d={d} active={cur === columns * 2 + i} onOpen={() => openSaved(d)} onRemove={() => void removeDoc(d)} onRename={(title) => renameDoc(d, title)} />
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          ) : (
-            <p className="text-[12px] text-ink-2">{docs.length ? `未找到匹配「${q.trim()}」的文档` : '暂无文档 · 在编辑器中点击「保存」或按 Ctrl+S 后显示在此处'}</p>
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center gap-3">
+          <Heading count={views.length}>{tr('start.recentlyClosed')}</Heading>
+          <div className="relative ml-auto w-60 shrink-0 max-sm:w-44">
+            <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
+            <Input
+              autoFocus
+              className="pl-8"
+              placeholder={tr('start.searchDocuments')}
+              aria-label={tr('start.searchDocuments')}
+              role="combobox"
+              aria-expanded={results.length > 0}
+              aria-controls={resultsId}
+              aria-activedescendant={activeResultId}
+              value={q}
+              onChange={(e) => (setQ(e.target.value), setActive(e.target.value.trim() ? 0 : -1))}
+              onKeyDown={onKeyDown}
+              data-testid="start-search"
+            />
+          </div>
+        </div>
+        <div id={resultsId} role="listbox" aria-label={tr('start.recentAndDocuments')} className="flex flex-col gap-7">
+          <section className="flex flex-col gap-2.5" aria-label={tr('start.recentlyClosed')}>
+          <ResultGrid gridRef={recentRef} className={RECENT_GRID} testId="start-recent-grid" limit={recentColumns} cards={visibleRec.map(recentCard)} />
+          {!rec.length && (
+            <p className="text-[12px] text-ink-2">{views.length ? tr('start.noMatchingRecords', { v0: q.trim() }) : tr('start.noRecords')}</p>
           )}
-          {!words.length && mine.length > columns * 2 && (
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto self-start p-0 text-[12px] text-ink-2 underline underline-offset-2"
-              onClick={() => {
-                setExpanded(!expanded)
-                setActive(-1)
-              }}
-              data-testid="start-doc-toggle"
-            >
-              {expanded ? '收回' : `展开全部 ${mine.length} 个`}
-            </Button>
+          {!words.length && rec.length > recentColumns && (
+            <MoreToggle expanded={recentExpanded} count={rec.length} onClick={() => (setRecentExpanded(!recentExpanded), setActive(-1))} testId="start-recent-toggle" />
           )}
-        </section>
+          </section>
 
-        <section className="flex flex-col gap-2.5">
-          <Heading>最近关闭</Heading>
-          {rec.length ? (
-            <div className="border-y border-line">
-              {rec.map((r, i) => (
-                <RecentRow key={r.id} r={r} unsaved={!!r.savedId && docs.some((d) => d.id === r.savedId)} active={cur === visibleMine.length + i} onOpen={() => openRecent(r)} />
-              ))}
-            </div>
-          ) : (
-            <p className="text-[12px] text-ink-2">{recent.length ? `未找到匹配「${q.trim()}」的记录` : '暂无记录 · 已关闭的 tab 显示在此处'}</p>
-          )}
-        </section>
+          <section className={cn('flex gap-2.5', docs.length ? 'flex-col' : 'items-baseline')}>
+            <Heading count={docs.length}>{tr('start.myDocuments')}</Heading>
+            <ResultGrid gridRef={gridRef} className={GRID} testId="start-doc-grid" limit={columns * 2} cards={visibleMine.map(docCard)} />
+            {!mine.length && (
+              <p className="min-w-0 text-[12px] text-ink-2">{docs.length ? tr('start.noMatchingDocuments', { v0: q.trim() }) : tr('start.noDocuments')}</p>
+            )}
+            {!words.length && mine.length > columns * 2 && (
+              <MoreToggle expanded={expanded} count={mine.length} onClick={() => (setExpanded(!expanded), setActive(-1))} testId="start-doc-toggle" />
+            )}
+          </section>
+        </div>
       </div>
     </div>
   )
 }
 
-function PresetPicker({ tabId, onBack }: { tabId: string; onBack: () => void }) {
-  const openInTab = useTabs((s) => s.openInTab)
-  useHotkeys('escape', onBack, { enableOnFormTags: true })
-  useHotkeys('1,2,3,4,5', (e) => {
-    if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
-    e.preventDefault()
-    openInTab(tabId, presetDoc(DOC_PRESETS[Number(e.key) - 1]))
-  }, { enableOnFormTags: true }, [tabId, openInTab])
+function ResultGrid({ gridRef, className, testId, limit, cards }: { gridRef: Ref<HTMLDivElement>; className: string; testId: string; limit: number; cards: ReactElement[] }) {
+  const fadeCard = (card: ReactElement) => <PresenceDiv key={card.key} className="grid min-w-0 grid-cols-1">{card}</PresenceDiv>
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-8 py-8 max-md:px-4" data-testid="start-picker">
-      <header className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" className="-ml-2 text-ink-2" onClick={onBack} data-testid="start-back">
-          <Icon icon={ArrowLeft01Icon} size={14} />
-          返回
-        </Button>
-        <h1 className="truncate text-[17px] font-semibold text-ink-1">新建</h1>
-      </header>
-      <div className="grid grid-cols-5 gap-3 max-md:grid-cols-3">
-        {DOC_PRESETS.map((p, i) => (
-          <PresetCard key={p.id} p={p} autoFocus={i === 0} onClick={() => openInTab(tabId, presetDoc(p))} />
-        ))}
-      </div>
+    <div ref={gridRef} className={cn(className, 'relative empty:hidden')} data-testid={testId}>
+      <AnimatePresence initial={false} mode="popLayout">
+        {cards.slice(0, limit).map(fadeCard)}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {cards.length > limit && (
+          <PresenceDiv collapse className={cn(className, 'relative col-span-full overflow-hidden')}>
+            <AnimatePresence initial={false} propagate>
+              {cards.slice(limit).map(fadeCard)}
+            </AnimatePresence>
+          </PresenceDiv>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
 
-function PresetCard({ p, autoFocus, onClick }: { p: DocPreset; autoFocus: boolean; onClick: () => void }) {
-  const primary = p.id === 'blank'
-  const blocks = p.pos.length + 1 + p.characters
-  const charColors = Array.from({ length: p.characters }).reduce<SectionColor[]>((used) => [...used, nextCharColor(used)], [])
+function MoreToggle({ expanded, count, onClick, testId }: { expanded: boolean; count: number; onClick: () => void; testId: string }) {
+  useTranslation()
   return (
-    <button
-      type="button"
-      autoFocus={autoFocus}
-      onClick={onClick}
-      className={cn(
-        'flex min-w-0 flex-col gap-2 rounded-lg border p-2 pb-2.5 text-left shadow-(--shadow-card) transition-[background-color,border-color,outline-color] duration-(--dur) outline-2 outline-transparent outline-offset-2 focus-visible:outline-ink-2',
-        primary ? 'border-transparent bg-lamp hover:bg-lamp/88' : 'border-line-strong bg-work hover:border-ink-3/60',
-      )}
-      data-testid="start-preset"
-    >
-      <span className="flex h-[212px] flex-col gap-[3px] overflow-hidden rounded-md bg-surface-2 px-2 py-2">
-        <ThumbLabel>正面</ThumbLabel>
-        {p.pos.map(([name, color]) => (
-          <ThumbBar key={name} name={name} color={color} />
-        ))}
-        <ThumbLabel>负面</ThumbLabel>
-        <ThumbBar name="负面" color="slate" />
-        {p.characters > 0 && <ThumbLabel>角色</ThumbLabel>}
-        {charColors.map((c, i) => (
-          <ThumbBar key={i} name={`角色 ${i + 1}　外观`} color={c} />
-        ))}
-      </span>
-      <span className="flex items-baseline gap-2 px-1">
-        <span className={cn('shrink-0 text-[13px] font-semibold', primary ? 'text-lamp-ink' : 'text-ink-1')}>{p.name}</span>
-        <span className={cn('ml-auto truncate text-[11px] tabular-nums', primary ? 'text-lamp-ink/70' : 'text-ink-2')}>{blocks} 个区块</span>
-      </span>
-    </button>
+    <Button variant="link" size="sm" className="h-auto self-start p-0 text-[12px] text-ink-2 underline underline-offset-2" onClick={onClick} data-testid={testId}>
+      {expanded ? tr('start.collapse') : tr('start.expandAll', { v0: count })}
+    </Button>
   )
 }
-
-const ThumbLabel = ({ children }: { children: string }) => <span className="mt-0.5 shrink-0 text-[9px] font-semibold text-ink-3">{children}</span>
 
 function ThumbBar({ name, color }: { name: string; color: SectionColor }) {
   return (
@@ -340,10 +290,11 @@ function Heading({ children, count }: { children: string; count?: number }) {
 }
 
 function ImportTile() {
+  useTranslation()
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
-      <NewTile icon={Image02Icon} title="从图片导入" note="NAI 生成的图片，也可直接拖入窗口" onClick={() => input.current?.click()} testId="start-import" />
+      <NewTile icon={Image02Icon} title={tr('start.importImage')} note={tr('start.importHint')} onClick={() => input.current?.click()} testId="start-import" />
       <input
         ref={input}
         type="file"
@@ -393,7 +344,9 @@ function SectionTags({ doc }: { doc: Doc }) {
   )
 }
 
-function DocCard({ d: t, active, onOpen, onRemove, onRename }: { d: SavedDoc; active: boolean; onOpen: () => void; onRemove: () => void; onRename: (title: string) => void }) {
+function DocCard({ d: t, active, onOpen, onDuplicate, onRemove, onRename }: { d: SavedDoc; active: boolean; onOpen: () => void; onDuplicate: () => void; onRemove: () => void; onRename: (title: string) => void }) {
+  useTranslation()
+  const present = useIsPresent()
   const en = exportString(t.doc.base.prompt)
   const [editing, setEditing] = useState(false)
   const menu = useAfterMenu({ refocus: false })
@@ -403,49 +356,58 @@ function DocCard({ d: t, active, onOpen, onRemove, onRename }: { d: SavedDoc; ac
         <div
           className="group relative flex flex-col gap-1.5 rounded-lg border border-line-strong bg-work px-3.5 py-2.5 shadow-(--shadow-card) transition-[border-color,box-shadow,outline-color] duration-(--dur) hover:border-ink-3/60 outline-2 outline-transparent outline-offset-2 focus-visible:outline-ink-2 data-[active]:outline-(--accent)"
           data-active={active ? '' : undefined}
-          data-result=""
-          id={`start-doc-${t.id}`}
+          data-result={present ? '' : undefined}
+          id={present ? `start-doc-${t.id}` : undefined}
           role="option"
           aria-selected={active}
           data-testid="start-doc"
         >
-          {!editing && <button type="button" className="absolute inset-0 rounded-lg" onClick={onOpen} aria-label={`打开 ${t.title}`} />}
+          {!editing && <button type="button" className="absolute inset-0 rounded-lg" onClick={onOpen} aria-label={tr('start.openItem', { v0: t.title })} />}
           <div className="pointer-events-none flex items-center gap-2">
             {editing ? (
               <TitleInput initial={t.title} onDone={(v) => (setEditing(false), v !== null && onRename(v))} />
             ) : (
               <span className="truncate text-[13px] font-semibold text-ink-1">{t.title}</span>
             )}
-            <span className="ml-auto shrink-0 text-[11px] text-ink-2 tabular-nums">{countChips(t.doc)} 个 tag</span>
+            <span className="ml-auto shrink-0 text-[11px] text-ink-2 tabular-nums">{tr('common.tagCount', { count: countChips(t.doc) })}</span>
           </div>
           <div className="pointer-events-none flex flex-col gap-1">
             <SectionTags doc={t.doc} />
             {t.doc.characters.length > 0 && (
-              <span className="truncate text-[12px] text-ink-2">
-                {t.doc.characters.length} 个角色：{characterNames(t.doc)}
-              </span>
+              <span className="truncate text-[12px] text-ink-2">{tr('start.characterCount', { count: t.doc.characters.length, v1: characterNames(t.doc) })}</span>
             )}
           </div>
-          <p className="pointer-events-none mt-auto truncate pr-11 text-[12px] text-ink-2">{en ? <LangText en={en} zh={previewZh(t.doc)} /> : '（正面为空）'}</p>
+          <p className="pointer-events-none mt-auto truncate pr-16 text-[12px] text-ink-2">{en ? currentLang() === 'en' ? en : <LangText en={en} zh={previewZh(t.doc)} /> : tr('common.emptyPositive')}</p>
           {!editing && (
             <div className="absolute right-2 bottom-2 flex gap-0.5 opacity-0 transition-opacity duration-(--dur) group-focus-within:opacity-100 group-hover:opacity-100">
-              <Tip label="重命名">
+              <Tip label={tr('start.duplicate')}>
+                <button
+                  type="button"
+                  className="grid size-5 place-items-center rounded-sm text-ink-2 transition-colors duration-(--dur-fast) hover:text-ink-1"
+                  onClick={onDuplicate}
+                  aria-label={tr('start.duplicateItem', { v0: t.title })}
+                  data-testid="start-doc-duplicate"
+                >
+                  <Icon icon={GitForkIcon} size={16} />
+                </button>
+              </Tip>
+              <Tip label={tr('common.rename')}>
                 <button
                   type="button"
                   className="grid size-5 place-items-center rounded-sm text-ink-2 transition-colors duration-(--dur-fast) hover:text-ink-1"
                   onClick={() => setEditing(true)}
-                  aria-label={`重命名 ${t.title}`}
+                  aria-label={tr('start.renameItem', { v0: t.title })}
                   data-testid="start-doc-rename"
                 >
                   <Icon icon={PencilEdit02Icon} size={16} />
                 </button>
               </Tip>
-              <Tip label="删除">
+              <Tip label={tr('common.delete')}>
                 <button
                   type="button"
                   className="grid size-5 place-items-center rounded-sm text-ink-2 transition-colors duration-(--dur-fast) hover:text-danger"
                   onClick={onRemove}
-                  aria-label={`删除 ${t.title}`}
+                  aria-label={tr('start.deleteItem', { v0: t.title })}
                   data-testid="start-doc-remove"
                 >
                   <Icon icon={Delete02Icon} size={16} />
@@ -458,16 +420,20 @@ function DocCard({ d: t, active, onOpen, onRemove, onRename }: { d: SavedDoc; ac
       <ContextMenuContent className="w-40" onCloseAutoFocus={menu.onCloseAutoFocus} data-testid="start-doc-menu">
         <ContextMenuItem onSelect={onOpen}>
           <Icon size={14} icon={ArrowUpRight01Icon} />
-          打开
+          {tr('start.open')}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onDuplicate} data-testid="start-doc-menu-duplicate">
+          <Icon size={14} icon={GitForkIcon} />
+          {tr('start.duplicate')}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => menu.later(() => setEditing(true))} data-testid="start-doc-menu-rename">
           <Icon size={14} icon={PencilEdit02Icon} />
-          重命名
+          {tr('common.rename')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={onRemove} data-testid="start-doc-menu-delete">
           <Icon size={14} icon={Delete02Icon} />
-          删除
+          {tr('common.delete')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -475,6 +441,7 @@ function DocCard({ d: t, active, onOpen, onRemove, onRename }: { d: SavedDoc; ac
 }
 
 function TitleInput({ initial, onDone }: { initial: string; onDone: (v: string | null) => void }) {
+  useTranslation()
   const done = useRef(false)
   const finish = (v: string | null) => {
     if (done.current) return
@@ -496,37 +463,84 @@ function TitleInput({ initial, onDone }: { initial: string; onDone: (v: string |
         }
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      aria-label="文档名"
+      aria-label={tr('start.documentName')}
       data-testid="start-doc-title-input"
     />
   )
 }
 
-function RecentRow({ r, active, unsaved, onOpen }: { r: RecentDoc; active: boolean; unsaved: boolean; onOpen: () => void }) {
+const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-2.5'
+
+function RecentCard({ v: { r, title, doc, unsaved }, active, onOpen }: { v: RecentView; active: boolean; onOpen: () => void }) {
+  useTranslation()
+  const present = useIsPresent()
+  const en = exportString(doc.base.prompt)
   return (
-    <div id={`start-recent-${r.id}`} role="option" aria-selected={active} className="group border-b border-line last:border-b-0" data-active={active ? '' : undefined} data-result="" data-testid="start-recent">
-      <Tip label={`${unsaved ? '含未保存的更改\n' : ''}${new Date(r.closedAt).toLocaleString('zh-CN', { hour12: false })}`}>
-        <button
-          type="button"
-          className="flex h-[34px] w-full items-center gap-2.5 px-3 text-left transition-colors duration-(--dur) group-data-[active]:bg-surface-2 group-data-[active]:ring-1 group-data-[active]:ring-lamp-text group-data-[active]:ring-inset hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-lamp-text focus-visible:outline-none focus-visible:ring-inset"
-          onClick={onOpen}
-          aria-label={`打开 ${r.title}${unsaved ? '，含未保存的更改' : ''}`}
-        >
-          <span className="flex w-[34px] shrink-0 gap-0.5">
-            {filledSections(r.doc)
-              .slice(0, 6)
-              .map((s) => (
-                <span key={s.id} className="h-3.5 w-1 rounded-[1.5px]" style={{ background: sectionTint(s.color) }} />
-              ))}
-          </span>
-          <span className="truncate text-[13px] text-ink-2">{r.title}</span>
-          {unsaved && <><span className="size-[7px] shrink-0 rounded-full bg-ink-3/60" aria-hidden="true" data-testid="start-recent-unsaved" /><span className="sr-only">含未保存的更改</span></>}
-          {r.doc.characters.length > 0 && <span className="truncate text-[12px] text-ink-2 max-sm:hidden">{characterNames(r.doc)}</span>}
-          <span className="ml-auto shrink-0 pl-2 text-[11px] text-ink-2 tabular-nums">
-            {countChips(r.doc)} 个 tag · {relTime(r.closedAt)}
-          </span>
-        </button>
+    <div
+      id={present ? `start-recent-${r.id}` : undefined}
+      role="option"
+      aria-selected={active}
+      className="group relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-line-strong bg-work shadow-(--shadow-card) transition-[border-color,outline-color] duration-(--dur) outline-2 outline-transparent outline-offset-2 hover:border-ink-3/60 has-[button:focus-visible]:outline-ink-2 data-[active]:outline-(--accent)"
+      data-active={active ? '' : undefined}
+      data-result={present ? '' : undefined}
+      data-testid="start-recent"
+    >
+      <Tip label={`${unsaved ? tr('start.unsavedLine') : ''}${new Date(r.closedAt).toLocaleString(currentLang() === 'zh' ? 'zh-CN' : 'en-US', { hour12: false })}`}>
+        <button type="button" className="absolute inset-0 z-10 rounded-lg focus-visible:outline-none" onClick={onOpen} aria-label={tr('start.openRecent', { v0: title, v1: unsaved ? tr('start.unsavedSuffix') : '' })} />
       </Tip>
+      <div className="aspect-[4/5] overflow-hidden border-b border-line bg-surface-2">
+        <RecentPreview doc={doc} />
+      </div>
+      <div className="flex min-w-0 flex-col gap-0.5 px-2.5 pt-1.5 pb-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-semibold text-ink-1">{title}</span>
+          {unsaved && <><span className="size-[7px] shrink-0 rounded-full bg-ink-3/60" aria-hidden="true" data-testid="start-recent-unsaved" /><span className="sr-only">{tr('start.unsaved')}</span></>}
+        </span>
+        <span className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-ink-2">
+          <span className="min-w-0 truncate" data-testid="start-recent-prompt">{en || tr('common.emptyPositive')}</span>
+          <span className="ml-auto shrink-0 tabular-nums">{relTime(r.closedAt)}</span>
+        </span>
+      </div>
     </div>
+  )
+}
+
+function RecentPreview({ doc }: { doc: Doc }) {
+  const docId = doc.meta.docId ?? ''
+  const has = useGen((s) => !!docId && !!s.imageDocs?.has(docId))
+  useEffect(() => {
+    if (has) void useGen.getState().load(docId)
+  }, [has, docId])
+  const list = useShownHistory(docId)
+  const img = has ? list?.[0] : undefined
+  if (img) return <RecentThumb key={img.id} img={img} />
+  if (has && !list) return null
+  return (
+    <span className="flex h-full flex-col justify-center gap-1 p-2.5" data-testid="start-recent-blocks">
+      {filledSections(doc)
+        .slice(0, 6)
+        .map((s) => (
+          <ThumbBar key={s.id} name={s.name} color={s.color} />
+        ))}
+    </span>
+  )
+}
+
+function RecentThumb({ img }: { img: GenImage }) {
+  const [url, setUrl] = useState<string | null | undefined>(() => thumbUrl(img.id))
+  const [ready, setReady] = useState(() => wasShown(img.id))
+  useEffect(() => wantThumb(img.id, () => imageBlob(img), setUrl), [img])
+  if (!url) return null
+  return (
+    <img
+      src={url}
+      alt=""
+      draggable={false}
+      decoding="async"
+      className="fade-img size-full object-cover object-[50%_18%]"
+      data-state={ready ? 'ok' : undefined}
+      onLoad={() => (markShown(img.id), setReady(true))}
+      data-testid="start-recent-image"
+    />
   )
 }

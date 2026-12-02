@@ -1,10 +1,13 @@
+import { PresenceDiv } from '@/components/presence-div'
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useDraggable } from '@dnd-kit/core'
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, Delete02Icon, DicesIcon, Folder01Icon, FolderOpenIcon, MoreHorizontalIcon, PencilEdit02Icon, Search01Icon, StarIcon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, Delete02Icon, DicesIcon, Download04Icon, Folder01Icon, FolderOpenIcon, MoreHorizontalIcon, PencilEdit02Icon, Search01Icon, StarIcon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { GenderIcon } from '@/components/gender'
 import { Icon } from '@/components/icon'
@@ -39,6 +42,7 @@ import { AssistTabs } from '@/components/ai-chat/chat-panel'
 import { AssistCollapse, PaneHeader } from './panel'
 import { docUndoToast } from '@/components/undo-toast'
 import { Tip } from '@/components/tip'
+import { exportTemplateCard } from '@/store/template-card'
 
 export const TEMPLATE_DRAG_PREFIX = 'tpl:'
 /** dnd-kit requires unique IDs for repeated templates; scope IDs by tree, favorite, or favorite-folder instance. */
@@ -68,7 +72,7 @@ export function openCharacterLibrary() {
     usePrefs.getState().set({ libraryTab: 'characters', assistOpen: true })
     useUi.getState().blur()
   })
-  const el = document.querySelector<HTMLInputElement>('[data-testid=template-filter]')
+  const el = document.querySelector<HTMLInputElement>('[data-template-filter]')
   if (el && el.offsetParent !== null && !el.closest('[inert]')) {
     el.focus()
     el.select()
@@ -78,14 +82,14 @@ export function openCharacterLibrary() {
 export function useInsertTemplate() {
   const store = useContext(DocStoreContext)
   return (t: SectionTemplate) => {
-    if (!store) return void toast.error('请先新建或打开文档')
+    if (!store) return void toast.error(tr('rail.openDocumentFirst'))
     const actions = store.getState()
     const doc = actions.doc
     const sec = sectionFromTemplate(t)
     const focusId = useUi.getState().focusSectionId
     actions.insertSection(sec, focusId && findSection(doc, focusId) ? { near: focusId, side: 'after' } : { box: { kind: 'base', field: 'prompt' } })
     useUi.getState().flash(sec.id)
-    docUndoToast(store, `已插入区块「${t.name}」`)
+    docUndoToast(store, tr('editor.templatePanel.insertedBlock', { v0: t.name }))
   }
 }
 
@@ -134,6 +138,7 @@ function matches(t: SectionTemplate, q: string) {
 }
 
 export function TemplatePanel() {
+  useTranslation()
   const templates = useLibrary((s) => s.sectionTemplates)
   const characters = useLibrary((s) => s.characterTemplates)
   const favKeys = useLibrary((s) => s.favorites)
@@ -183,6 +188,7 @@ export function TemplatePanel() {
     } else if (kind === 'detail' && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault()
       e.stopPropagation()
+      if (e.key === 'Enter' && e.repeat) return
       if (e.key === 'Enter' && row.ariaExpanded === 'true') row.parentElement?.querySelector<HTMLButtonElement>('[data-lib-insert]')?.click()
       else row.click()
     }
@@ -204,7 +210,7 @@ export function TemplatePanel() {
       {chatEntry === 'tab' ? (
         <AssistTabs active="library" />
       ) : (
-        <PaneHeader title="模板库" count={templates.length + characters.length} testId="template-header">
+        <PaneHeader title={tr('editor.templatePanel.templateLibrary')} count={templates.length + characters.length} testId="template-header">
           <AssistCollapse />
         </PaneHeader>
       )}
@@ -221,12 +227,12 @@ export function TemplatePanel() {
           <div key="sections" className="page-in flex flex-col gap-2 pt-2" data-testid="template-library">
             <TopFolders q={query} />
             {!templates.length ? (
-              <p className="px-1 text-[12px] leading-relaxed text-ink-2">暂无区块模板。选中区块后点击「保存为区块模板」。</p>
+              <p className="px-1 text-[12px] leading-relaxed text-ink-2">{tr('editor.templatePanel.noBlockTemplatesSelectABlockAnd')}</p>
             ) : !visible.length ? (
-              <p className="px-1 text-[12px] text-ink-2">未找到匹配「{query}」的模板</p>
+              <p className="px-1 text-[12px] text-ink-2">{tr('editor.templatePanel.noMatchesFor')}{query}{tr('editor.templatePanel.inTemplates')}</p>
             ) : (
               <>
-                <Group id="tpl-fav" title="收藏" count={favorites.count} star forceOpen={!!query} hidden={!!query && !favorites.count}>
+                <Group id="tpl-fav" title={tr('editor.templatePanel.favorites')} count={favorites.count} star forceOpen={!!query} hidden={!!query && !favorites.count}>
                   {favorites.count ? (
                     <>
                       {favorites.folders.map((f) => (
@@ -237,11 +243,11 @@ export function TemplatePanel() {
                       ))}
                     </>
                   ) : (
-                    <p className="py-1 pl-6 text-[11px] leading-relaxed text-ink-2">点击模板或目录旁的 ☆ 收藏</p>
+                    <p className="py-1 pl-6 text-[11px] leading-relaxed text-ink-2">{tr('editor.templatePanel.clickBesideATemplateOrFolderTo')}</p>
                   )}
                 </Group>
                 <div className="mx-1 border-t border-line" />
-                <Group id="tpl-tree" title="全部目录" count={visible.length} forceOpen={!!query}>
+                <Group id="tpl-tree" title={tr('editor.templatePanel.allFolders')} count={visible.length} forceOpen={!!query}>
                   <FolderChildren node={tree} depth={0} scope={TREE} onInsert={insert} forceOpen={!!query} />
                 </Group>
               </>
@@ -265,7 +271,8 @@ export const nameHit = (name: string, q: string) =>
 const RANDOM_KEY = '@random'
 
 function TopFolders({ q }: { q: string }) {
-  const rows = q && !nameHit('随机', q) ? RANDOM_ROWS.filter((r) => nameHit(r.name, q)) : RANDOM_ROWS
+  useTranslation()
+  const rows = q && !nameHit(tr('parameters.random'), q) ? RANDOM_ROWS.filter((r) => nameHit(r.name, q)) : RANDOM_ROWS
   const artists = useArtistGroups(q)
   if (!rows.length && !artists) return null
   return (
@@ -280,10 +287,11 @@ function TopFolders({ q }: { q: string }) {
 }
 
 function RandomFolder({ rows, forceOpen }: { rows: typeof RANDOM_ROWS; forceOpen: boolean }) {
+  useTranslation()
   const open = usePrefs((s) => forceOpen || !!s.openFolders[RANDOM_KEY])
   return (
     <div className="flex flex-col" data-testid="random-rows">
-      <LibFolderRow name="随机" count={rows.length} open={open} onToggle={() => usePrefs.getState().toggleFolder(RANDOM_KEY)} depth={0} testId="lib-folder" folder="random" />
+      <LibFolderRow name={tr('parameters.random')} count={rows.length} open={open} onToggle={() => usePrefs.getState().toggleFolder(RANDOM_KEY)} depth={0} testId="lib-folder" folder="random" />
       {open && rows.map((r) => <RandomRow key={r.kind} row={r} depth={1} />)}
     </div>
   )
@@ -308,10 +316,11 @@ export function LibFolderRow({
   testId: string
   folder: string
 }) {
+  useTranslation()
   return (
     <button
       type="button"
-      className="flex h-7 w-full shrink-0 items-center gap-1.5 rounded-md pr-1 text-left hover:bg-surface-2"
+      className="flex h-7 w-full shrink-0 items-center gap-1.5 rounded-md pr-1 text-left transition-[background-color] duration-(--dur-fast) ease-(--ease-out) motion-reduce:transition-none hover:bg-surface-2"
       style={{ paddingLeft: 4 + depth * INDENT }}
       onClick={onToggle}
       aria-expanded={open}
@@ -332,7 +341,7 @@ export function LibFolderRow({
 function useInsertRandom() {
   const store = useContext(DocStoreContext)
   return (kind: PoolKind) => {
-    if (!store) return void toast.error('请先新建或打开文档')
+    if (!store) return void toast.error(tr('rail.openDocumentFirst'))
     const focusId = useUi.getState().focusSectionId
     const at = kind !== 'char' && focusId && findSection(store.getState().doc, focusId) ? { near: focusId, side: 'after' as const } : null
     void insertRandom(store, kind, at, { toast: true })
@@ -340,6 +349,7 @@ function useInsertRandom() {
 }
 
 function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: number }) {
+  useTranslation()
   const id = RANDOM_DRAG_PREFIX + row.kind
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id })
   const open = useTemplateQuery((s) => s.open === id)
@@ -347,7 +357,7 @@ function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: n
   const insert = useInsertRandom()
   const hasDoc = !!useContext(DocStoreContext)
   const label = useInsertLabel()
-  const action = row.kind === 'char' ? '添加为新角色' : label
+  const action = row.kind === 'char' ? tr('editor.templatePanel.addAsNewCharacter') : label
   return (
     <div className={cn('flex shrink-0 flex-col rounded-md transition-colors duration-(--dur)', open && 'bg-surface-2')} data-testid="random-item" data-open={open ? '' : undefined}>
       <ContextMenu>
@@ -356,7 +366,7 @@ function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: n
             ref={setNodeRef}
             {...attributes}
             {...listeners}
-            className="group flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md pr-1 transition-opacity duration-(--dur) hover:bg-surface-2 data-[dragging]:opacity-40 data-[state=open]:bg-surface-2 [[data-nodoc]_&]:cursor-pointer [[data-nodoc]_&]:opacity-50"
+            className="group flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md pr-1 transition-[background-color,opacity] duration-[var(--dur-fast),var(--dur)] ease-(--ease-out) motion-reduce:transition-none hover:bg-surface-2 data-[dragging]:opacity-40 data-[state=open]:bg-surface-2 [[data-nodoc]_&]:cursor-pointer [[data-nodoc]_&]:opacity-50"
             style={{ paddingLeft: 2 + depth * INDENT }}
             data-dragging={isDragging ? '' : undefined}
             onClick={() => setOpen(open ? null : id)}
@@ -379,7 +389,7 @@ function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: n
         </ContextMenuTrigger>
         <ContextMenuContent className="w-44">
           <ContextMenuItem onSelect={() => insert(row.kind)} data-testid="random-menu-insert">
-            {row.kind === 'char' ? '添加为新角色' : '插入到当前区块后面'}
+            <span className="truncate">{action}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -395,7 +405,7 @@ function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: n
           >
             <div className="flex flex-col gap-2 pt-0.5 pr-1 pb-1.5" style={{ paddingLeft: 2 + depth * INDENT + 26 }} data-testid="random-details">
               <p className="text-[12px] leading-[1.55] text-ink-2">{row.desc}</p>
-              <Tip label={hasDoc ? action : '请先新建或打开文档'}>
+              <Tip label={hasDoc ? action : tr('rail.openDocumentFirst')}>
                 <span className="flex">
                   <Button variant="outline" size="sm" className="h-7 w-full bg-work" disabled={!hasDoc} onClick={() => insert(row.kind)} data-lib-insert="" data-testid="random-insert">
                     <Icon icon={Add01Icon} size={14} />
@@ -412,6 +422,7 @@ function RandomRow({ row, depth }: { row: (typeof RANDOM_ROWS)[number]; depth: n
 }
 
 export function RandomGhost({ kind }: { kind: PoolKind }) {
+  useTranslation()
   const row = RANDOM_ROWS.find((r) => r.kind === kind)!
   return (
     <div className="section w-72" style={{ '--sh': 275 } as React.CSSProperties} data-overlay="">
@@ -425,13 +436,14 @@ export function RandomGhost({ kind }: { kind: PoolKind }) {
 }
 
 function LibraryTabs({ tab, sections, characters }: { tab: LibraryTab; sections: number; characters: number }) {
+  useTranslation()
   return (
     <Tabs value={tab} onValueChange={(v) => usePrefs.getState().set({ libraryTab: v as LibraryTab })} className="mt-2" data-testid="library-tabs">
       <TabsList className="w-full rounded-md p-0.5 group-data-horizontal/tabs:h-6">
         {(
           [
-            ['sections', '区块', sections],
-            ['characters', '角色', characters],
+            ['sections', tr('editor.templatePanel.block'), sections],
+            ['characters', tr('settings.characters'), characters],
           ] as const
         ).map(([k, label, n]) => (
           <TabsTrigger key={k} value={k} className="rounded-[4px] text-[12px]" data-testid={`library-tab-${k}`}>
@@ -445,6 +457,7 @@ function LibraryTabs({ tab, sections, characters }: { tab: LibraryTab; sections:
 }
 
 function SearchBox({ value, onChange, inputRef, children }: { value: string; onChange: (v: string) => void; inputRef: RefObject<HTMLInputElement | null>; children?: ReactNode }) {
+  useTranslation()
   return (
     <div className="sticky top-0 z-10 -mx-3 bg-shell px-3 pb-1">
       <div className="flex h-7 items-center gap-2 rounded-md border border-input bg-input/20 pr-2 pl-2.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30 dark:bg-input/30">
@@ -452,14 +465,15 @@ function SearchBox({ value, onChange, inputRef, children }: { value: string; onC
         <input
           ref={inputRef}
           className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-1 outline-none placeholder:text-ink-3"
-          placeholder="搜索区块、角色"
+          placeholder={tr('editor.templatePanel.searchBlocksAndCharacters')}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && (onChange(''), e.currentTarget.blur())}
+          data-template-filter=""
           data-testid="template-filter"
         />
         {value ? (
-          <button type="button" className="grid size-4 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => onChange('')} aria-label="清空搜索">
+          <button type="button" className="grid size-4 place-items-center rounded-sm text-ink-2 hover:text-ink-1" onClick={() => onChange('')} aria-label={tr('editor.templatePanel.clearSearch')}>
             <Icon icon={Cancel01Icon} size={14} />
           </button>
         ) : (
@@ -472,6 +486,7 @@ function SearchBox({ value, onChange, inputRef, children }: { value: string; onC
 }
 
 export function Group({ id, title, count, star, forceOpen, hidden, children }: { id: string; title: string; count: number; star?: boolean; forceOpen?: boolean; hidden?: boolean; children: React.ReactNode }) {
+  useTranslation()
   const collapsed = usePrefs((s) => !!s.collapsed[id])
   const toggle = usePrefs((s) => s.togglePanel)
   if (hidden) return null
@@ -500,6 +515,7 @@ interface FolderProps {
 }
 
 function FolderChildren({ node, depth, scope, onInsert, forceOpen }: FolderProps) {
+  useTranslation()
   return (
     <>
       {node.folders.map((f) => (
@@ -513,6 +529,7 @@ function FolderChildren({ node, depth, scope, onInsert, forceOpen }: FolderProps
 }
 
 function Folder({ favRoot, ...props }: FolderProps & { favRoot?: boolean }) {
+  useTranslation()
   const { node, depth, scope, forceOpen } = props
   const key = openKey(scope, node.path)
   const stored = usePrefs((s) => !!s.openFolders[key])
@@ -523,14 +540,14 @@ function Folder({ favRoot, ...props }: FolderProps & { favRoot?: boolean }) {
   const parent = favRoot && node.path.includes('/') ? node.path.slice(0, node.path.lastIndexOf('/')) : ''
   const star = () => {
     toggleFav(favFolder(node.path))
-    toast(fav ? `已取消收藏目录「${node.name}」` : `已收藏目录「${node.name}」`)
+    toast(fav ? tr('editor.templatePanel.removedFolderFromFavorites', { v0: node.name }) : tr('editor.templatePanel.addedFolderToFavorites', { v0: node.name }))
   }
   return (
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className="group flex h-7 shrink-0 items-center rounded-md pr-1 hover:bg-surface-2 data-[state=open]:bg-surface-2"
+            className="group flex h-7 shrink-0 items-center rounded-md pr-1 transition-[background-color] duration-(--dur-fast) ease-(--ease-out) motion-reduce:transition-none hover:bg-surface-2 data-[state=open]:bg-surface-2"
             style={{ paddingLeft: 4 + depth * INDENT }}
             data-testid="folder-row"
             data-path={node.path}
@@ -558,11 +575,11 @@ function Folder({ favRoot, ...props }: FolderProps & { favRoot?: boolean }) {
         <ContextMenuContent className="w-44">
           <ContextMenuItem onSelect={() => toggle(key)}>
             <Icon size={14} icon={open ? ArrowRight01Icon : ArrowDown01Icon} />
-            {open ? '收起' : '展开'}
+            {open ? tr('editor.templatePanel.collapse') : tr('editor.templatePanel.expand')}
           </ContextMenuItem>
           <ContextMenuItem onSelect={star} data-testid="folder-menu-fav">
             <Icon size={14} icon={StarIcon} />
-            {fav ? '取消收藏目录' : '收藏目录'}
+            {fav ? tr('editor.templatePanel.removeFolderFromFavorites') : tr('editor.templatePanel.addFolderToFavorites')}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -572,19 +589,20 @@ function Folder({ favRoot, ...props }: FolderProps & { favRoot?: boolean }) {
 }
 
 export function StarButton({ on, label, onToggle, testId }: { on: boolean; label: string; onToggle: () => void; testId: string }) {
+  useTranslation()
   return (
     <button
       type="button"
       className={cn(
         'grid size-5 shrink-0 place-items-center rounded-sm hover:bg-surface-3',
-        on ? 'fav-on' : 'text-ink-3/50 group-hover:text-ink-3 hover:!text-(--fav)',
+        on ? 'fav-on' : 'text-ink-3 group-hover:text-ink-2 hover:!text-(--fav)',
       )}
       {...noDrag}
       onClick={(e) => {
         e.stopPropagation()
         onToggle()
       }}
-      aria-label={on ? `取消收藏 ${label}` : `收藏 ${label}`}
+      aria-label={on ? tr('editor.templatePanel.removeFromFavorites', { v0: label }) : tr('editor.templatePanel.addToFavorites', { v0: label })}
       aria-pressed={on}
       data-testid={testId}
     >
@@ -611,20 +629,21 @@ interface TemplateRowProps {
 export function useRemoveTemplate() {
   return async (t: SectionTemplate) => {
     const ok = await confirmDelete({
-      title: `删除区块模板「${t.name}」？`,
-      body: '文档中已插入的区块不受影响。',
-      action: '删除模板',
+      title: tr('editor.templatePanel.deleteBlockTemplate', { v0: t.name }),
+      body: tr('editor.templatePanel.blocksAlreadyInsertedIntoDocumentsAreUnaffected'),
+      action: tr('editor.templatePanel.deleteTemplate'),
     })
     if (!ok) return
     const lib = useLibrary.getState()
     const index = lib.sectionTemplates.findIndex((x) => x.id === t.id)
     const favIndex = lib.favorites.indexOf(favTemplate(t.id))
     lib.removeSectionTemplate(t.id)
-    toast(`已删除区块模板「${t.name}」`, { action: { label: '撤销', onClick: () => useLibrary.getState().restoreSectionTemplate(t, index, favIndex) } })
+    toast(tr('editor.templatePanel.deletedBlockTemplate', { v0: t.name }), { action: { label: tr('common.undo'), onClick: () => useLibrary.getState().restoreSectionTemplate(t, index, favIndex) } })
   }
 }
 
 export function TemplateRow({ t, depth, dragId, onInsert, inFavorites, note }: TemplateRowProps) {
+  useTranslation()
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: dragId })
   const fav = useLibrary((s) => s.favorites.includes(favTemplate(t.id)))
   const toggleFav = useLibrary((s) => s.toggleFavorite)
@@ -633,7 +652,7 @@ export function TemplateRow({ t, depth, dragId, onInsert, inFavorites, note }: T
   const remove = useRemoveTemplate()
   const toggle = () => {
     toggleFav(favTemplate(t.id))
-    toast(fav ? `已取消收藏「${t.name}」` : `已收藏「${t.name}」`)
+    toast(fav ? tr('editor.templatePanel.removedFromFavorites', { v0: t.name }) : tr('editor.templatePanel.addedToFavorites', { v0: t.name }))
   }
   return (
     <div className={cn('flex shrink-0 flex-col rounded-md transition-colors duration-(--dur)', open && 'bg-surface-2')} data-testid="template-item" data-open={open ? '' : undefined}>
@@ -643,7 +662,7 @@ export function TemplateRow({ t, depth, dragId, onInsert, inFavorites, note }: T
             ref={setNodeRef}
             {...attributes}
             {...listeners}
-            className="group flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md pr-1 transition-opacity duration-(--dur) hover:bg-surface-2 data-[dragging]:opacity-40 data-[state=open]:bg-surface-2 [[data-nodoc]_&]:cursor-pointer [[data-nodoc]_&]:opacity-50"
+            className="group flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md pr-1 transition-[background-color,opacity] duration-[var(--dur-fast),var(--dur)] ease-(--ease-out) motion-reduce:transition-none hover:bg-surface-2 data-[dragging]:opacity-40 data-[state=open]:bg-surface-2 [[data-nodoc]_&]:cursor-pointer [[data-nodoc]_&]:opacity-50"
             style={{ paddingLeft: 2 + depth * INDENT }}
             data-dragging={isDragging ? '' : undefined}
             onClick={() => setOpen(open ? null : dragId)}
@@ -661,27 +680,30 @@ export function TemplateRow({ t, depth, dragId, onInsert, inFavorites, note }: T
             <span className={cn('min-w-0 flex-1 truncate text-[12px] text-ink-2 transition-opacity duration-(--dur)', open && 'opacity-0')} aria-hidden={open}>
               {note ?? (inFavorites && t.folder ? t.folder : <Preview t={t} />)}
             </span>
-            {open && <TemplateMore t={t} onRemove={remove} />}
+            <AnimatePresence initial={false}>
+              {open && <PresenceDiv className="flex shrink-0"><TemplateMore t={t} onRemove={remove} /></PresenceDiv>}
+            </AnimatePresence>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-44">
           <ContextMenuItem onSelect={() => onInsert(t)}>
             <Icon size={14} icon={Add01Icon} />
-            插入到当前区块后面
+            <MenuInsertLabel />
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => openTemplateEdit(t.id)} data-testid="template-menu-edit">
             <Icon size={14} icon={PencilEdit02Icon} />
-            编辑
-          </ContextMenuItem>
+            {tr('editor.templatePanel.edit')}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => void exportTemplateCard('section', t.id)} data-testid="template-menu-export">
+            <Icon size={14} icon={Download04Icon} />
+            {tr('editor.templatePanel.exportAsImage')}</ContextMenuItem>
           <ContextMenuItem onSelect={toggle} data-testid="template-menu-fav">
             <Icon size={14} icon={StarIcon} />
-            {fav ? '取消收藏' : '收藏'}
+            {fav ? tr('editor.templatePanel.removeFromFavorites2') : tr('editor.templatePanel.favorites')}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem variant="destructive" onSelect={() => void remove(t)} data-testid="template-menu-delete">
             <Icon size={14} icon={Delete02Icon} />
-            删除模板
-          </ContextMenuItem>
+            {tr('editor.templatePanel.deleteTemplate')}</ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
       <AnimatePresence initial={false}>
@@ -702,15 +724,21 @@ export function TemplateRow({ t, depth, dragId, onInsert, inFavorites, note }: T
   )
 }
 
+function MenuInsertLabel() {
+  const label = useInsertLabel()
+  return <span className="truncate">{label}</span>
+}
+
 function useInsertLabel(): string {
   const focus = useUi((s) => s.focusSectionId)
   return useMaybeDoc((s: DocState) => {
     const f = focus ? findSection(s.doc, focus) : null
-    return f ? `插入到「${f.section.name}」后面` : '插入到正面末尾'
-  }, '插入')
+    return f ? tr('editor.templatePanel.insertAfter', { v0: f.section.name }) : tr('editor.templatePanel.insertAtTheEndOfThePositive')
+  }, tr('editor.templatePanel.insert'))
 }
 
 function TemplateDetails({ t, indent, onInsert }: { t: SectionTemplate; indent: number; onInsert: (t: SectionTemplate) => void }) {
+  useTranslation()
   const hasDoc = !!useContext(DocStoreContext)
   const label = useInsertLabel()
   return (
@@ -724,9 +752,8 @@ function TemplateDetails({ t, indent, onInsert }: { t: SectionTemplate; indent: 
       <TemplateChips t={t} />
       <span className="truncate text-[11px] text-ink-2">
         {t.folder && `${t.folder} · `}
-        {t.chips.length} 个 tag
-      </span>
-      <Tip label={hasDoc ? label : '请先新建或打开文档'}>
+        {t.chips.length}{tr('editor.templatePanel.tags')}</span>
+      <Tip label={hasDoc ? label : tr('rail.openDocumentFirst')}>
         <span className="flex">
           <Button variant="outline" size="sm" className="h-7 w-full bg-work" disabled={!hasDoc} onClick={() => onInsert(t)} data-lib-insert="" data-testid="template-insert">
             <Icon icon={Add01Icon} size={14} />
@@ -739,14 +766,15 @@ function TemplateDetails({ t, indent, onInsert }: { t: SectionTemplate; indent: 
 }
 
 function TemplateMore({ t, onRemove }: { t: SectionTemplate; onRemove: (t: SectionTemplate) => Promise<void> }) {
+  useTranslation()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
           size="icon-sm"
-          className="tpl-more shrink-0 text-ink-2"
-          aria-label={`更多操作 ${t.name}`}
+          className="shrink-0 text-ink-2"
+          aria-label={tr('editor.templatePanel.moreActionsFor', { v0: t.name })}
           {...noDrag}
           onClick={(e) => e.stopPropagation()}
           data-testid="template-more"
@@ -757,13 +785,14 @@ function TemplateMore({ t, onRemove }: { t: SectionTemplate; onRemove: (t: Secti
       <DropdownMenuContent align="end" className="w-36" onClick={(e) => e.stopPropagation()}>
         <DropdownMenuItem onSelect={() => openTemplateEdit(t.id)} data-testid="template-more-edit">
           <Icon size={14} icon={PencilEdit02Icon} />
-          编辑
-        </DropdownMenuItem>
+          {tr('editor.templatePanel.edit')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void exportTemplateCard('section', t.id)} data-testid="template-more-export">
+          <Icon size={14} icon={Download04Icon} />
+          {tr('editor.templatePanel.exportAsImage')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => void onRemove(t)} data-testid="template-delete">
           <Icon size={14} icon={Delete02Icon} />
-          删除模板
-        </DropdownMenuItem>
+          {tr('editor.templatePanel.deleteTemplate')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -792,19 +821,20 @@ export function TemplatePalette({
   onPick: (t: SectionTemplate) => void
   onPickCharacter: (t: CharacterTemplate) => void
 }) {
+  useTranslation()
   const templates = useLibrary((s) => s.sectionTemplates)
   const characters = useLibrary((s) => s.characterTemplates)
   const [highlighted, setHighlighted] = useState('')
   const shown = usePreviewTarget(open, highlighted)
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="搜索模板" description="↵ 插入区块 / 添加角色">
+    <CommandDialog open={open} onOpenChange={onOpenChange} title={tr('editor.templatePanel.searchTemplates')} description={tr('editor.templatePanel.insertBlockAddCharacter')}>
       <Command value={highlighted} onValueChange={setHighlighted}>
-        <CommandInput placeholder="搜索区块、角色：名字、目录、作品或其中的 tag" data-testid="template-palette-input" />
+        <CommandInput placeholder={tr('editor.templatePanel.searchBlocksAndCharactersByNameFolder')} data-testid="template-palette-input" />
         <CommandList>
           <CommandEmpty>
             <PaletteEmpty />
           </CommandEmpty>
-          <CommandGroup heading="区块模板">
+          <CommandGroup heading={tr('editor.templatePanel.blockTemplate')}>
             {templates.map((t) => (
               <HoverCard key={t.id} open={shown === t.id}>
                 <HoverCardTrigger asChild>
@@ -843,7 +873,7 @@ export function TemplatePalette({
             ))}
           </CommandGroup>
           {characters.length > 0 && (
-            <CommandGroup heading="角色模板">
+            <CommandGroup heading={tr('editor.templatePanel.characterTemplate')}>
               {characters.map((t) => (
                 <HoverCard key={t.id} open={shown === `c:${t.id}`}>
                   <HoverCardTrigger asChild>
@@ -889,6 +919,7 @@ export function TemplatePalette({
 }
 
 export function TemplateGhost({ t }: { t: SectionTemplate }) {
+  useTranslation()
   return (
     <div className="section w-72" style={{ '--sh': 275 } as React.CSSProperties} data-overlay="">
       <div className="section-head">
@@ -906,6 +937,7 @@ export function TemplateGhost({ t }: { t: SectionTemplate }) {
 }
 
 function PaletteEmpty() {
+  useTranslation()
   const q = useCommandState((s) => s.search).trim()
-  return <>未找到匹配「{q}」的模板</>
+  return <>{tr('editor.templatePanel.noMatchesFor')}{q}{tr('editor.templatePanel.inTemplates')}</>
 }

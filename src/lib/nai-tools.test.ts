@@ -22,7 +22,7 @@ import {
   variationsPrice,
   variationsPriceParts,
 } from './nai-tools'
-import { readZip } from './zip'
+import { crc32, readZip } from './zip'
 
 const settings = (p: Partial<DocSettings> = {}, gen: Partial<DocSettings['gen']> = {}): DocSettings => {
   const d = defaultSettings()
@@ -138,10 +138,12 @@ async function makeZip(files: { name: string; data: Uint8Array; deflate?: boolea
   for (const f of files) {
     const body = f.deflate ? new Uint8Array(await new Response(new Blob([f.data as BlobPart]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()) : f.data
     const name = enc.encode(f.name)
+    const crc = crc32(f.data)
     const local = new Uint8Array(30 + name.length)
     const lv = new DataView(local.buffer)
     lv.setUint32(0, 0x04034b50, true)
     lv.setUint16(8, f.deflate ? 8 : 0, true)
+    lv.setUint32(14, crc, true)
     lv.setUint32(18, body.length, true)
     lv.setUint32(22, f.data.length, true)
     lv.setUint16(26, name.length, true)
@@ -150,6 +152,7 @@ async function makeZip(files: { name: string; data: Uint8Array; deflate?: boolea
     const cv = new DataView(cd.buffer)
     cv.setUint32(0, 0x02014b50, true)
     cv.setUint16(10, f.deflate ? 8 : 0, true)
+    cv.setUint32(16, crc, true)
     cv.setUint32(20, body.length, true)
     cv.setUint32(24, f.data.length, true)
     cv.setUint16(28, name.length, true)
@@ -177,7 +180,65 @@ async function makeZip(files: { name: string; data: Uint8Array; deflate?: boolea
   return out
 }
 
+// Python zipfile on a non-seekable stream puts local sizes and CRCs in data descriptors.
+const descriptorZip = 'UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAALAAAAaW1hZ2VfMC5wbmeJUE5HIHN0b3JlZIlQTkcgc3RvcmVkiVBORyBzdG9yZWRQSwcIcZAE3SEAAAAhAAAAUEsDBBQACAAIAAAAIQAAAAAAAAAAAAAAAAALAAAAaW1hZ2VfMS5wbmdLSU3LSSxJTVHISM3JyVdIGeXi5gIAUEsHCB+n0VwWAAAALAEAAFBLAQIUABQACAAAAAAAIQBxkATdIQAAACEAAAALAAAAAAAAAAAAAACAAQAAAABpbWFnZV8wLnBuZ1BLAQIUABQACAAIAAAAIQAfp9FcFgAAACwBAAALAAAAAAAAAAAAAACAAVoAAABpbWFnZV8xLnBuZ1BLBQYAAAAAAgACAHIAAACpAAAAAAA='
+
 describe('readZip', () => {
+  const fixture = () => Uint8Array.from(atob(descriptorZip), (c) => c.charCodeAt(0))
+  const view = (z: Uint8Array) => new DataView(z.buffer, z.byteOffset, z.byteLength)
+  const latin1 = (b: Uint8Array) => String.fromCharCode(...b)
+
+  it('reads stored and deflated entries with data descriptors', async () => {
+    const entries = await readZip(fixture())
+    expect(entries.map((entry) => [entry.name, latin1(entry.data)])).toEqual([
+      ['image_0.png', 'PNG stored'.repeat(3)],
+      ['image_1.png', 'deflated hello '.repeat(20)],
+    ])
+  })
+
+  it('rejects a changed byte in stored data', async () => {
+    const zip = fixture()
+    const v = view(zip)
+    zip[30 + v.getUint16(26, true) + v.getUint16(28, true)] ^= 1
+    await expect(readZip(zip)).rejects.toThrow('bad zip entry CRC')
+  })
+
+  it('non-strict mode reads entries with a bad CRC or size but keeps structural checks', async () => {
+    const zip = fixture()
+    const v = view(zip)
+    const cd = v.getUint32(zip.length - 6, true)
+    v.setUint32(cd + 16, 0, true)
+    await expect(readZip(zip)).rejects.toThrow('bad zip entry CRC')
+    const entries = await readZip(zip, { strict: false })
+    expect(entries).toEqual(await readZip(fixture()))
+    v.setUint32(cd + 24, 0, true)
+    await expect(readZip(zip)).rejects.toThrow('bad zip entry size')
+    await expect(readZip(zip, { strict: false })).resolves.toHaveLength(2)
+    v.setUint16(cd + 10, 12, true)
+    await expect(readZip(zip, { strict: false })).rejects.toThrow('unsupported zip entry')
+  })
+
+  type Corrupt = (z: DataView, cd: number, len: number) => void
+  it.each([
+    ['unsupported method', (z, cd) => z.setUint16(cd + 10, 12, true), 'unsupported zip entry'],
+    ['encrypted entry', (z, cd) => z.setUint16(cd + 8, 9, true), 'unsupported zip entry'],
+    ['incomplete directory header', (z, _, len) => z.setUint32(len - 6, len - 23, true), 'bad zip directory'],
+    ['incomplete directory name', (z, cd) => z.setUint16(cd + 28, 0xffff, true), 'bad zip directory'],
+    ['incomplete local header', (z, cd, len) => z.setUint32(cd + 42, len - 29, true), 'bad zip local header'],
+    ['invalid local signature', (z) => z.setUint32(0, 0, true), 'bad zip local header'],
+    ['data past end', (z, cd, len) => z.setUint32(cd + 20, len, true), 'bad zip data range'],
+    ['ZIP64 compressed size', (z, cd) => z.setUint32(cd + 20, 0xffffffff, true), 'unsupported ZIP64'],
+    ['ZIP64 uncompressed size', (z, cd) => z.setUint32(cd + 24, 0xffffffff, true), 'unsupported ZIP64'],
+    ['ZIP64 local offset', (z, cd) => z.setUint32(cd + 42, 0xffffffff, true), 'unsupported ZIP64'],
+    ['incorrect stored size', (z, cd) => z.setUint32(cd + 24, 0, true), 'bad zip entry size'],
+    ['incorrect deflated size', (z, cd) => z.setUint32(cd + 46 + z.getUint16(cd + 28, true) + 24, 0, true), 'bad zip entry size'],
+  ] satisfies [string, Corrupt, string][])('rejects %s', async (_, corrupt, message) => {
+    const zip = fixture()
+    const v = view(zip)
+    corrupt(v, v.getUint32(zip.length - 6, true), zip.length)
+    await expect(readZip(zip)).rejects.toThrow(message)
+  })
+
   it('存储和 deflate 都读得出', async () => {
     const a = new Uint8Array([1, 2, 3, 4])
     const b = new TextEncoder().encode('hello hello hello hello')

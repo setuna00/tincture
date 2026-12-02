@@ -2,8 +2,13 @@
 import type { Chip, Gender, GenderExtra, Section } from '@/types'
 import { GENDER_TAG } from '@/types'
 import { parsePrompt } from './nai'
+import { currentLang, t } from '@/i18n'
 
-export const GENDER_LABEL: Record<Gender, string> = { female: '女', male: '男', other: '其他' }
+export const GENDER_LABEL: Record<Gender, string> = {
+  get female() { return t('settings.female') },
+  get male() { return t('settings.male') },
+  get other() { return t('settings.otherGender') },
+}
 export const GENDERS: Gender[] = ['female', 'male', 'other']
 
 export interface GenderValue {
@@ -39,7 +44,11 @@ export function genderTags(v: GenderValue): string[] {
   return [...(base ? [base] : []), ...(v.genderExtra?.tags ?? [])]
 }
 
-export const genderLabel = (v: GenderValue) => v.genderExtra?.name || GENDER_LABEL[v.gender]
+export function genderExtraLabel(extra: GenderExtra): string {
+  const preset = GENDER_PRESETS.find((p) => p.name === extra.name && sameTags(p.tags, extra.tags))
+  return currentLang() === 'en' && preset ? preset.tags.join(', ') : extra.name
+}
+export const genderLabel = (v: GenderValue) => v.genderExtra ? genderExtraLabel(v.genderExtra) : GENDER_LABEL[v.gender]
 
 const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((t, i) => t === b[i])
 export const sameGenderExtra = (a?: GenderExtra, b?: GenderExtra) => (!a || !b ? !a === !b : a.name === b.name && sameTags(a.tags, b.tags))

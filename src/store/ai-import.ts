@@ -1,4 +1,5 @@
 // Keep state exports outside component modules so React Fast Refresh does not reload the entire page.
+import { t as tr } from '@/i18n'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { aiFileName, aiPromptFile, aiPromptText, findAiJson, planReply, type AiOptions, type AiPlan } from '@/lib/ai-doc'
@@ -6,26 +7,29 @@ import type { Doc } from '@/types'
 import { usePrefs } from './prefs'
 import { getDocStore, useTabs } from './tabs'
 
-interface AiImportState {
-  open: boolean
-  plan: AiPlan | null
+export type AgentReview = { applied: string[]; rejected?: string[] } | 'cancelled' | 'replaced' | 'timeout'
+type OnApplied = (picked: number, total: number, after: Doc, rejected: string[]) => void
+
+export type AiPreview = {
+  plan: AiPlan
   source: string
   request: string
   tabId: string
+} & ({ agent: (r: AgentReview) => void; onApplied: null } | { agent: null; onApplied: OnApplied | null })
+
+interface AiImportState {
+  open: boolean
+  preview: AiPreview | null
   error: string | null
-  agent: ((r: AgentReview) => void) | null
-  onApplied: ((picked: number, total: number, after: Doc) => void) | null
 }
 
-export type AgentReview = { applied: string[] } | 'cancelled' | 'replaced'
-
-export const useAiImport = create<AiImportState>(() => ({ open: false, plan: null, source: '', request: '', tabId: '', error: null, agent: null, onApplied: null }))
+export const useAiImport = create<AiImportState>(() => ({ open: false, preview: null, error: null }))
 
 export function settleAgent(r: AgentReview) {
-  const agent = useAiImport.getState().agent
-  if (!agent) return
-  useAiImport.setState({ agent: null })
-  agent(r)
+  const { preview } = useAiImport.getState()
+  if (!preview?.agent) return
+  useAiImport.setState({ preview: { ...preview, agent: null } })
+  preview.agent(r)
 }
 
 export const closeAiImport = () => {
@@ -33,44 +37,56 @@ export const closeAiImport = () => {
   useAiImport.setState({ open: false })
 }
 
-export const AGENT_SOURCE = 'AI 代理'
+export const AGENT_SOURCE = 'agent'
 
-export function reviewAgentPlan(tabId: string, plan: AiPlan, request: string): Promise<AgentReview> {
+function openImport(preview: AiPreview | null, error: string | null = null) {
   settleAgent('replaced')
-  return new Promise((resolve) => useAiImport.setState({ open: true, plan, source: AGENT_SOURCE, request, tabId, error: null, agent: resolve, onApplied: null }))
+  useAiImport.setState({ open: true, preview, error }, true)
 }
 
-export const openAiPaste = (error: string | null = null) => {
-  settleAgent('replaced')
-  useAiImport.setState({ open: true, plan: null, source: '', request: '', error, onApplied: null })
+/** Closes the preview after `ms` if the user has not answered, so it cannot apply after the agent stopped waiting. */
+export function reviewAgentPlan(tabId: string, plan: AiPlan, request: string, ms: number): Promise<AgentReview> {
+  return new Promise((resolve) => {
+    const agent = (r: AgentReview) => {
+      clearTimeout(timer)
+      resolve(r)
+    }
+    const timer = setTimeout(() => {
+      if (useAiImport.getState().preview?.agent !== agent) return
+      settleAgent('timeout')
+      useAiImport.setState({ open: false })
+    }, ms)
+    openImport({ plan, source: AGENT_SOURCE, request, tabId, agent, onApplied: null })
+  })
 }
+
+export const openAiPaste = (error: string | null = null) => openImport(null, error)
 
 export const aiOptions = (): AiOptions => ({ nsfw: usePrefs.getState().nsfw !== 'off' })
 
-export const NOT_AI_REPLY = '未找到 AI 的回答（需包含 "$schema": "pe-doc-ai/2" 的 JSON）'
+export const notAiReply = () => tr('ai.noAiResponseFoundRequiresJsonContaining')
 
-export function importAiText(text: string, source: string, request = '', onApplied: AiImportState['onApplied'] = null): boolean {
+export function importAiText(text: string, source: string, request = '', onApplied: OnApplied | null = null): boolean {
   const raw = findAiJson(text)
   if (!raw) return false
   const tabId = useTabs.getState().activeId
   const plan = planReply(getDocStore(tabId).getState().doc, raw, aiOptions())
   if (!plan.changes.length && !plan.skipped.length && !plan.comment) {
-    toast('AI 的回答与当前文档相同，无需修改')
+    toast(tr('ai.aiResponseMatchesTheCurrentDocumentNo'))
     closeAiImport()
     return true
   }
-  settleAgent('replaced')
-  useAiImport.setState({ open: true, plan, source, request, tabId, error: null, onApplied })
+  openImport({ plan, source, request, tabId, agent: null, onApplied })
   return true
 }
 
-export const previewAiPlan = (raw: string, request: string, onApplied: NonNullable<AiImportState['onApplied']>) => importAiText(raw, 'AI 的回答', request, onApplied)
+export const previewAiPlan = (raw: string, request: string, onApplied: OnApplied) => importAiText(raw, tr('ai.aiResponse'), request, onApplied)
 
 export async function importAiFile(file: File) {
   const text = await file.text()
   if (!importAiText(text, file.name)) {
-    if (useAiImport.getState().open) useAiImport.setState({ error: NOT_AI_REPLY })
-    else toast.error(`「${file.name}」不是 AI 的回答`, { description: '需包含 "$schema": "pe-doc-ai/2" 的 JSON；格式见问 AI 标题条 ⋯ 里的「复制」' })
+    if (useAiImport.getState().open) useAiImport.setState({ error: notAiReply() })
+    else toast.error(tr('ai.isNotAnAiResponse', { v0: file.name }))
   }
 }
 
@@ -79,10 +95,10 @@ export const isJsonFile = (f: File) => f.type === 'application/json' || /\.json$
 export async function copyAiPrompt(doc: Doc): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(aiPromptText(doc, aiOptions()))
-    toast.success('已复制给 AI 的内容', { description: '粘贴给 AI，并在末尾写明修改要求；将回答粘贴回此处（Ctrl+V）' })
+    toast.success(tr('ai.copiedContentForAi'), { description: tr('ai.pasteIntoAiAndAddARequest') })
     return true
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('common.clipboardDenied'))
     return false
   }
 }
@@ -102,11 +118,11 @@ export async function pasteAiReply() {
   } catch {
     return openAiPaste()
   }
-  if (!importAiText(text, '粘贴的回答')) openAiPaste(NOT_AI_REPLY)
+  if (!importAiText(text, tr('editor.naiImport.pastedResponse'))) openAiPaste(notAiReply())
 }
 
 export function importAiPicked(f: File | undefined) {
   if (!f) return
-  if (!isJsonFile(f)) return void toast.error(`「${f.name}」不是 .json 文件`)
+  if (!isJsonFile(f)) return void toast.error(tr('ai.isNotAJsonFile', { v0: f.name }))
   void importAiFile(f)
 }

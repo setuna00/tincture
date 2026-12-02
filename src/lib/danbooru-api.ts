@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { assetStore } from '@/store/storage'
 import { dedupePosts, fromTag, packPosts, pickSiteUrls, POST_FIELDS, relatedFromApi, toTag, type ApiPost, type PackedPost, type RatingMode, type Related } from './danbooru-core'
 
@@ -21,6 +22,7 @@ interface Job {
   refs: number
   started: boolean
   attempts: number
+  failFast: boolean
   notBefore: number
   abort?: () => void
   dropTimer?: ReturnType<typeof setTimeout>
@@ -37,7 +39,7 @@ export class RequestError extends Error {
   }
 }
 export const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError'
-const aborted = () => new DOMException('不要了', 'AbortError')
+const aborted = () => new DOMException(tr('artists.danbooruApi.aborted'), 'AbortError')
 
 /** Wall-clock adjustments can corrupt token refill and pause durations; use monotonic time. */
 export function createLimiter({
@@ -108,7 +110,7 @@ export function createLimiter({
       backoff = 0
       jobs.delete(job.url)
       job.resolve(body)
-    } else if (status === undefined || status === 429 || status >= 500) {
+    } else if (status === 429 || (!job.failFast && (status === undefined || status >= 500))) {
       job.attempts++
       if (status === 429) {
         backoff = backoff ? Math.min(backoff * 2, 60_000) : 2000
@@ -117,14 +119,14 @@ export function createLimiter({
       if (job.refs <= 0) drop(job)
       else if (job.attempts > 4) {
         jobs.delete(job.url)
-        job.reject(new RequestError(`Danbooru 请求失败（${status ?? (timedOut ? '超时' : '网络错误')}）：${job.url}`, status))
+        job.reject(new RequestError(tr('artists.danbooruApi.danbooruRequestFailed', { v0: status ?? (timedOut ? tr('artists.danbooruApi.timedOut') : tr('artists.danbooruApi.networkError')), v1: job.url }), status))
       } else {
         job.started = false
         queue.push(job)
       }
     } else {
       jobs.delete(job.url)
-      job.reject(new RequestError(`Danbooru 请求失败（${status}）：${job.url}`, status))
+      job.reject(new RequestError(tr('artists.danbooruApi.danbooruRequestFailed', { v0: status, v1: job.url }), status))
     }
     pump()
   }
@@ -147,7 +149,8 @@ export function createLimiter({
   }
 
   return {
-    request<T>(url: string, { priority = 1, signal }: { priority?: number; signal?: AbortSignal } = {}): Promise<T> {
+    /** failFast: report network and server errors at once; 429 still backs off and retries. */
+    request<T>(url: string, { priority = 1, signal, failFast = false }: { priority?: number; signal?: AbortSignal; failFast?: boolean } = {}): Promise<T> {
       if (signal?.aborted) return Promise.reject(aborted())
       let job = jobs.get(url)
       if (job) {
@@ -161,7 +164,7 @@ export function createLimiter({
         let resolve!: (v: unknown) => void
         let reject!: (e: unknown) => void
         const promise = new Promise((a, b) => ((resolve = a), (reject = b)))
-        job = { url, priority, seq: seq++, refs: 1, started: false, attempts: 0, notBefore: 0, promise, resolve, reject }
+        job = { url, priority, seq: seq++, refs: 1, started: false, attempts: 0, failFast, notBefore: 0, promise, resolve, reject }
         jobs.set(url, job)
         queue.push(job)
         pump()
@@ -177,6 +180,11 @@ export function createLimiter({
 export const limiter = createLimiter()
 
 const DAY = 86_400_000
+const CACHE_DAYS = new Map([
+  ['posts:', 30], ['urls:', 90], ['related:', 90],
+  ['nsfw:', 90], ['topic:', 30], ['alias:', 30],
+])
+const cacheDays = (key: string) => CACHE_DAYS.get(key.slice(0, key.indexOf(':') + 1)) ?? 90
 const mem = new Map<string, unknown>()
 export async function cached<T>(key: string, days: number, load: () => Promise<T>): Promise<T> {
   if (mem.has(key)) return mem.get(key) as T
@@ -203,6 +211,10 @@ export async function cached<T>(key: string, days: number, load: () => Promise<T
 }
 export const peek = <T>(key: string) => mem.get(key) as T | undefined
 
+function cachedQuery<T>(key: string, load: () => Promise<T>) {
+  return cached(key, cacheDays(key), load)
+}
+
 const ARTIST_KEY = /^dan:(?:posts:(?:sfw|all):|related:(?:sfw|all):|urls:|nsfw:|alias:)(.+)$/
 export const artistOfKey = (k: string) => ARTIST_KEY.exec(k)?.[1]
 
@@ -214,7 +226,7 @@ export async function pruneCache(keep: (name: string) => boolean = () => false) 
     const keys = await assetStore.keys('dan:')
     for (const k of keys) {
       const hit = await assetStore.get<{ at: number }>(k)
-      const days = k.startsWith('dan:posts:') || k.startsWith('dan:topic:') || k.startsWith('dan:alias:') ? 30 : 90
+      const days = cacheDays(k.slice('dan:'.length))
       if (hit && Date.now() - hit.at < days * DAY) continue
       const name = artistOfKey(k)
       if (hit && name !== undefined && keep(name)) continue
@@ -230,7 +242,7 @@ type Opts = { priority?: number; signal?: AbortSignal }
 
 export const postsKey = (name: string, mode: RatingMode) => `posts:${mode}:${name}`
 export function fetchArtistPosts(name: string, mode: RatingMode, opts: Opts): Promise<PackedPost[]> {
-  return cached(postsKey(name, mode), 30, async () => {
+  return cachedQuery(postsKey(name, mode), async () => {
     const tags = `${toTag(name)}${mode === 'sfw' ? ' rating:g,s' : ''} order:score`
     const list = await limiter.request<ApiPost[]>(url('/posts.json', { tags, limit: 40, only: POST_FIELDS }), opts)
     const packed = packPosts(list)
@@ -239,14 +251,14 @@ export function fetchArtistPosts(name: string, mode: RatingMode, opts: Opts): Pr
 }
 
 export function fetchArtistUrls(name: string, opts: Opts): Promise<string[]> {
-  return cached(`urls:${name}`, 90, async () => {
+  return cachedQuery(`urls:${name}`, async () => {
     const [a] = await limiter.request<{ urls?: { url: string; is_active: boolean }[] }[]>(url('/artists.json', { 'search[name]': toTag(name), only: 'urls[url,is_active]' }), opts)
     return pickSiteUrls((a?.urls ?? []).filter((u) => u.is_active).map((u) => u.url))
   })
 }
 
 export function fetchArtistRelated(name: string, mode: RatingMode, opts: Opts): Promise<Related[]> {
-  return cached(`related:${mode}:${name}`, 90, async () => {
+  return cachedQuery(`related:${mode}:${name}`, async () => {
     const query = `${toTag(name)}${mode === 'sfw' ? ' rating:g,s' : ''}`
     const lists = await Promise.all(
       ['Frequency', 'Cosine'].map((order) =>
@@ -261,12 +273,12 @@ export function fetchArtistRelated(name: string, mode: RatingMode, opts: Opts): 
 }
 
 export function fetchNsfwCount(name: string, opts: Opts): Promise<number> {
-  return cached(`nsfw:${name}`, 90, async () => (await limiter.request<{ counts: { posts: number } }>(url('/counts/posts.json', { tags: `${toTag(name)} rating:q,e` }), opts)).counts.posts)
+  return cachedQuery(`nsfw:${name}`, async () => (await limiter.request<{ counts: { posts: number } }>(url('/counts/posts.json', { tags: `${toTag(name)} rating:q,e` }), opts)).counts.posts)
 }
 
 const TOPIC_MIN_SHARE = 0.08
 export function fetchTopicArtists(topic: string, mode: RatingMode, opts: Opts): Promise<string[]> {
-  return cached(`topic:${mode}:${topic}`, 30, async () => {
+  return cachedQuery(`topic:${mode}:${topic}`, async () => {
     const ask = (query: string) =>
       limiter.request<{ related_tags: { tag: { name: string }; overlap_coefficient: number }[] }>(
         url('/related_tag.json', { 'search[query]': query, 'search[category]': 'artist', 'search[order]': 'Cosine', limit: 500 }),
@@ -280,7 +292,7 @@ export function fetchTopicArtists(topic: string, mode: RatingMode, opts: Opts): 
 }
 
 export function fetchAlias(name: string, opts: Opts): Promise<string | null> {
-  return cached(`alias:${name}`, 30, async () => {
+  return cachedQuery(`alias:${name}`, async () => {
     const [a] = await limiter.request<{ consequent_name: string }[]>(url('/tag_aliases.json', { 'search[antecedent_name]': toTag(name), 'search[status]': 'active', only: 'consequent_name' }), opts)
     return a ? fromTag(a.consequent_name) : null
   })

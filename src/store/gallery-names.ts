@@ -1,50 +1,78 @@
-import { useEffect, useMemo, useReducer } from 'react'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { versionKey } from '@/lib/versions'
+import { IMPORTED } from '@/lib/gallery-ids'
 import type { GenImage } from './storage'
 import { useMarks } from './gallery-marks'
-import { useLibrary } from './library'
+import type { DocMeta } from '@/types'
+import { useLibrary, type RecentDoc, type SavedDoc } from './library'
 import { getDocStore, useTabs } from './tabs'
 
-const IMPORTED = 'imported'
-const snapTitle = (img: Pick<GenImage, 'doc'>) => img.doc.meta.title.trim() || '未命名'
+const snapTitle = (img: Pick<GenImage, 'doc'>) => img.doc.meta.title.trim() || tr('gallery.galleryNames.untitled')
 
 export function nameKey(img: GenImage): string | null {
   if (img.tabId === IMPORTED) return `imp:${versionKey(img.doc)}`
   return img.versionId ? `v:${img.versionId}` : null
 }
 
-export function currentDocTitles(): Map<string, string> {
+function collectDocTitles(recent: RecentDoc[], docs: SavedDoc[], open: DocMeta[], untitled: string): Map<string, string> {
   const out = new Map<string, string>()
   const at = new Map<string, number>()
   const put = (docId: string | undefined, title: string, t: number) => {
     if (!docId || (at.get(docId) ?? -1) > t) return
     at.set(docId, t)
-    out.set(docId, title.trim() || '未命名')
+    out.set(docId, title.trim() || untitled)
   }
-  const lib = useLibrary.getState()
-  for (const r of lib.recent) put(r.doc.meta.docId, r.doc.meta.title, r.closedAt)
-  for (const d of lib.docs) put(d.doc.meta.docId, d.doc.meta.title, d.savedAt)
-  const tabs = useTabs.getState()
-  for (const t of tabs.order) {
-    if (tabs.starts.includes(t)) continue
-    const meta = getDocStore(t).getState().doc.meta
-    put(meta.docId, meta.title, Number.POSITIVE_INFINITY)
-  }
+  for (const r of recent) if (r.doc) put(r.doc.meta.docId, r.doc.meta.title, r.closedAt)
+  for (const d of docs) put(d.doc.meta.docId, d.doc.meta.title, d.savedAt)
+  for (const meta of open) put(meta.docId, meta.title, Number.POSITIVE_INFINITY)
   return out
 }
 
-export function useDocTitles(): Map<string, string> {
+const openIds = (order: string[], starts: string[]) => order.filter((id) => !starts.includes(id))
+const readMeta = (ids: string[]) => ids.map((id) => getDocStore(id).getState().doc.meta)
+
+export function currentDocTitles(): Map<string, string> {
+  const { order, starts } = useTabs.getState()
+  const { recent, docs } = useLibrary.getState()
+  return collectDocTitles(recent, docs, readMeta(openIds(order, starts)), tr('gallery.galleryNames.untitled'))
+}
+
+function useOpenMetas(): DocMeta[] {
   const order = useTabs((s) => s.order)
   const starts = useTabs((s) => s.starts)
+  const ids = useMemo(() => openIds(order, starts), [order, starts])
+  const subscribe = useCallback((onChange: () => void) => {
+    const offs = ids.map((id) => getDocStore(id).subscribe((s, p) => s.doc.meta !== p.doc.meta && onChange()))
+    return () => offs.forEach((off) => off())
+  }, [ids])
+  const readOpen = useShallow(readMeta)
+  return useSyncExternalStore(subscribe, () => readOpen(ids))
+}
+
+/** Documents that still exist: open tabs and 我的文档. One closed without saving is gone; its images stay in the gallery. */
+export function liveDocIds(docs: readonly SavedDoc[], open: readonly DocMeta[]): Set<string> {
+  const out = new Set<string>()
+  for (const d of docs) out.add(d.doc.meta.docId ?? d.id)
+  for (const m of open) if (m.docId) out.add(m.docId)
+  return out
+}
+
+export function useLiveDocIds(): Set<string> {
+  const docs = useLibrary((s) => s.docs)
+  const open = useOpenMetas()
+  return useMemo(() => liveDocIds(docs, open), [docs, open])
+}
+
+export function useDocTitles(): Map<string, string> {
+  const { t } = useTranslation()
   const docs = useLibrary((s) => s.docs)
   const recent = useLibrary((s) => s.recent)
-  const [tick, bump] = useReducer((x: number) => x + 1, 0)
-  useEffect(() => {
-    const offs = order.filter((t) => !starts.includes(t)).map((t) => getDocStore(t).subscribe((s, p) => s.doc.meta.title !== p.doc.meta.title && bump()))
-    return () => offs.forEach((off) => off())
-  }, [order, starts])
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- tick / docs / recent 只是重算的时机
-  return useMemo(() => currentDocTitles(), [order, starts, docs, recent, tick])
+  const open = useOpenMetas()
+  const untitled = t('gallery.galleryNames.untitled')
+  return useMemo(() => collectDocTitles(recent, docs, open, untitled), [recent, docs, open, untitled])
 }
 
 export interface Namer {

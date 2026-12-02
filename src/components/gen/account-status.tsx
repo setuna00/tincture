@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { hasOpus, usageImages, usageIsLow, usagePercent, usagePurchased, usageRefillPerDay, type OpusUsage } from '@/lib/nai-api'
 import { accountOf, useNai } from '@/store/nai'
@@ -5,6 +7,7 @@ import { accountOf, useNai } from '@/store/nai'
 const fmt = (n: number) => n.toLocaleString('en-US')
 
 export function AccountStatus() {
+  useTranslation()
   const state = useNai((s) => s.account)
   const always = useNai((s) => s.alwaysShowOpus)
   const a = accountOf(state)
@@ -12,7 +15,7 @@ export function AccountStatus() {
   if (!a)
     return state.status === 'error' ? (
       <span className="font-sans text-[11px]" data-testid="account-status" data-state="error">
-        {state.error === 'unauthorized' ? 'NAI 令牌无效' : '无法连接 NAI'}
+        {state.error === 'unauthorized' ? tr('gen.account.invalidToken') : tr('settings.cannotConnectNai')}
       </span>
     ) : null
   const usage = hasOpus(a) && a.usage && (always || usageIsLow(a.usage)) ? a.usage : null
@@ -20,7 +23,7 @@ export function AccountStatus() {
     <span className="tabular-nums" data-testid="account-status" data-state={state.status}>
       {usage && (
         <>
-          Opus 额度 <span data-testid="opus-percent">{fmt(usagePercent(usage))}%</span>
+          {tr('gen.account.quota')} <span data-testid="opus-percent">{fmt(usagePercent(usage))}%</span>
           {' · '}
         </>
       )}
@@ -39,16 +42,17 @@ export function AccountStatus() {
 }
 
 function OpusDetail({ u }: { u: OpusUsage }) {
+  useTranslation()
   const p = usagePercent(u)
   const extra = usagePurchased(u)
   const rate = usageRefillPerDay(u)
   return (
     <>
       <span>
-        剩余 {fmt(p)}%{extra > 0 && `，额外 +${fmt(extra)}%`}（约 {fmt(usageImages(p + extra))} 张）
+        {tr('gen.account.remaining', { percent: fmt(p), extra: extra > 0 ? tr('gen.account.extra', { percent: fmt(extra) }) : '', count: usageImages(p + extra), countText: fmt(usageImages(p + extra)) })}
       </span>
-      {u.percent > 100 ? <span>超过 100% 时停止回复</span> : rate > 0 && <span>每天回复 {fmt(rate)}%（约 {fmt(usageImages(rate))} 张）</span>}
-      {p <= 0 && extra <= 0 && <span>Opus 额度已用完，回复前生成将消耗 Anlas</span>}
+      {u.percent > 100 ? <span>{tr('gen.account.noRefill')}</span> : rate > 0 && <span>{tr('gen.account.refill', { percent: fmt(rate), count: usageImages(rate), countText: fmt(usageImages(rate)) })}</span>}
+      {p <= 0 && extra <= 0 && <span>{tr('gen.account.empty')}</span>}
     </>
   )
 }

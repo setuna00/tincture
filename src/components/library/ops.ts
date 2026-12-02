@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
 import { baseName, canMoveFolder, cleanName, dissolve, folderPaths, inPath, joinPath, parentPath, relocate, remapOpenFolders, renamedPath, workNames } from '@/lib/library-ops'
 import { confirmDelete } from '@/store/confirm'
@@ -5,13 +6,13 @@ import { useLibrary, type LibraryUndo } from '@/store/library'
 import { usePrefs } from '@/store/prefs'
 import { folderNode, kindOf, NONE, pathOf, useLibPage, workNode, type Kind } from './state'
 
-const folderLabel = (p: string) => p || '根目录'
-const workLabel = (w: string) => w || '无所属作品'
+const folderLabel = (p: string) => p || tr('library.ops.rootFolder')
+const workLabel = (w: string) => w || tr('library.ops.noAssociatedWork')
 
 function undoToast(text: string, u: LibraryUndo, back?: { open?: { before: Record<string, boolean>; after: Record<string, boolean> }; node?: { from: string; to: string } }) {
   toast(text, {
     action: {
-      label: '撤销',
+      label: tr('library.ops.undo'),
       onClick: () => {
         useLibrary.getState().undoLibrary(u)
         if (back?.open && usePrefs.getState().openFolders === back.open.after) usePrefs.getState().set({ openFolders: back.open.before })
@@ -33,7 +34,7 @@ export function moveTemplates(kind: Kind, ids: string[], target: string) {
   const lib = useLibrary.getState()
   const u = kind === 's' ? lib.moveSectionTemplates(ids, target) : lib.moveCharacterTemplates(ids, target)
   if (!u.count) return
-  undoToast(`已将 ${u.count} 个模板移至「${kind === 's' ? folderLabel(target) : workLabel(target)}」`, u)
+  undoToast(tr('library.ops.movedTemplatesTo', { v0: u.count, v1: kind === 's' ? folderLabel(target) : workLabel(target), count: u.count }), u)
 }
 
 export function mergeInto(node: string, name: string): { name: string; count: number } | null {
@@ -58,7 +59,7 @@ export function renameNode(node: string, name: string) {
     const merged = folderPaths(useLibrary.getState().sectionTemplates.map((t) => t.folder)).includes(to)
     const { u, open } = remapFolders(relocate(p, to))
     set({ node: folderNode(to) })
-    undoToast(merged ? `「${baseName(p)}」已并入「${baseName(to)}」· ${u.count} 个模板` : `已重命名为「${baseName(to)}」`, u, { open, node: { from: node, to: folderNode(to) } })
+    undoToast(merged ? tr('library.ops.mergedIntoTemplates', { v0: baseName(p), v1: baseName(to), v2: u.count, count: u.count }) : tr('library.ops.renamedTo', { v0: baseName(to) }), u, { open, node: { from: node, to: folderNode(to) } })
   } else {
     const to = name.trim()
     if (!to || to === p) return
@@ -72,7 +73,7 @@ export function renameNode(node: string, name: string) {
     }
     set({ node: workNode(to) })
     const total = useLibrary.getState().characterTemplates.filter((t) => t.work === to).length
-    undoToast(merged ? `「${p}」已并入「${to}」· ${total} 个角色模板` : `已重命名为「${to}」`, u, {
+    undoToast(merged ? tr('library.ops.mergedIntoCharacterTemplates', { v0: p, v1: to, v2: total, count: total }) : tr('library.ops.renamedTo', { v0: to }), u, {
       open: closed !== undefined ? { before, after: usePrefs.getState().openFolders } : undefined,
       node: { from: node, to: workNode(to) },
     })
@@ -87,7 +88,7 @@ export function moveFolder(from: string, into: string) {
   const page = useLibPage.getState()
   const followed = page.node === folderNode(from) || pathOf(page.node).startsWith(`${from}/`)
   if (followed) page.set({ node: folderNode(relocate(from, to)(pathOf(page.node))) })
-  undoToast(merged ? `「${baseName(from)}」已并入「${to}」· ${u.count} 个模板` : `已将目录「${baseName(from)}」移至「${folderLabel(into)}」`, u, {
+  undoToast(merged ? tr('library.ops.mergedIntoTemplates', { v0: baseName(from), v1: to, v2: u.count, count: u.count }) : tr('library.ops.movedFolderTo', { v0: baseName(from), v1: folderLabel(into) }), u, {
     open,
     node: followed ? { from: page.node, to: useLibPage.getState().node } : undefined,
   })
@@ -102,43 +103,44 @@ export async function deleteNode(node: string) {
     const subs = folderPaths(lib.sectionTemplates.map((t) => t.folder)).filter((f) => parentPath(f) === p).map(baseName)
     const up = folderLabel(parentPath(p))
     const ok = await confirmDelete({
-      title: `删除目录「${baseName(p)}」？`,
-      body: `其中的 ${inside} 个模板${subs.length ? `连同子目录 ${subs.join(' / ')} ` : ''}将移至「${up}」。`,
-      action: '删除目录',
+      title: tr('library.ops.deleteFolder', { v0: baseName(p) }),
+      body: tr('library.ops.templatesWillMoveTo', { v0: inside, v1: subs.length ? tr('library.ops.alongWithSubfolders', { v0: subs.join(' / ') }) : '', v2: up, count: inside }),
+      action: tr('library.ops.deleteFolder2'),
     })
     if (!ok) return
     const { u, open } = remapFolders(dissolve(p))
     const to = folderNode(parentPath(p))
     useLibPage.getState().set({ node: to, selected: [] })
-    undoToast(`已删除目录「${baseName(p)}」，${u.count} 个模板已移至「${up}」`, u, { open, node: { from: node, to } })
+    undoToast(tr('library.ops.deletedFolderMovedTemplatesTo', { v0: baseName(p), v1: u.count, v2: up, count: u.count }), u, { open, node: { from: node, to } })
   } else {
     const inside = lib.characterTemplates.filter((t) => t.work?.trim() === p).length
     const ok = await confirmDelete({
-      title: `删除作品「${p}」？`,
-      body: `其中的 ${inside} 个角色模板将移至「无所属作品」。`,
-      action: '删除作品',
+      title: tr('library.ops.deleteWork', { v0: p }),
+      body: tr('library.ops.characterTemplatesWillMoveToNoAssociated', { v0: inside, count: inside }),
+      action: tr('library.ops.deleteWork2'),
     })
     if (!ok) return
     const u = useLibrary.getState().remapWorks((w) => (w === p ? '' : w))
     const to = workNode('')
     useLibPage.getState().set({ node: to, selected: [] })
-    undoToast(`已删除作品「${p}」，${u.count} 个角色模板已移至「无所属作品」`, u, { node: { from: node, to } })
+    undoToast(tr('library.ops.deletedWorkMovedCharacterTemplatesToNo', { v0: p, v1: u.count, count: u.count }), u, { node: { from: node, to } })
   }
 }
 
 export async function deleteTemplates(kind: Kind, ids: string[]) {
   if (!ids.length) return
   const lib = useLibrary.getState()
-  const what = kind === 's' ? '区块模板' : '角色模板'
+  const what = (kind === 's' ? tr('library.ops.blockTemplate') : tr('library.ops.characterTemplate')).toLowerCase()
   const one = ids.length === 1 ? (kind === 's' ? lib.sectionTemplates : lib.characterTemplates).find((t) => t.id === ids[0])?.name : null
   const ok = await confirmDelete({
-    title: one ? `删除${what}「${one}」？` : `删除 ${ids.length} 个${what}？`,
-    body: `文档中已${kind === 's' ? '插入的区块' : '添加的角色'}不受影响。`,
-    action: '删除模板',
+    title: one ? tr('library.ops.delete', { v0: what, v1: one }) : tr('library.ops.deleteS', { v0: ids.length, v1: what, count: ids.length }),
+    body: tr('library.ops.inDocumentsAreUnaffected', { v0: (kind === 's' ? tr('library.ops.blocksAlreadyInserted') : tr('library.ops.charactersAlreadyAdded')).toLowerCase() }),
+    action: tr('library.ops.deleteTemplate'),
   })
   if (!ok) return
   const u = kind === 's' ? lib.removeTemplates(ids, []) : lib.removeTemplates([], ids)
   useLibPage.getState().set({ selected: [], anchor: null })
-  undoToast(one ? `已删除模板「${one}」` : `已删除 ${u.count} 个模板`, u)
+  const deletedKey = kind === 's' ? 'editor.templatePanel.deletedBlockTemplate' : 'editor.characterLibrary.deletedCharacterTemplate'
+  undoToast(one ? tr(deletedKey, { v0: one }) : tr('library.ops.deletedTemplates', { v0: u.count, count: u.count }), u)
 }
 

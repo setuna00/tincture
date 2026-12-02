@@ -1,4 +1,4 @@
-// Node IDs use s: for all sections, s:<path> for folders, c: for all characters, and c:<work> for works; suffix ∅ means root or no work.
+import { t as tr } from '@/i18n'
 import { create } from 'zustand'
 import { chipZh } from '@/lib/tagdb'
 import { folderPaths, inPath, workNames } from '@/lib/library-ops'
@@ -17,8 +17,8 @@ export const isGroupNode = (node: string) => pathOf(node) !== '' && pathOf(node)
 
 export function nodeLabel(node: string, full = false) {
   const p = pathOf(node)
-  if (p === '') return kindOf(node) === 's' ? '区块模板' : '角色模板'
-  if (p === NONE) return kindOf(node) === 's' ? '根目录' : '无所属作品'
+  if (p === '') return kindOf(node) === 's' ? tr('library.state.blockTemplate') : tr('library.state.characterTemplate')
+  if (p === NONE) return kindOf(node) === 's' ? tr('library.state.rootFolder') : tr('library.state.noAssociatedWork')
   return full ? p : p.slice(p.lastIndexOf('/') + 1)
 }
 

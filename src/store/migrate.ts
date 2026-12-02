@@ -1,6 +1,6 @@
 // Keep browser data as a backup; stage and validate all records before one backend transaction so interrupted migrations can restart safely.
 import { get, keys } from 'idb-keyval'
-import { apiFetch, framed, isLibraryAsset, isLibraryKey, type GenImage } from './storage'
+import { apiFetch, framed, isLibraryAsset, isLibraryKey, VERSION_PREFIX, type DocVersion, type GenImage } from './storage'
 
 const DONE = 'pe:migrated'
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/
@@ -12,7 +12,12 @@ export interface Migrated {
   imageBytes: number
   assets: number
   assetBytes: number
+  versions?: number
 }
+
+/** Mirrors the backend's version check so one bad record is skipped rather than rejected at commit. */
+const validVersion = (v: DocVersion | undefined): v is DocVersion =>
+  !!v && typeof v.id === 'string' && ID_RE.test(v.id) && typeof v.docId === 'string' && !!v.docId && Number.isInteger(v.n) && v.n > 0 && (v.kind === 'gen' || v.kind === 'ai') && !!v.snapshot && typeof v.snapshot === 'object'
 
 type OldImage = Omit<GenImage, 'mime' | 'size'> & { blob: Blob }
 
@@ -22,48 +27,62 @@ const utf8 = new TextEncoder()
 
 export async function migrateFromBrowser(libraryId: string, onStart?: () => (done: number, total: number) => void): Promise<Migrated | null> {
   const kv: Record<string, string> = {}
-  try {
-    if (localStorage.getItem(DONE)) return null
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      const v = k && isLibraryKey(k) ? localStorage.getItem(k) : null
-      if (k && v !== null) kv[k] = wellFormed(v)
+  if (localStorage.getItem(DONE)) return null
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i)
+    if (k === null) throw new Error('无法读取浏览器存档清单')
+    if (isLibraryKey(k)) {
+      const v = localStorage.getItem(k)
+      if (v === null) throw new Error(`无法读取浏览器存档：${k}`)
+      kv[k] = wellFormed(v)
     }
-  } catch {
   }
-  let idbKeys: string[] = []
-  try {
-    idbKeys = (await keys()).filter((k): k is string => typeof k === 'string')
-  } catch {
-  }
+  const idbKeys = (await keys()).filter((k): k is string => typeof k === 'string')
   const genKeys = idbKeys.filter((k) => k.startsWith('gen:'))
   const assetKeys = idbKeys.filter(isLibraryAsset)
-  if (!Object.keys(kv).length && !genKeys.length && !assetKeys.length) return null
+  const versionKeys = idbKeys.filter((k) => k.startsWith(VERSION_PREFIX))
+  const total = genKeys.length + assetKeys.length + versionKeys.length
+  if (!Object.keys(kv).length && !total) return null
 
   const progress = onStart?.()
-  const total = genKeys.length + assetKeys.length
   let done = 0
   const { token } = (await (await apiFetch('/migrate/begin', { method: 'POST' })).json()) as { token: string }
-  const expect = { images: 0, imageBytes: 0, assets: 0, assetBytes: 0 }
+  const expect = { images: genKeys.length, imageBytes: 0, assets: assetKeys.length, assetBytes: 0, versions: versionKeys.length }
 
   for (const k of genKeys) {
-    const r = await get<OldImage>(k).catch(() => undefined)
-    if (r && r.blob instanceof Blob && typeof r.id === 'string' && ID_RE.test(r.id) && r.doc && typeof r.doc === 'object') {
+    const r = await get<OldImage>(k)
+    // A malformed record would fail every startup; skip it (the browser copy stays) instead of blocking the app.
+    if (r?.blob instanceof Blob && typeof r.id === 'string' && ID_RE.test(r.id) && r.doc && typeof r.doc === 'object') {
       const { blob, ...rest } = r
       const img: GenImage = { ...rest, tabId: rest.tabId ?? k.slice(4).split(':')[0], mime: blob.type || 'image/webp', size: blob.size }
       await apiFetch(`/migrate/${token}/image`, { method: 'POST', headers: { 'content-type': 'application/x-pe-image' }, body: framed(img, blob) })
-      expect.images++
       expect.imageBytes += blob.size
+    } else {
+      expect.images--
+      console.warn('Skipping malformed browser image record:', k)
     }
     progress?.(++done, total)
   }
   for (const k of assetKeys) {
-    const b = await get<Blob>(k).catch(() => undefined)
+    const b = await get<Blob>(k)
     if (b instanceof Blob) {
       await apiFetch(`/migrate/${token}/asset?key=${encodeURIComponent(k)}`, { method: 'POST', headers: { 'content-type': b.type || 'image/webp' }, body: b })
-      expect.assets++
       expect.assetBytes += b.size
+    } else {
+      expect.assets--
+      console.warn('Skipping browser asset without a Blob:', k)
     }
+    progress?.(++done, total)
+  }
+  for (const k of versionKeys) {
+    const v = await get<DocVersion>(k)
+    if (!validVersion(v) || k !== `${VERSION_PREFIX}${v.docId}:${v.id}`) {
+      expect.versions--
+      console.warn('Skipping malformed browser version record:', k)
+      progress?.(++done, total)
+      continue
+    }
+    await apiFetch(`/migrate/${token}/version`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(v) })
     progress?.(++done, total)
   }
 

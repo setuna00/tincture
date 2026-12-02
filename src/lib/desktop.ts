@@ -1,5 +1,6 @@
 export interface DesktopApp {
   setTheme(theme: { shell: string; symbol: string }): void
+  setLanguage(lang: 'zh' | 'en'): void
   /** Tokens must remain in OS-encrypted storage; reject writes when OS encryption is unavailable. */
   token: { get(): Promise<string>; set(token: string): Promise<void> }
   /** AI keys use the same encrypted storage as NAI tokens; the payload is a service-id-to-key JSON map. */
@@ -12,8 +13,12 @@ export interface DesktopApp {
     onEnd(cb: () => void): void
   }
   flash(): void
+  /** Called once the app is in background mode (started or relaunched with --background). */
+  onBackground(cb: () => void): void
+  /** True while a background-mode window is hidden: nobody can answer a confirmation. */
+  unattended(): Promise<boolean>
   /** The main process hides the window and awaits cb so generation and pending library writes finish before exit. */
-  onBeforeClose(cb: () => Promise<void>): void
+  onBeforeClose(cb: () => Promise<boolean>, onCancel: () => void): void
 }
 
 export const desktop: DesktopApp | undefined = typeof window !== 'undefined' ? (window as { peApp?: DesktopApp }).peApp : undefined

@@ -6,8 +6,8 @@ import type { DocSettings, VibeRef } from '@/types'
 export const ENCODE_VIBE_URL = `${HOST}/ai/encode-vibe`
 
 export class RefError extends Error {
-  kind: 'missing' | 'too-many'
-  constructor(kind: 'missing' | 'too-many') {
+  kind: 'missing' | 'too-many' | 'encoding'
+  constructor(kind: RefError['kind']) {
     super(kind)
     this.kind = kind
   }

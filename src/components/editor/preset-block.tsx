@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 // NovelAI appends quality presets to the positive prompt and prepends UC presets to the negative prompt.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { toast } from 'sonner'
@@ -15,11 +17,12 @@ import { makeSection } from '@/store/doc'
 import type { BoxField, QualityPreset, UcPreset } from '@/types'
 import { QUALITY_LABEL, UC_LABEL } from './labels'
 
-const NAME = { prompt: '质量预设', uc: 'UC 预设' } as const
+const NAME = { get prompt() { return tr('editor.presetBlock.qualityTags') }, get uc() { return tr('parameters.ucPreset') } } as const
 const FOLD = 8
-const LOCKED = 'Effort Medium 固定为 Heavy'
+const LOCKED = () => tr('editor.presetBlock.effortMediumIsFixedAtHeavy')
 
 export function PresetBlock({ field }: { field: BoxField }) {
+  useTranslation()
   const actions = useActions()
   const settings = useDoc((s) => s.doc.settings)
   const prompt = useDoc((s) => s.doc.base.prompt)
@@ -43,7 +46,7 @@ export function PresetBlock({ field }: { field: BoxField }) {
   }
   const dedupe = () => {
     actions.removeChips(dups.map((c) => c.id))
-    toast.success(`已移除 ${dups.length} 个与 NAI 重复的 tag`, { description: `${dups.map((c) => c.text).join('、')} · Ctrl+Z 撤销` })
+    toast.success(tr('editor.presetBlock.removedTagsDuplicatedByNai', { count: dups.length }), { description: tr('editor.presetBlock.ctrlZToUndo', { v0: dups.map((c) => c.text).join('、') }) })
   }
   const toSection = () => actions.presetToSection(field, makeSection(`${NAME[field]} ${v.label}`, presetChips(v)))
   const folding = parts.length > FOLD + 1
@@ -66,7 +69,7 @@ export function PresetBlock({ field }: { field: BoxField }) {
         <span className="preset-name" data-testid="preset-name">
           {NAME[field]}
         </span>
-        <Tip label={v.locked ? LOCKED : undefined}>
+        <Tip label={v.locked ? LOCKED() : undefined}>
           <span className="inline-flex">
             <Select value={v.id} onValueChange={set} disabled={v.locked}>
               <SelectTrigger size="sm" className="preset-select" aria-label={NAME[field]} data-testid="preset-select">
@@ -84,40 +87,39 @@ export function PresetBlock({ field }: { field: BoxField }) {
         </Tip>
         <span className="flex-1" />
         {dups.length > 0 && (
-          <Tip label={`移除区块中与此预设重复的 tag：${dups.map((c) => c.text).join('、')}。带权重的 tag 不移除`}>
+          <Tip label={tr('editor.presetBlock.removeTagsDuplicatedByThisPresetWeighted', { v0: dups.map((c) => c.text).join('、') })}>
             <Button variant="ghost" size="xs" className="gap-1 text-warn hover:text-warn" onClick={dedupe} data-testid="preset-dedupe">
               <Icon icon={Alert02Icon} size={14} />
-              去重 <span className="tabular-nums">{dups.length}</span>
+              {tr('editor.presetBlock.deduplicate')}<span className="tabular-nums">{dups.length}</span>
             </Button>
           </Tip>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label="更多" disabled={v.locked} data-testid="preset-more">
+            <Button variant="ghost" size="icon-xs" className="text-ink-2" aria-label={tr('editor.presetBlock.more')} disabled={v.locked} data-testid="preset-more">
               <Icon icon={MoreHorizontalIcon} size={16} />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44" onCloseAutoFocus={(e) => e.preventDefault()}>
-            <Tip side="left" label={on ? '预设改为 None，在此位置添加内容相同的区块' : undefined}>
+            <Tip side="left" label={on ? tr('editor.presetBlock.setThePresetToNoneAndAdd') : undefined}>
               <DropdownMenuItem disabled={!on} onSelect={toSection} data-testid="preset-to-section">
-                转为区块
-              </DropdownMenuItem>
+                {tr('editor.presetBlock.convertToBlock')}</DropdownMenuItem>
             </Tip>
           </DropdownMenuContent>
         </DropdownMenu>
         <Tip
           label={
             v.locked
-              ? LOCKED
+              ? LOCKED()
               : on
                 ? v.nsfw
-                  ? '已启用 · 关闭后为 None，NAI 不再自动在负面添加 nsfw'
-                  : '已启用 · 关闭后为 None'
-                : `已关闭 · 点击启用 ${labels[back]}`
+                  ? tr('editor.presetBlock.enabledDisableToSetToNoneAnd')
+                  : tr('editor.presetBlock.enabledDisableToSetToNone')
+                : tr('editor.presetBlock.disabledClickToEnable', { v0: labels[back] })
           }
         >
           <span className="section-switch ml-1 grid h-5 place-items-center" style={{ '--tint': 'var(--ink-2)' } as CSSProperties}>
-            <Switch size="sm" checked={on} onCheckedChange={toggle} disabled={v.locked} aria-label={on ? `关闭${NAME[field]}` : `启用${NAME[field]}`} data-testid="preset-enabled" />
+            <Switch size="sm" checked={on} onCheckedChange={toggle} disabled={v.locked} aria-label={on ? tr('editor.presetBlock.disable', { v0: NAME[field] }) : tr('editor.presetBlock.enable', { v0: NAME[field] })} data-testid="preset-enabled" />
           </span>
         </Tip>
       </div>
@@ -133,7 +135,7 @@ export function PresetBlock({ field }: { field: BoxField }) {
                   </span>
                 )
                 return v.nsfw && i === 0 ? (
-                  <Tip key={i} label="正面不含 nsfw 时 NAI 自动添加">
+                  <Tip key={i} label={tr('editor.presetBlock.naiAddsThisWhenThePositivePrompt')}>
                     {chip}
                   </Tip>
                 ) : (
@@ -142,7 +144,7 @@ export function PresetBlock({ field }: { field: BoxField }) {
               })}
               {folding && (
                 <button type="button" className="preset-chip preset-fold" onClick={() => setUnfolded(!unfolded)} data-testid="preset-fold">
-                  {unfolded ? '收起' : `+${parts.length - FOLD}`}
+                  {unfolded ? tr('editor.presetBlock.collapse') : `+${parts.length - FOLD}`}
                 </button>
               )}
             </div>

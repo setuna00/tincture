@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ARTIST_ALGO_LABEL, ARTIST_ALGOS, isPopAlgo, POP_ALGOS, rankOrder } from './artist-rank'
-import { artistAlgoOf, artistsSourceName, artistTopOf, cleanArtistsSource, DEFAULT_ARTIST_SOURCE, popBasis, poolArtistAlgo, usesPopularity } from './gacha'
+import { artistAlgoOf, artistsSourceName, artistTopOf, cleanArtistsSource, DEFAULT_ARTIST_SOURCE, poolArtistAlgo, usesPopularity } from './gacha'
 import { cleanRandomRule } from './random-block'
 import { migratePrefs } from '@/store/prefs'
 
@@ -44,18 +44,21 @@ describe('画师库来源按推荐算法', () => {
     const r = cleanRandomRule({ kind: 'artist', source: [{ kind: 'artists', by: 'rep', top: 1000 }], sourceTags: [[]], count: [3, 3], popularity: 0 })!
     expect(r.source).toEqual([{ kind: 'artists', by: 'rep', top: 1000 }])
   })
-  it('抽法的权重跟第一个画师库来源的算法；滑条悬停写它的名字', () => {
+  it('抽法的权重跟第一个画师库来源的算法', () => {
     expect(poolArtistAlgo([{ kind: 'artistColl', coll: 'fav' }, { kind: 'artists', by: 'total', top: 500 }])).toBe('total')
     expect(poolArtistAlgo([{ kind: 'artistColl', coll: 'fav' }])).toBe('count')
-    expect(popBasis({ kind: 'artist', source: [DEFAULT_ARTIST_SOURCE] })).toBe('代表作人气')
-    expect(popBasis({ kind: 'artist', source: [{ kind: 'artists', minCount: 1000 }] })).toBe('作品数')
-    expect(popBasis({ kind: 'tag', source: [] })).toBe('作品数')
     expect(usesPopularity([DEFAULT_ARTIST_SOURCE])).toBe(true)
     expect(usesPopularity([{ kind: 'artists', minCount: 0 }])).toBe(false)
   })
 })
 
 describe('画师库默认排序（偏好 v11）', () => {
+  it('v11 保留按作品数升序', () => {
+    const artistSort = { by: 'count', desc: false }
+    expect(migratePrefs({ artistSort }, 10).artistSort).toEqual({ by: 'rep', desc: true })
+    expect(migratePrefs({ artistSort }, 11).artistSort).toEqual(artistSort)
+  })
+
   it('按作品数的偏好迁移成代表作人气，按名称的不动', () => {
     expect(migratePrefs({ artistSort: { by: 'count', desc: false } }).artistSort).toEqual({ by: 'rep', desc: true })
     expect(migratePrefs({ artistSort: { by: 'name', desc: false } }).artistSort).toEqual({ by: 'name', desc: false })

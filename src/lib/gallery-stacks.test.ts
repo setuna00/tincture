@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { parsePrompt, toChip } from '@/lib/nai'
 import { blankDoc } from '@/store/sample'
 import type { GenImage } from '@/store/storage'
-import type { Doc } from '@/types'
-import { buildEntries, chipsSig, dirImages, dirSubtree, dirTree, isNear, makeStack, seriesOf, sortEntries, stackKey, templatesUsed, tileLayout, type Entry, type GalleryDir } from './gallery-stacks'
+import type { Character, Doc, Section } from '@/types'
+import { buildEntries, chipsSig, dirImages, dirSubtree, dirTree, groupByDoc, isNear, makeStack, seriesOf, sortEntries, stackKey, templatesUsed, tileLayout, type Entry, type GalleryDir } from './gallery-stacks'
 
 const chips = (text: string) => parsePrompt(text).map((c, i) => ({ ...toChip(c), id: `c${i}` }))
 const doc = (text: string): Doc => {
@@ -125,16 +125,77 @@ describe('和模板一模一样', () => {
     const ids = new Set(['T1', 'T2'])
     const d = doc(BASE)
     d.base.prompt.push({ ...d.base.prompt[0], id: 's2', chips: chips('artist:wlop, painterly, thick paint') })
-    expect(templatesUsed(d, sigs, ids, new Set())).toEqual(['T1'])
+    expect(templatesUsed(d, sigs, ids, [])).toEqual(['T1'])
     const edited = doc(BASE)
     edited.base.prompt[0] = { ...edited.base.prompt[0], templateId: 'T2', templateEdited: true }
-    expect(templatesUsed(edited, sigs, ids, new Set())).toEqual([])
+    expect(templatesUsed(edited, sigs, ids, [])).toEqual([])
     const linked = doc(BASE)
     linked.base.prompt[0] = { ...linked.base.prompt[0], templateId: 'T2' }
-    expect(templatesUsed(linked, sigs, ids, new Set())).toEqual(['T2'])
+    expect(templatesUsed(linked, sigs, ids, [])).toEqual(['T2'])
     const muted = doc('artist:wlop, painterly, thick paint')
     muted.base.prompt[0] = { ...muted.base.prompt[0], muted: true }
-    expect(templatesUsed(muted, sigs, ids, new Set())).toEqual([])
+    expect(templatesUsed(muted, sigs, ids, [])).toEqual([])
+  })
+})
+
+describe('和角色模板一模一样', () => {
+  const sec = (id: string, text: string): Section => ({ id, name: '', color: 'slate', muted: false, chips: chips(text) })
+  const tpl = { id: 'C1', gender: 'female' as const, prompt: [sec('t1', 'frieren, white hair'), sec('t2', 'elf, pointy ears')], uc: [] }
+  const withChar = (c: Partial<Character>) => {
+    const d = doc(BASE)
+    d.characters = [{ id: 'ch', name: '', gender: 'female', color: 'slate', prompt: [sec('a', 'frieren, white hair'), sec('b', 'elf, pointy ears')], uc: [], enabled: true, center: { x: 0.5, y: 0.5 }, ...c } as Character]
+    return d
+  }
+  it('手打的一样 / 多一个区块 = 算；少一个 / 改了 tag / 性别不同 / 停用的角色 = 不算', () => {
+    const none = new Map<string, string>()
+    const used = (d: Doc) => templatesUsed(d, none, new Set(), [tpl])
+    expect(used(withChar({}))).toEqual(['C1'])
+    expect(used(withChar({ prompt: [sec('a', 'frieren, white hair'), sec('x', 'rain, night'), sec('b', 'elf, pointy ears')] }))).toEqual(['C1'])
+    expect(used(withChar({ prompt: [sec('a', 'frieren, white hair')] }))).toEqual([])
+    expect(used(withChar({ prompt: [sec('a', 'frieren, white hair'), sec('b', 'elf, long ears')] }))).toEqual([])
+    expect(used(withChar({ gender: 'male' }))).toEqual([])
+    expect(used(withChar({ enabled: false }))).toEqual([])
+    expect(used(withChar({ templateId: 'C9', templateEdited: true }))).toEqual(['C1'])
+    expect(templatesUsed(withChar({}), none, new Set(), [{ ...tpl, prompt: [] }])).toEqual([])
+  })
+})
+
+describe('按文档分组', () => {
+  const a1 = img('a', 1, BASE, { createdAt: 10 })
+  const a2 = img('a', 2, BASE, { createdAt: 50 })
+  const b1 = img('b', 1, BASE, { createdAt: 30 })
+  const b2 = img('b', 1, BASE, { createdAt: 31 })
+  const i1 = img('imported', null, BASE, { createdAt: 99 })
+  const stackB = makeStack('b', [b1, b2], {})
+  const entries: Entry[] = [{ kind: 'stack', stack: stackB }, { kind: 'one', img: i1 }, { kind: 'one', img: a2 }, { kind: 'one', img: a1 }]
+  const title = (t: string) => ({ a: '猫', b: 'Beach', imported: '导入的图' })[t] ?? t
+  const order = (by: 'time' | 'name' | 'tags', dir: 'asc' | 'desc') => groupByDoc(entries, by, dir, title, ['imported']).map((g) => g.key)
+  it('生成时间按每份最近一张、方向跟着；名称按文档名；tag 数按最近的在前；导入的图总在最后', () => {
+    expect(order('time', 'desc')).toEqual(['a', 'b', 'imported'])
+    expect(order('time', 'asc')).toEqual(['b', 'a', 'imported'])
+    expect(order('name', 'asc')).toEqual(['b', 'a', 'imported'])
+    expect(order('name', 'desc')).toEqual(['a', 'b', 'imported'])
+    expect(order('tags', 'asc')).toEqual(['a', 'b', 'imported'])
+  })
+  it('张数是图片张数，文档里保持原来的先后', () => {
+    const g = groupByDoc(entries, 'time', 'desc', title, ['imported'])
+    expect(g.map((x) => [x.title, x.count])).toEqual([
+      ['猫', 2],
+      ['Beach', 2],
+      ['导入的图', 1],
+    ])
+    expect(g[0].entries.map((e) => (e.kind === 'one' ? e.img.id : ''))).toEqual([a2.id, a1.id])
+  })
+  it('不在了的文档（关掉没保存）并进「其他图片」，排在导入的图前面', () => {
+    const c1 = img('c', 1, BASE, { createdAt: 70 })
+    const all: Entry[] = [{ kind: 'one', img: c1 }, ...entries]
+    const t = (k: string) => (k === 'other' ? '其他图片' : title(k))
+    const g = groupByDoc(all, 'time', 'desc', t, ['other', 'imported'], (tab) => (tab === 'a' || tab === 'imported' ? tab : 'other'))
+    expect(g.map((x) => [x.key, x.title, x.count])).toEqual([
+      ['a', '猫', 2],
+      ['other', '其他图片', 3],
+      ['imported', '导入的图', 1],
+    ])
   })
 })
 

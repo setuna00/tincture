@@ -1,3 +1,5 @@
+import type { Suggestion } from './tagdb'
+
 export const SUGGEST_PAGE = 10
 export const SUGGEST_MAX = 60
 
@@ -9,6 +11,11 @@ export const isSuggestKey = (key: string) => key in KEYS
 
 export const pageOf = (index: number, size = SUGGEST_PAGE) => (index > 0 ? Math.floor(index / size) : 0)
 export const pageCount = (n: number, size = SUGGEST_PAGE) => Math.max(1, Math.ceil(n / size))
+
+export function selectionAfterSearch(results: Suggestion[], previousIndex: number, navigated: boolean): string {
+  const index = navigated ? Math.max(0, Math.min(previousIndex, results.length - 1)) : 0
+  return results[index]?.tag.name ?? ''
+}
 
 /** cmdk handles moves within a page; intercept only page boundaries and PageUp/PageDown to avoid double movement. */
 export function pageMove(index: number, n: number, key: PageKey, size = SUGGEST_PAGE): number | null {

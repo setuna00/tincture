@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { lengthPlan, scaleParts } from './nai-length'
 import { useTokenCounts } from './token-count'
 import type { Doc, Gender, SectionColor } from '@/types'
@@ -24,7 +25,8 @@ export const isOver = (m: MeterData) => m.total !== undefined && m.total > m.lim
 const NONE: { key: string; text: string }[] = []
 
 export function useMeters(doc: Doc, active: boolean): { meters: Map<string, MeterData>; failed: boolean } {
-  const plan = useMemo(() => lengthPlan(doc), [doc])
+  const { i18n } = useTranslation()
+  const plan = useMemo(() => lengthPlan(doc), [doc, i18n.resolvedLanguage])
   const items = useMemo(
     () => (active ? plan.boxes.flatMap((b) => [{ key: b.key, text: b.text }, ...b.parts.map((p) => ({ key: `${b.key}/${p.id}`, text: p.text }))]) : NONE),
     [plan, active],

@@ -35,6 +35,26 @@ describe('共现推荐', () => {
 })
 
 describe('区块级推荐', () => {
+  // Fix the neighbor order so each candidate reaches the common-mode filter.
+  function commonWith(context: string[], candidates: string[]) {
+    const names = ['scenery', ...candidates]
+    const nb = names.map((_, i) => i === 0 ? candidates.flatMap((_, j) => [j + 1, 900 - j]) : [])
+    const tags = [...new Set([...names, ...context])].map((name) => T.get(name)!)
+    const recommend = createRecommender({ n: COOC.n, names, nb }, tags)
+    return recommend([{ name: 'scenery', weight: 1 }], ['scenery', ...context], 15, { context }).map((r) => r.name)
+  }
+  it('已有黑发时排除浅棕发', () => {
+    expect(commonWith(['black hair'], ['light brown hair', 'long hair'])).toEqual(['long hair'])
+  })
+  it('时间段在区块和候选中各自互斥', () => {
+    const times = ['sunrise', 'morning']
+    expect(commonWith(['night'], times)).toEqual([])
+    expect(commonWith([], times)).toEqual(['sunrise'])
+  })
+  it('长发可以搭配姬发式，蓝眼可以搭配红瞳孔', () => {
+    expect(commonWith(['long hair'], ['hime cut'])).toEqual(['hime cut'])
+    expect(commonWith(['blue eyes'], ['red pupils'])).toEqual(['red pupils'])
+  })
   const scene = ['outdoors', 'cherry blossoms', 'petals', 'blue sky', 'day', 'depth of field', 'light particles']
   it('场景区块 → 场景 / 光影为主，不推 UC 词，不推和 day 冲突的 night', () => {
     const r = names(scene)

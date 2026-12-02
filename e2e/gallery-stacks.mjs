@@ -23,6 +23,7 @@ const fails = []
 const check = (ok, msg) => (ok ? console.log('ok  ', msg) : (fails.push(msg), console.log('FAIL', msg)))
 const suffix = `${theme}-${width}`
 const shot = async (name, clip) => {
+  if (process.env.E2E_NO_SCREENSHOTS) return
   await page.waitForTimeout(300)
   const style = await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
   const file = `${out}/${prefix}-${name}-${suffix}.png`
@@ -107,10 +108,13 @@ for (const id of ['img-sec-prompt', 'img-sec-params', 'img-sec-props']) {
   check((await section.getAttribute('data-collapsed')) === null, `${id} 展开内容`)
 }
 await shot('2-stack-detail', page.getByTestId('gallery-detail'))
+const slideImages = () => page.getByTestId('gallery-stack-slide').evaluateAll((slides) => slides.map((slide) => !!slide.querySelector('img')))
+check((await slideImages()).join() === 'true,false,true,true', '封面在末页时只加载末页、前页和首页')
 await page.getByTestId('gallery-stack-carousel').hover()
 await page.getByTestId('gallery-stack-next').click()
 await page.waitForTimeout(500)
 check((await counter.innerText()).trim() === '1 / 4', `‹ › 翻页（${await counter.innerText()}）`)
+check((await slideImages()).join() === 'true,true,false,true', '翻到首页后相邻图片随之切换')
 
 await rainV1.click({ button: 'right', position: { x: 30, y: 60 } })
 await menu().waitFor()

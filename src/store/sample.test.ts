@@ -1,10 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setLang } from '@/i18n'
 import { introDoc, sampleDoc } from './sample'
 import { allSections, normalizeDoc } from './doc'
 import { exportDoc } from '@/lib/nai'
 import { naiDupChips } from '@/lib/cleanup'
 
 describe('release introduction', () => {
+  afterEach(() => setLang('zh'))
+
+  it.each(['zh', 'en'] as const)('preserves the complete %s document', async (lang) => {
+    await setLang(lang)
+    const json = JSON.stringify(introDoc(), (key, value) => key === 'id' || key === 'createdAt' ? undefined : value)
+    expect(JSON.parse(json)).toMatchSnapshot()
+  })
+
   it('keeps an immediately usable two-character sample through normalization', () => {
     const doc = normalizeDoc(introDoc())
     expect(doc.characters.map((c) => [c.name, c.gender, c.color])).toEqual([['芙莉莲', 'female', 'lime'], ['菲伦', 'female', 'violet']])

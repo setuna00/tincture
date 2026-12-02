@@ -36,7 +36,16 @@ async function encodeVibe(init) {
   return new Response(new TextEncoder().encode(`demo-vibe ${req.model} ${req.information_extracted}`), { status: 200, headers: { 'content-type': 'application/octet-stream' } })
 }
 
-/** These stored ZIP fixtures omit CRC because the reader does not validate it; do not assume they are general-purpose archives. */
+function crc32(b) {
+  let c = 0xffffffff
+  for (let i = 0; i < b.length; i++) {
+    c ^= b[i]
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** Stored (uncompressed) ZIP with real CRCs, shaped like NAI's tool responses. */
 function makeZip(files) {
   const enc = new TextEncoder()
   const parts = []
@@ -47,6 +56,8 @@ function makeZip(files) {
     const local = new Uint8Array(30 + name.length)
     const lv = new DataView(local.buffer)
     lv.setUint32(0, 0x04034b50, true)
+    const crc = crc32(f.data)
+    lv.setUint32(14, crc, true)
     lv.setUint32(18, f.data.length, true)
     lv.setUint32(22, f.data.length, true)
     lv.setUint16(26, name.length, true)
@@ -54,6 +65,7 @@ function makeZip(files) {
     const cd = new Uint8Array(46 + name.length)
     const cv = new DataView(cd.buffer)
     cv.setUint32(0, 0x02014b50, true)
+    cv.setUint32(16, crc, true)
     cv.setUint32(20, f.data.length, true)
     cv.setUint32(24, f.data.length, true)
     cv.setUint16(28, name.length, true)
@@ -255,6 +267,8 @@ async function generate(init) {
   const p = { ...req.parameters }
   if (p.upscaled_enhance) Object.assign(p, maxEnhanceTarget(p.width, p.height))
   const n = p.n_samples ?? 1
+  const failSample = window.__naiFailSample
+  window.__naiFailSample = undefined
   const steps = p.steps ?? 23
   const medium = req.model.endsWith('-medium')
   const model = medium ? MODELS['v5-full'] : Object.values(MODELS).find((m) => m.api === req.model)
@@ -293,6 +307,10 @@ async function generate(init) {
         images.forEach((image, i) => send({ event_type: 'intermediate', samp_ix: i, step_ix: s, gen_id: 'demo', sigma: 1 - s / steps, image }))
       }
       for (let i = 0; i < n; i++) {
+        if (i === failSample?.index) {
+          send({ event_type: 'error', samp_ix: i, message: failSample.message })
+          continue
+        }
         const c = fulls[i]
         const g = c.getContext('2d')
         const meta = {

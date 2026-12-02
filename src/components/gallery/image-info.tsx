@@ -1,11 +1,14 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useMemo, type ClipboardEvent, type ReactNode } from 'react'
 import { SubSection } from '@/components/assistant/panel'
 import { CopyButton } from '@/components/copy-button'
 import { Tip } from '@/components/tip'
 import { tokenFacet, toggleFacet } from '@/lib/gallery'
+import { characterLabel } from '@/lib/character-label'
 import { exportDoc, type OutToken } from '@/lib/nai'
 import { SAMPLER_NAMES } from '@/lib/nai-image'
-import { modelName } from '@/lib/nai-models'
+import { isV5FullMedium, modelName } from '@/lib/nai-models'
 import { effectiveSettings } from '@/lib/nai-write'
 import { formatTime } from '@/lib/format-time'
 import { cn } from '@/lib/utils'
@@ -16,6 +19,7 @@ const formatSize = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFix
 const FORMAT: Record<string, string> = { 'image/webp': 'WebP', 'image/png': 'PNG', 'image/jpeg': 'JPEG' }
 
 export function InfoSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  useTranslation()
   return (
     <SubSection id={id} title={title}>
       {children}
@@ -24,7 +28,13 @@ export function InfoSection({ id, title, children }: { id: string; title: string
 }
 
 export function ImagePrompts({ img, filterable }: { img: GenImage; filterable?: boolean }) {
-  const boxes = useMemo(() => exportDoc(img.doc).filter((b) => b.text), [img])
+  const { i18n } = useTranslation()
+  const boxes = useMemo(() => exportDoc(img.doc).filter((b) => b.text).map((box) => ({
+    ...box,
+    label: i18n.language === 'zh' ? box.label : box.char
+      ? `${characterLabel(img.doc, box.char)} · ${box.field === 'prompt' ? tr('editor.exportPanel.positive') : tr('storage.negative')}`
+      : box.field === 'prompt' ? tr('editor.labels.positive') : tr('editor.labels.negativeUc'),
+  })), [img, i18n.language])
   if (!boxes.length) return null
   return (
     <InfoSection id="img-sec-prompt" title="Prompt">
@@ -86,6 +96,7 @@ function chipsText(items: readonly ChipItem[], a: number, b: number): string {
 const CHIP = 'inline-flex max-w-full items-start gap-1 rounded-md border px-1.5 py-0.5 text-[12px] leading-4 break-words transition-colors duration-(--dur)'
 
 function PromptChips({ img, tokens }: { img: GenImage; tokens: OutToken[] }) {
+  useTranslation()
   const filters = useGalleryUi((s) => s.filters)
   const items = useMemo(() => chipItems(tokens), [tokens])
   const facts = factsFor(img)
@@ -137,19 +148,20 @@ function PromptChips({ img, tokens }: { img: GenImage; tokens: OutToken[] }) {
 }
 
 export function ImageParams({ img }: { img: GenImage }) {
+  useTranslation()
   const s = effectiveSettings(img.doc.settings)
   const g = s.gen
   const chips: [string, string][] = [
-    [modelName(s.model) + (s.model === 'v5-full' && s.effort === 'medium' ? ' · Medium' : ''), '模型'],
-    [`${img.width} × ${img.height}`, '尺寸（宽 × 高）'],
-    [`${g.steps} 步`, '步数（Steps）'],
-    [`引导 ${g.scale}`, 'Prompt Guidance：越高越贴近 prompt'],
+    [modelName(s.model) + (isV5FullMedium(s) ? ' · Medium' : ''), tr('gallery.imageInfo.model')],
+    [`${img.width} × ${img.height}`, tr('gallery.imageInfo.resolutionWidthHeight')],
+    [tr('gallery.imageInfo.steps', { v0: g.steps, count: g.steps }), tr('gallery.imageInfo.steps2')],
+    [tr('gallery.imageInfo.guidance', { v0: g.scale }), tr('gallery.imageInfo.promptGuidanceHigherValuesFollowThePrompt')],
     ...(g.cfgRescale ? [[`Rescale ${g.cfgRescale}`, 'Prompt Guidance Rescale'] as [string, string]] : []),
-    [SAMPLER_NAMES[g.sampler] ?? g.sampler, '采样器（Sampler）'],
-    [`seed ${img.seed}`, 'Seed：参数相同时，同一个 Seed 生成同一张图'],
+    [SAMPLER_NAMES[g.sampler] ?? g.sampler, tr('gallery.imageInfo.sampler')],
+    [`seed ${img.seed}`, tr('gallery.imageInfo.seedIdenticalParametersAndSeedProduceThe')],
   ]
   return (
-    <InfoSection id="img-sec-params" title="参数">
+    <InfoSection id="img-sec-params" title={tr('gallery.imageInfo.parameters')}>
       <div className="flex flex-wrap gap-1.5" data-testid="gallery-params">
         {chips.map(([text, tip]) => (
           <Tip key={tip} label={tip}>
@@ -162,27 +174,29 @@ export function ImageParams({ img }: { img: GenImage }) {
 }
 
 export function ImageProps({ img, batch, imported }: { img: GenImage; batch: number; imported?: boolean }) {
+  useTranslation()
   return (
-    <InfoSection id="img-sec-props" title="属性">
+    <InfoSection id="img-sec-props" title={tr('gallery.imageInfo.properties')}>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]" data-testid="gallery-props">
-        {img.version != null && !imported && <Prop k="版本">v{img.version}</Prop>}
-        <Prop k="大小">{formatSize(img.size)}</Prop>
-        <Prop k="格式">{FORMAT[img.mime] ?? (img.mime || '—')}</Prop>
-        <Prop k="尺寸">
+        {img.version != null && !imported && <Prop k={tr('gallery.imageInfo.version')}>v{img.version}</Prop>}
+        <Prop k={tr('gallery.imageInfo.size')}>{formatSize(img.size)}</Prop>
+        <Prop k={tr('gallery.imageInfo.format')}>{FORMAT[img.mime] ?? (img.mime || '—')}</Prop>
+        <Prop k={tr('gallery.imageInfo.resolution')}>
           {img.width} × {img.height}
         </Prop>
         {batch > 1 && (
-          <Prop k="第几张">
+          <Prop k={tr('gallery.imageInfo.imageNumber')}>
             {img.index + 1} / {batch}
           </Prop>
         )}
-        <Prop k={imported ? '导入时间' : '生成时间'}>{formatTime(img.createdAt)}</Prop>
+        <Prop k={imported ? tr('gallery.imageInfo.importTime') : tr('gallery.imageInfo.generationTime')}>{formatTime(img.createdAt)}</Prop>
       </dl>
     </InfoSection>
   )
 }
 
 function Prop({ k, children }: { k: string; children: ReactNode }) {
+  useTranslation()
   return (
     <>
       <dt className="text-ink-2">{k}</dt>

@@ -1,18 +1,53 @@
 import { describe, expect, it } from 'vitest'
 import { parsePrompt, toChip } from '@/lib/nai'
 import { blankDoc } from '@/store/sample'
-import { DOC_PRESETS, presetDoc } from '@/store/presets'
+import { newBlankDoc } from '@/store/new-doc'
+import { newDocSettings, usePrefs } from '@/store/prefs'
+import { normalizeDoc } from '@/store/doc'
+import { t } from '@/i18n'
+import { emptyDoc } from './empty-doc'
 import { hasChips, isUnsaved, sameDocContent } from './doc-equal'
 
 const chip = (text: string) => toChip(parsePrompt(text)[0])
 
 describe('未保存怎么算', () => {
-  it('没存过：有 tag 才算未保存', () => {
-    const d = blankDoc()
+  it.each([newBlankDoc, blankDoc])('没存过：只有新建时的内容不算改动，添加 tag 后算（%s）', (makeBlank) => {
+    const d = makeBlank()
+    d.meta = { ...d.meta, createdAt: 1, docId: 'd_test' }
     expect(isUnsaved(d, undefined)).toBe(false)
     d.base.prompt[0].chips.push(chip('1girl'))
     expect(hasChips(d)).toBe(true)
     expect(isUnsaved(d, undefined)).toBe(true)
+  })
+
+  it.each([newBlankDoc, blankDoc, () => emptyDoc(t('common.untitled'), newDocSettings())])('只添加了参考图也算改动（%s）', (makeBlank) => {
+    const d = makeBlank()
+    expect(isUnsaved(d, undefined)).toBe(false)
+    d.settings.baseImage = { image: 'test-image', width: 64, height: 64 }
+    expect(isUnsaved(d, undefined)).toBe(true)
+  })
+
+  it('fills new setting defaults into the stored blank baseline of an untouched document', () => {
+    const d = newBlankDoc()
+    // Simulate a draft written before `effort` existed: neither copy has the key.
+    delete (d.settings as Partial<typeof d.settings>).effort
+    delete (d.meta.blankSettings as Partial<typeof d.settings>).effort
+    expect(isUnsaved(normalizeDoc(d), undefined)).toBe(false)
+  })
+
+  it('按新文档的默认参数比较，只改步数也算改动', () => {
+    const previous = usePrefs.getState().docDefaults
+    const settings = newBlankDoc().settings
+    settings.gen = { ...settings.gen, steps: 18 }
+    try {
+      usePrefs.setState({ docDefaults: settings })
+      const d = newBlankDoc()
+      expect(isUnsaved(d, undefined)).toBe(false)
+      d.settings.gen.steps += 1
+      expect(isUnsaved(d, undefined)).toBe(true)
+    } finally {
+      usePrefs.setState({ docDefaults: previous })
+    }
   })
 
   it('存过：按内容比，键的顺序、undefined 和没有这个键不算改动；createdAt / forkedFrom / docId 不算内容', () => {
@@ -48,20 +83,12 @@ describe('未保存怎么算', () => {
   })
 })
 
-describe('新建的预设', () => {
-  it('只有区块名、没有 tag；负面一个「负面」；多人带两个女角色', () => {
-    for (const p of DOC_PRESETS) {
-      const d = presetDoc(p)
-      expect(hasChips(d)).toBe(false)
-      expect(d.base.prompt.map((s) => s.name)).toEqual(p.pos.map(([n]) => n))
-      expect(d.base.uc.map((s) => s.name)).toEqual(['负面'])
-      expect(d.characters).toHaveLength(p.characters)
-    }
-    const multi = presetDoc(DOC_PRESETS.find((p) => p.id === 'multi')!)
-    expect(multi.characters.map((c) => [c.gender, c.prompt.map((s) => s.name)])).toEqual([
-      ['female', ['外观']],
-      ['female', ['外观']],
-    ])
-    expect(multi.characters[0].color).not.toBe(multi.characters[1].color)
+describe('新建的空白文档', () => {
+  it('一个空的「新区块」、负面一个「负面」、没有角色', () => {
+    const d = newBlankDoc()
+    expect(hasChips(d)).toBe(false)
+    expect(d.base.prompt.map((s) => s.name)).toEqual(['新区块'])
+    expect(d.base.uc.map((s) => s.name)).toEqual(['负面'])
+    expect(d.characters).toHaveLength(0)
   })
 })

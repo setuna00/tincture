@@ -81,7 +81,7 @@ export function createSearcher(tags: SearchEntry[]) {
 
     if (isAscii && q.length >= 3 && hits.size < limit) {
       const idxs = uf.filter(names, q)
-      if (idxs) for (const i of idxs.slice(0, 200)) if (!hits.has(i)) add(i, 200, 'fuzzy')
+      if (idxs) for (const i of idxs.slice(0, 200)) if (!noise[i] && !hits.has(i)) add(i, 200, 'fuzzy')
     }
 
     return [...hits.values()]

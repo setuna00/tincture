@@ -1,19 +1,21 @@
+import { currentLang, t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { Command as CommandPrimitive } from 'cmdk'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { looksLikePromptString } from '@/lib/nai'
-import { SUGGEST_MAX, SUGGEST_PAGE, pageCount, pageKey, pageMove, pageOf } from '@/lib/suggest-paging'
+import { SUGGEST_MAX, SUGGEST_PAGE, pageCount, pageKey, pageMove, pageOf, selectionAfterSearch } from '@/lib/suggest-paging'
 import { TagName } from '@/components/tag-name'
 import { countLabel, searchTags, type Suggestion } from '@/lib/tagdb'
 import type { TagEntry } from '@/types'
 
 const VIA_LABEL: Record<Suggestion['via'], string | null> = {
   name: null,
-  alias: '别名',
+  get alias() { return tr('editor.tagSuggest.alias') },
   zh: null,
-  pinyin: '拼音',
-  fuzzy: '近似',
+  get pinyin() { return tr('editor.tagSuggest.pinyin') },
+  get fuzzy() { return tr('editor.tagSuggest.similar') },
 }
 
 export interface TagSuggestState {
@@ -22,7 +24,6 @@ export interface TagSuggestState {
   selected: string
   setSelected(v: string): void
   pick(name?: string): TagEntry | undefined
-  enterPick(): TagEntry | undefined
   enterPickLatest(): TagEntry | undefined | Promise<TagEntry | undefined>
   pickLatest(): TagEntry | undefined | Promise<TagEntry | undefined>
   markNav(): void
@@ -32,7 +33,7 @@ export function useTagSuggest(query: string, exclude?: string, only?: (t: TagEnt
   const [results, setResults] = useState<Suggestion[]>([])
   const [resultsFor, setResultsFor] = useState('')
   const [selected, setSelected] = useState('')
-  const [navAt, setNavAt] = useState<string | null>(null)
+  const navAt = useRef<string | null>(null)
   const q = query.trim()
   const searching = !!q && !looksLikePromptString(q)
 
@@ -43,13 +44,16 @@ export function useTagSuggest(query: string, exclude?: string, only?: (t: TagEnt
     })
 
   useEffect(() => {
+    // Paging marks belong to one query: retyping the same text later starts from the first row again.
+    if (navAt.current !== q) navAt.current = null
     if (!searching) return
     let alive = true
     search(q).then((r) => {
       if (!alive) return
       setResults(r)
       setResultsFor(q)
-      setSelected(r[0]?.tag.name ?? '')
+      const navigated = navAt.current === q
+      setSelected((name) => selectionAfterSearch(r, results.findIndex((hit) => hit.tag.name === name), navigated))
     })
     return () => {
       alive = false
@@ -59,32 +63,26 @@ export function useTagSuggest(query: string, exclude?: string, only?: (t: TagEnt
 
   const pick = (name = selected) => (searching ? results.find((r) => r.tag.name === name)?.tag : undefined)
   const typed = q.toLowerCase().replace(/_/g, ' ').replace(/^artist:\s*/, '')
-  const enterPick = () => {
-    const tag = pick()
-    if (!tag) return undefined
-    if (navAt === q) return tag
-    return resultsFor === q && tag.name.startsWith(typed) ? tag : undefined
+  const pickLatest = () => {
+    if (!searching) return undefined
+    if (resultsFor === q) return pick()
+    const index = navAt.current === q ? results.findIndex((hit) => hit.tag.name === selected) : 0
+    return search(q).then((r) => r[Math.max(0, Math.min(index, r.length - 1))]?.tag)
   }
+  const prefixMatch = (tag?: TagEntry) => tag?.name.startsWith(typed) ? tag : undefined
   return {
     searching,
     results: searching ? results : [],
     selected,
     setSelected,
     pick,
-    enterPick,
     enterPickLatest: () => {
-      if (!searching || navAt === q || resultsFor === q) return enterPick()
-      return search(q).then((r) => {
-        const tag = r[0]?.tag
-        return tag && tag.name.startsWith(typed) ? tag : undefined
-      })
+      const result = pickLatest()
+      if (navAt.current === q) return result
+      return result instanceof Promise ? result.then(prefixMatch) : prefixMatch(result)
     },
-    pickLatest: () => {
-      if (!searching) return undefined
-      if (navAt === q || resultsFor === q) return pick()
-      return search(q).then((r) => r[0]?.tag)
-    },
-    markNav: () => setNavAt(q),
+    pickLatest,
+    markNav: () => { navAt.current = q },
   }
 }
 
@@ -105,6 +103,7 @@ interface Props {
 type Row = { value: string; hit?: Suggestion; node?: ReactNode }
 
 export function TagSuggest({ s, open, onPick, idle, hints, children, isolate, extra = [], contentClassName = 'w-80', sideOffset = 6, testId = 'tag-suggest' }: Props) {
+  useTranslation()
   const hits: Row[] = s.searching ? s.results.map((hit) => ({ value: hit.tag.name, hit })) : []
   const rows: Row[] = s.searching ? [...hits.slice(0, SUGGEST_PAGE), ...extra, ...hits.slice(SUGGEST_PAGE)] : []
   const show = open && (s.searching ? rows.length > 0 : !!idle)
@@ -188,9 +187,9 @@ export function TagSuggest({ s, open, onPick, idle, hints, children, isolate, ex
                 {shown.map((r) =>
                   r.hit ? (
                     <CommandItem key={r.value} value={r.value} onSelect={(v) => onPick(s.pick(v) ?? r.hit!.tag)} className="gap-2 [&>svg:last-child]:hidden">
-                      <TagName en={r.hit.tag.name} zh={r.hit.tag.zh} className="min-w-0" />
+                      <TagName en={r.hit.tag.name} zh={currentLang() === 'zh' ? r.hit.tag.zh : undefined} className="min-w-0" />
                       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                        {r.hit.tag.category === 'artist' && <span className="rounded bg-surface-2 px-1 text-[11px] text-ink-2">画师</span>}
+                        {r.hit.tag.category === 'artist' && <span className="rounded bg-surface-2 px-1 text-[11px] text-ink-2">{tr('editor.tagSuggest.artist')}</span>}
                         {VIA_LABEL[r.hit.via] && <span className="rounded bg-surface-2 px-1 text-[11px] text-ink-2">{VIA_LABEL[r.hit.via]}</span>}
                         <span className="text-[11px] text-ink-2 tabular-nums">{countLabel(r.hit.tag)}</span>
                       </span>

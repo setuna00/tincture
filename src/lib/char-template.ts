@@ -1,42 +1,110 @@
+import { currentLang, t as tr } from '@/i18n'
 import type { CharacterTemplate } from '@/store/library'
 import type { Character, Chip, Section, SectionColor } from '@/types'
 import { defOfValue, sameGender, sameGenderExtra, takeGender, type GenderValue } from './gender'
 import { newId, parsePrompt, toChip } from './nai'
-import { sameChips } from './template-link'
+import { sameChipContent } from './template-link'
 
-type Content = Pick<Character, 'gender' | 'genderExtra' | 'prompt' | 'uc'>
+type Content = Pick<Character, 'gender' | 'genderExtra' | 'prompt' | 'uc' | 'baseSections'>
+type Sec = Pick<Section, 'chips' | 'muted'>
 
 export function sameSections(a: readonly Section[], b: readonly Section[]): boolean {
-  return a.length === b.length && a.every((s, i) => s.id === b[i].id && !!s.muted === !!b[i].muted && sameChips(s.chips, b[i].chips))
+  return a.length === b.length && a.every((s, i) => s.id === b[i].id && !!s.muted === !!b[i].muted && sameChipContent(s.chips, b[i].chips))
 }
 
-export const sameCharacterContent = (a: Content, b: Content) =>
-  a.gender === b.gender && sameGenderExtra(a.genderExtra, b.genderExtra) && sameSections(a.prompt, b.prompt) && sameSections(a.uc, b.uc)
+/** Sections that came from the linked template; without a record every section counts, as before base sections existed. */
+export const baseIds = (c: Pick<Character, 'prompt' | 'uc' | 'baseSections'>): Set<string> => new Set(c.baseSections ?? [...c.prompt, ...c.uc].map((s) => s.id))
+
+/** Image-specific sections (added after the template) may change freely; only the template's own sections and gender count as edits. */
+export function sameCharacterContent(a: Content, b: Content): boolean {
+  if (a.gender !== b.gender || !sameGenderExtra(a.genderExtra, b.genderExtra)) return false
+  const ia = baseIds(a)
+  const ib = baseIds(b)
+  return sameSections(a.prompt.filter((s) => ia.has(s.id)), b.prompt.filter((s) => ib.has(s.id))) && sameSections(a.uc.filter((s) => ia.has(s.id)), b.uc.filter((s) => ib.has(s.id)))
+}
+
+export const hasExtraSections = (c: Pick<Character, 'prompt' | 'uc' | 'baseSections'>) => {
+  const ids = baseIds(c)
+  return [...c.prompt, ...c.uc].some((s) => !ids.has(s.id))
+}
+
+const sameSec = (a: Sec, b: Sec) => !!a.muted === !!b.muted && sameChipContent(a.chips, b.chips)
+const sameSecList = (a: readonly Sec[], b: readonly Sec[]) => a.length === b.length && a.every((s, i) => sameSec(s, b[i]))
+
+/** The picked sections hold exactly the template's content (gender, sections in order, tags, toggles). */
+export function sameAsTemplate(c: Pick<Character, 'gender' | 'genderExtra' | 'prompt' | 'uc'>, picked: ReadonlySet<string>, t: Pick<CharacterTemplate, 'gender' | 'genderExtra' | 'prompt' | 'uc'>): boolean {
+  return (
+    c.gender === t.gender &&
+    sameGenderExtra(c.genderExtra, t.genderExtra) &&
+    sameSecList(c.prompt.filter((s) => picked.has(s.id)), t.prompt) &&
+    sameSecList(c.uc.filter((s) => picked.has(s.id)), t.uc)
+  )
+}
+
+/** Find the template's sections inside the character, in order and unchanged; null when any is missing or the gender differs. */
+export function matchTemplate(c: Pick<Character, 'gender' | 'genderExtra' | 'prompt' | 'uc'>, t: Pick<CharacterTemplate, 'gender' | 'genderExtra' | 'prompt' | 'uc'>): string[] | null {
+  if (c.gender !== t.gender || !sameGenderExtra(c.genderExtra, t.genderExtra)) return null
+  const ids: string[] = []
+  for (const box of ['prompt', 'uc'] as const) {
+    let i = 0
+    for (const ts of t[box]) {
+      while (i < c[box].length && !sameSec(c[box][i], ts)) i++
+      if (i >= c[box].length) return null
+      ids.push(c[box][i++].id)
+    }
+  }
+  return ids
+}
+
+/** Record base sections for linked characters from before they existed, and clear "edited" when the template's sections are all still intact. */
+export function rebaseCharacters<T extends Pick<Character, 'templateId' | 'templateEdited' | 'baseSections' | 'gender' | 'genderExtra' | 'prompt' | 'uc'>>(chars: readonly T[], templates: readonly CharacterTemplate[]): T[] {
+  let changed = false
+  const out = chars.map((c) => {
+    if (!c.templateId) return c
+    const t = templates.find((x) => x.id === c.templateId)
+    if (!t) return c
+    if (!c.templateEdited) {
+      if (c.baseSections) return c
+      changed = true
+      return { ...c, baseSections: [...c.prompt, ...c.uc].map((s) => s.id) }
+    }
+    const ids = matchTemplate(c, t)
+    if (!ids) return c
+    changed = true
+    const { templateEdited: _, ...rest } = c
+    return { ...rest, baseSections: ids } as T
+  })
+  return changed ? out : (chars as T[])
+}
 
 function freshSections(list: readonly Section[]): Section[] {
   return list.map(({ textMode: _, ...s }) => ({ ...structuredClone(s), id: newId('s'), chips: s.chips.map((c) => ({ ...c, id: newId('c') })) }))
 }
 
 export function characterFromTemplate(t: CharacterTemplate): Character {
+  const prompt = freshSections(t.prompt)
+  const uc = freshSections(t.uc)
   const c: Character = {
     id: newId('ch'),
     name: t.name,
     gender: t.gender,
     ...(t.genderExtra ? { genderExtra: structuredClone(t.genderExtra) } : {}),
     color: t.color,
-    prompt: freshSections(t.prompt),
-    uc: freshSections(t.uc),
+    prompt,
+    uc,
     enabled: true,
     center: { x: 0.5, y: 0.5 },
     templateId: t.id,
+    baseSections: [...prompt, ...uc].map((s) => s.id),
   }
   if (t.note) c.note = t.note
   if (t.work) c.work = t.work
   return c
 }
 
-export function templateFromCharacter(c: Character, name: string): Omit<CharacterTemplate, 'id' | 'createdAt'> {
-  const strip = (list: readonly Section[]) => list.map(({ textMode: _, random: __, ...s }) => structuredClone(s))
+/** `picked` limits the template to those sections (the save box's checkboxes); omitted = every section. */
+export function templateFromCharacter(c: Character, name: string, picked?: ReadonlySet<string>): Omit<CharacterTemplate, 'id' | 'createdAt'> {
+  const strip = (list: readonly Section[]) => list.filter((s) => !picked || picked.has(s.id)).map(({ textMode: _, random: __, ...s }) => structuredClone(s))
   const t: Omit<CharacterTemplate, 'id' | 'createdAt'> = { name, gender: c.gender, color: c.color, prompt: strip(c.prompt), uc: strip(c.uc) }
   if (c.genderExtra) t.genderExtra = structuredClone(c.genderExtra)
   if (c.note) t.note = c.note
@@ -58,7 +126,7 @@ export interface NewCharacterInput {
 export function templateFromPrompt(input: NewCharacterInput): Omit<CharacterTemplate, 'id' | 'createdAt'> {
   const { color } = input
   const section = (name: string, chips: Chip[]): Section => ({ id: newId('s'), name, color, muted: false, chips })
-  const pos = [section('外观', parsePrompt(input.positive).map(toChip))]
+  const pos = [section(tr('editor.charTemplate.appearance'), parsePrompt(input.positive).map(toChip))]
   const negChips = parsePrompt(input.negative).map(toChip)
   const def = defOfValue(input.gender)
   const taken = takeGender(pos, def ? [def] : [])
@@ -67,7 +135,7 @@ export function templateFromPrompt(input: NewCharacterInput): Omit<CharacterTemp
     gender: input.gender.gender,
     color,
     prompt: sameGender(taken, input.gender) ? taken.sections : pos,
-    uc: negChips.length ? [section('负面', negChips)] : [],
+    uc: negChips.length ? [section(tr('storage.negative'), negChips)] : [],
   }
   if (input.gender.genderExtra) t.genderExtra = structuredClone(input.gender.genderExtra)
   if (input.note?.trim()) t.note = input.note.trim()
@@ -76,13 +144,19 @@ export function templateFromPrompt(input: NewCharacterInput): Omit<CharacterTemp
   return t
 }
 
-export function characterTags(c: Pick<Character, 'prompt'>, isCharTag: (name: string) => boolean): string[] {
-  const out: string[] = []
+function* activeTagTexts(c: Pick<Character, 'prompt'>) {
   for (const s of c.prompt) {
     if (s.muted) continue
-    for (const x of s.chips) if (!x.disabled && x.weight > 0 && (x.type === 'tag' || x.type === 'interaction') && isCharTag(x.text) && !out.includes(x.text)) out.push(x.text)
+    for (const chip of s.chips) {
+      if (!chip.disabled && chip.weight > 0 && (chip.type === 'tag' || chip.type === 'interaction')) yield chip.text
+    }
   }
-  return out
+}
+
+export function characterTags(c: Pick<Character, 'prompt'>, isCharTag: (name: string) => boolean): string[] {
+  const tags = new Set<string>()
+  for (const text of activeTagTexts(c)) if (isCharTag(text)) tags.add(text)
+  return [...tags]
 }
 
 export interface WorkContext {
@@ -102,11 +176,7 @@ export interface CharacterDisplay {
 }
 
 export function characterDisplay(c: Pick<Character, 'name' | 'work' | 'prompt'>, ctx: WorkContext): CharacterDisplay {
-  const tags: string[] = []
-  for (const s of c.prompt) {
-    if (s.muted) continue
-    for (const x of s.chips) if (!x.disabled && x.weight > 0 && (x.type === 'tag' || x.type === 'interaction')) tags.push(ctx.canonical(x.text))
-  }
+  const tags = Array.from(activeTagTexts(c), (text) => ctx.canonical(text))
   const tag = tags.find((t) => ctx.isCharTag(t))
   const name = c.name.trim()
   const work = c.work?.trim()
@@ -114,12 +184,12 @@ export function characterDisplay(c: Pick<Character, 'name' | 'work' | 'prompt'>,
   if (!work && tag) {
     const ws = ctx.worksOf(tag)
     const w = ws.find((x) => tags.includes(x)) ?? ws[0]
-    if (w) read = ctx.workLabel(w)
+    if (w) read = currentLang() === 'en' ? w : ctx.workLabel(w)
   }
   const random = c.prompt.some((s) => s.random?.kind === 'char')
-  const label = tag ? ctx.charLabel(tag) : undefined
+  const label = tag ? currentLang() === 'en' ? tag : ctx.charLabel(tag) : undefined
   return {
-    name: name || (random ? (label ? `随机角色 · ${label}` : '随机角色') : label),
+    name: name || (random ? (label ? tr('editor.charTemplate.randomCharacter', { v0: label }) : tr('editor.charTemplate.randomCharacter2')) : label),
     nameFromTag: !name && (!!tag || random),
     work: work || read,
     workFromTag: !work && !!read,
@@ -129,7 +199,7 @@ export function characterDisplay(c: Pick<Character, 'name' | 'work' | 'prompt'>,
 export function workSuggestions(c: Pick<Character, 'prompt'>, ctx: WorkContext): { label: string; work: string; from: string }[] {
   const out: { label: string; work: string; from: string }[] = []
   for (const tag of characterTags(c, ctx.isCharTag))
-    for (const work of ctx.worksOf(tag)) if (!out.some((x) => x.work === work)) out.push({ label: ctx.workLabel(work), work, from: tag })
+    for (const work of ctx.worksOf(tag)) if (!out.some((x) => x.work === work)) out.push({ label: currentLang() === 'en' ? work : ctx.workLabel(work), work, from: tag })
   return out
 }
 

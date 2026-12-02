@@ -8,7 +8,11 @@ export interface ZipEntry {
 
 export const ZIP_MAX_ENTRIES = 1000
 
-export async function readZip(buf: ArrayBuffer | Uint8Array): Promise<ZipEntry[]> {
+/**
+ * strict (default) also checks each entry's CRC and uncompressed size: use it for files the user imports.
+ * NAI responses pass strict: false, since a paid result should not be dropped over a bad CRC; structural checks still apply.
+ */
+export async function readZip(buf: ArrayBuffer | Uint8Array, { strict = true }: { strict?: boolean } = {}): Promise<ZipEntry[]> {
   const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
   // ZIP comments follow EOCD, so search backward for its signature instead of assuming a fixed final offset.
@@ -27,30 +31,44 @@ export async function readZip(buf: ArrayBuffer | Uint8Array): Promise<ZipEntry[]
   const budget = inflateBudget()
   const out: ZipEntry[] = []
   for (let k = 0; k < count; k++) {
-    if (dv.getUint32(at, true) !== 0x02014b50) throw new Error('bad zip directory')
+    if (at + 46 > eocd || dv.getUint32(at, true) !== 0x02014b50) throw new Error('bad zip directory')
+    const flags = dv.getUint16(at + 8, true)
     const method = dv.getUint16(at + 10, true)
+    if ((flags & 1) || (method !== 0 && method !== 8)) throw new Error('unsupported zip entry')
+    const crc = dv.getUint32(at + 16, true)
     const size = dv.getUint32(at + 20, true)
+    const uncompressed = dv.getUint32(at + 24, true)
     const nameLen = dv.getUint16(at + 28, true)
     const extraLen = dv.getUint16(at + 30, true)
     const commentLen = dv.getUint16(at + 32, true)
     const local = dv.getUint32(at + 42, true)
+    if (size === 0xffffffff || uncompressed === 0xffffffff || local === 0xffffffff) throw new Error('bad zip entry: unsupported ZIP64')
+    const next = at + 46 + nameLen + extraLen + commentLen
+    if (next > eocd) throw new Error('bad zip directory')
     const name = dec.decode(b.subarray(at + 46, at + 46 + nameLen))
-    at += 46 + nameLen + extraLen + commentLen
+    at = next
+    if (local + 30 > b.length || dv.getUint32(local, true) !== 0x04034b50) throw new Error('bad zip local header')
     // Local filename/extra lengths may differ from central-directory lengths; use the local lengths for the data offset.
     const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true)
-    const raw = b.subarray(start, start + size)
+    if (start + size > b.length) throw new Error('bad zip data range')
     if (name.endsWith('/')) continue
-    if (method === 8) out.push({ name, data: await inflate(raw, 'deflate-raw', budget) })
+    const raw = b.subarray(start, start + size)
+    let data: Uint8Array
+    if (method === 8) data = await inflate(raw, 'deflate-raw', budget)
     else {
+      if (strict && size !== uncompressed) throw new Error('bad zip entry size')
       spend(budget, raw.byteLength)
-      out.push({ name, data: raw.slice() })
+      data = raw.slice()
     }
+    if (strict && data.length !== uncompressed) throw new Error('bad zip entry size')
+    if (strict && crc32(data) !== crc) throw new Error('bad zip entry CRC')
+    out.push({ name, data })
   }
   return out
 }
 
 let crcTable: Uint32Array | null = null
-function crc32(b: Uint8Array): number {
+export function crc32(b: Uint8Array): number {
   if (!crcTable) {
     crcTable = new Uint32Array(256)
     for (let n = 0; n < 256; n++) {

@@ -1,3 +1,6 @@
+import { treeLabel } from '@/lib/tree-label'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Cancel01Icon, Search01Icon } from '@hugeicons/core-free-icons'
@@ -61,6 +64,7 @@ function locatable(results: Suggestion[], q: string, c: Catalog, tree: ListNode,
 }
 
 export function DiscoverSearch({ catalog, tree, custom, onLocate }: { catalog: Catalog | null; tree: ListNode; custom: UserList | null; onLocate: (name: string) => void }) {
+  useTranslation()
   const [q, setQ] = useState('')
   const [results, setResults] = useState<{ q: string; list: Suggestion[] }>({ q: '', list: [] })
   const [open, setOpen] = useState(false)
@@ -83,17 +87,18 @@ export function DiscoverSearch({ catalog, tree, custom, onLocate }: { catalog: C
     }
   }, [q])
   const hits = useMemo(() => (catalog && results.q ? locatable(results.list, results.q, catalog, tree, custom, maxLevel) : []), [catalog, results, tree, custom, maxLevel])
+  const settled = results.q === q
   const pick = (h: Hit | undefined) => {
-    if (!h) return
+    if (!settled || !h) return
     setOpen(false)
     onLocate(h.tag.name.toLowerCase())
     input.current?.blur()
   }
-  const settled = results.q === q
   const show = open && !!q.trim() && !!catalog && (hits.length > 0 || settled)
   const label = (h: Hit) => {
-    const leaf = h.paths[0] === UNASSIGNED_PATH ? UNASSIGNED : (findNode(tree, h.paths[0])?.title ?? '')
-    return h.paths.length > 1 ? `${leaf} · ${h.paths.length} 处` : leaf
+    const title = h.paths[0] === UNASSIGNED_PATH ? UNASSIGNED : (findNode(tree, h.paths[0])?.title ?? '')
+    const leaf = custom ? title : treeLabel(title)
+    return h.paths.length > 1 ? tr('discover.search.locations', { v0: leaf, v1: h.paths.length }) : leaf
   }
   return (
     <div className="relative" data-locate-keep="">
@@ -103,7 +108,7 @@ export function DiscoverSearch({ catalog, tree, custom, onLocate }: { catalog: C
       <Input
         ref={input}
         className="pr-7 pl-8"
-        placeholder="搜索 tag / 中文 / 拼音"
+        placeholder={tr('discover.search.placeholder')}
         value={q}
         onChange={(e) => {
           setQ(e.target.value)
@@ -137,7 +142,7 @@ export function DiscoverSearch({ catalog, tree, custom, onLocate }: { catalog: C
             setQ('')
             input.current?.focus()
           }}
-          aria-label="清空搜索"
+          aria-label={tr('discover.search.clear')}
         >
           <Icon icon={Cancel01Icon} size={14} />
         </button>
@@ -168,18 +173,18 @@ export function DiscoverSearch({ catalog, tree, custom, onLocate }: { catalog: C
                 <TagName en={h.tag.name} zh={h.tag.zh} className="min-w-0 flex-1" />
                 {h.from && (
                   <span className="shrink-0 text-[11px] text-ink-2" data-testid="discover-search-from">
-                    旧写法 {h.from}
+                    {tr('discover.search.oldName', { name: h.from })}
                   </span>
                 )}
                 <span className="max-w-32 shrink-0 truncate text-[11px] text-ink-2">{label(h)}</span>
-                <span className={cn('w-9 shrink-0 text-right text-[11px] text-ink-2 tabular-nums')}>{h.tag.count < 0 ? '未识别' : countLabel(h.tag)}</span>
+                <span className={cn('w-9 shrink-0 text-right text-[11px] text-ink-2 tabular-nums')}>{h.tag.count < 0 ? tr('discover.search.unknown') : countLabel(h.tag)}</span>
               </div>
             ))}
             {hits.length || !settled ? (
-              <p className="px-2 pt-1 pb-0.5 text-[11px] text-ink-2">↵ 跳转到第一处 · 多处出现时可在下方逐个跳转</p>
+              <p className="px-2 pt-1 pb-0.5 text-[11px] text-ink-2">{tr('discover.search.jumpHint')}</p>
             ) : (
               <p className="px-2 py-2 text-[12px] text-ink-2" data-testid="discover-search-none">
-                此 list 中未找到匹配「{q.trim()}」的 tag
+                {tr('discover.search.noMatches', { query: q.trim() })}
               </p>
             )}
           </motion.div>

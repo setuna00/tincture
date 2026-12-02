@@ -89,7 +89,6 @@ interface RunState {
   results: Record<string, Results>
   poolLocks: Record<string, string[]>
   history: Record<string, { at: number; results: Results }[]>
-  rollSeq: number
   set(patch: Partial<Omit<RunState, 'set'>>): void
 }
 
@@ -100,7 +99,6 @@ export const useGachaRun = create<RunState>()((set) => ({
   results: {},
   poolLocks: {},
   history: {},
-  rollSeq: 0,
   set: (patch) => set(patch),
 }))
 

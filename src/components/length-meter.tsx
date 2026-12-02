@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 // NovelAI shares one token budget across base and character positive prompts, and another across their negative prompts.
 import { useState } from 'react'
 import { Alert02Icon, AlertCircleIcon } from '@hugeicons/core-free-icons'
@@ -22,6 +24,7 @@ export function TokenNum({ m, failed }: { m: MeterData; failed: boolean }) {
 }
 
 export function OverIcon({ m }: { m: MeterData }) {
+  useTranslation()
   if (!isOver(m)) return null
   return (
     <Tooltip>
@@ -30,9 +33,7 @@ export function OverIcon({ m }: { m: MeterData }) {
           <Icon icon={Alert02Icon} size={14} />
         </span>
       </TooltipTrigger>
-      <TooltipContent side="left">
-        超出 {m.total! - m.limit} token（{m.total} / {m.limit}），NAI 将截断超出部分
-      </TooltipContent>
+      <TooltipContent side="left">{tr('common.overLimit', { count: m.total! - m.limit, v1: m.total, v2: m.limit })}</TooltipContent>
     </Tooltip>
   )
 }

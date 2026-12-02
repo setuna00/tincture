@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 
 const { fake, shown } = vi.hoisted(() => {
@@ -31,18 +31,35 @@ vi.stubGlobal('localStorage', {
   setItem: (k: string, v: string) => void data.set(k, v),
   removeItem: (k: string) => void data.delete(k),
 })
-const { safeStorage, startSecrets } = await import('./storage')
+let safeStorage: typeof import('./storage').safeStorage
 
 const aiState = (services: object[], extra: object = {}) => JSON.stringify({ state: { services, current: null, rules: [], analysis: false, ...extra }, version: 1 })
 const flush = () => new Promise((ok) => setTimeout(ok, 0))
 
-beforeAll(async () => {
-  data.set('pe:ai', aiState([{ id: 'ai_1', preset: 'deepseek', url: '', model: 'deepseek-chat', key: 'sk-old-1' }, { id: 'ai_2', preset: 'novelai', url: '', model: 'glm-4-6', key: '' }]))
-  data.set('pe:nai', JSON.stringify({ state: { token: 'pst-old', stream: false }, version: 1 }))
-  await startSecrets()
+beforeEach(() => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  data.clear()
+  shown.clear()
+  fake.enabled = true
+  for (const box of [fake.token, fake.aiKeys]) {
+    box.value = ''
+    box.fail = false
+    box.get.mockReset().mockImplementation(async () => box.value)
+  }
 })
 
+async function migrateLegacySecrets() {
+  data.set('pe:ai', aiState([{ id: 'ai_1', preset: 'deepseek', url: '', model: 'deepseek-chat', key: 'sk-old-1' }, { id: 'ai_2', preset: 'novelai', url: '', model: 'glm-4-6', key: '' }]))
+  data.set('pe:nai', JSON.stringify({ state: { token: 'pst-old', stream: false }, version: 1 }))
+  const storage = await import('./storage')
+  await storage.startSecrets()
+  safeStorage = storage.safeStorage
+}
+
 describe('API Key（pe:ai）', () => {
+  beforeEach(migrateLegacySecrets)
+
   it('启动时：localStorage 里的明文搬进加密存储，localStorage 只留空的；读的时候拼回去', () => {
     expect(fake.aiKeys.value).toBe('{"ai_1":"sk-old-1"}')
     expect(data.get('pe:ai')).not.toContain('sk-old-1')
@@ -83,6 +100,8 @@ describe('API Key（pe:ai）', () => {
 })
 
 describe('NAI token（pe:nai）照旧', () => {
+  beforeEach(migrateLegacySecrets)
+
   it('启动时搬走明文；写进来的 token 交给主进程，localStorage 里是空的', async () => {
     expect(fake.token.value).toBe('pst-old')
     expect(JSON.parse(data.get('pe:nai')!).state).toEqual({ token: '', stream: false })
@@ -95,25 +114,11 @@ describe('NAI token（pe:nai）照旧', () => {
 
   it('localStorage 被清过：token 照样拼得出来', () => {
     data.delete('pe:nai')
-    expect(JSON.parse(safeStorage.getItem('pe:nai')!).state.token).toBe('pst-new')
+    expect(JSON.parse(safeStorage.getItem('pe:nai')!).state.token).toBe('pst-old')
   })
 })
 
 describe('密钥存储失败的恢复边界', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    data.clear()
-    shown.clear()
-    fake.enabled = true
-    for (const box of [fake.token, fake.aiKeys]) {
-      box.value = ''
-      box.fail = false
-      box.get.mockReset().mockImplementation(async () => box.value)
-    }
-  })
-  afterEach(() => { fake.enabled = true })
-
   const cases = [
     { key: 'pe:nai', box: fake.token, label: 'NAI 令牌', state: (secret: string) => JSON.stringify({ state: { token: secret, stream: true }, version: 1 }) },
     { key: 'pe:ai', box: fake.aiKeys, label: 'API Key', state: (secret: string) => aiState([{ id: 'ai_1', key: secret, model: 'test-model' }], { analysis: true }) },
@@ -160,6 +165,35 @@ describe('密钥存储失败的恢复边界', () => {
       }
       expect(box.value).toContain('legacy-secret-marker')
       expect(toast.error).toHaveBeenCalledWith(`无法用系统加密保存 ${label}，仅在本次运行中保留`, { id: `secret-failed:${key}` })
+      box.fail = false
+      box.set.mockClear()
+      const retry = state('second-edit-marker')
+      storage.safeStorage.setItem(key, retry)
+      await flush()
+      expect(box.value).toContain('second-edit-marker')
+      storage.safeStorage.setItem(key, retry)
+      await flush()
+      expect(box.set).toHaveBeenCalledTimes(1)
+      expect(data.get(key)).not.toContain('second-edit-marker')
+    })
+
+    it('加密写入期间改回原值，落盘顺序与最后一次编辑一致', async () => {
+      data.set(key, state('original-marker'))
+      const storage = await import('./storage')
+      await storage.startSecrets()
+      const original = box.value
+      box.set.mockClear()
+      let finish!: () => void
+      box.set.mockImplementationOnce((v) => new Promise<void>((ok) => {
+        finish = () => { box.value = v; ok() }
+      }))
+      storage.safeStorage.setItem(key, state('intermediate-marker'))
+      storage.safeStorage.setItem(key, state('original-marker'))
+      expect(box.set).toHaveBeenCalledTimes(1)
+      finish()
+      await flush()
+      expect(box.set).toHaveBeenLastCalledWith(original)
+      expect(box.value).toBe(original)
     })
 
     it('没有桌面桥：明文继续保存到浏览器 localStorage', async () => {

@@ -1,10 +1,11 @@
+import { t as tr } from '@/i18n'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { newId } from '@/lib/nai'
 import { groupBatches, versionKey } from '@/lib/versions'
 import type { Doc } from '@/types'
-import type { DocStore } from './doc'
+import { undoIfUnchanged, type DocStore } from './doc'
 import { BROWSER_ONLY, imageStore, versionStore, type DocVersion, type GenImage } from './storage'
 
 export type { DocVersion }
@@ -18,13 +19,16 @@ export const useVersions = create<VersionsState>()(() => ({ byDoc: {} }))
 const loads = new Map<string, Promise<DocVersion[]>>()
 
 export function loadVersions(docId: string): Promise<DocVersion[]> {
+  return readVersions(docId).catch(() => [])
+}
+
+function readVersions(docId: string): Promise<DocVersion[]> {
   const have = useVersions.getState().byDoc[docId]
   if (have) return Promise.resolve(have)
   let p = loads.get(docId)
   if (!p) {
     p = versionStore
       .list(docId)
-      .catch(() => [] as DocVersion[])
       .then((list) => {
         const cur = useVersions.getState().byDoc[docId]
         if (cur) return cur
@@ -47,9 +51,9 @@ export const findVersion = (list: readonly DocVersion[], doc: Doc) => {
   return list.find((v) => versionKey(v.snapshot) === key)
 }
 
-export function recordVersion(doc: Doc, info: { kind: 'gen' } | { kind: 'ai'; aiRequest?: string; aiCount: number }): DocVersion | null {
-  const docId = doc.meta.docId!
-  const list = useVersions.getState().byDoc[docId] ?? []
+export function recordVersion(docId: string, doc: Doc, info: { kind: 'gen' } | { kind: 'ai'; aiRequest?: string; aiCount: number }): DocVersion | null {
+  const list = useVersions.getState().byDoc[docId]
+  if (!list) return null
   const same = findVersion(list, doc)
   if (same) return info.kind === 'gen' ? same : null
   const v: DocVersion = {
@@ -66,9 +70,9 @@ export function recordVersion(doc: Doc, info: { kind: 'gen' } | { kind: 'ai'; ai
   return v
 }
 
-export async function recordAiVersion(doc: Doc, aiCount: number, aiRequest?: string) {
-  await loadVersions(doc.meta.docId!)
-  recordVersion(doc, { kind: 'ai', aiCount, aiRequest })
+export async function recordAiVersion(docId: string, doc: Doc, aiCount: number, aiRequest?: string) {
+  await loadVersions(docId)
+  recordVersion(docId, doc, { kind: 'ai', aiCount, aiRequest })
 }
 
 export const isCurrentVersion = (doc: Doc, v: DocVersion) => versionKey(doc) === versionKey(v.snapshot)
@@ -86,18 +90,15 @@ export function revertToVersion(store: DocStore, v: DocVersion) {
   const snap = structuredClone(v.snapshot)
   store.getState().replaceDoc({ ...snap, meta: before.meta })
   const after = store.getState().doc
-  const undo = () => {
-    if (store.getState().doc === after) store.temporal.getState().undo()
-    else store.getState().replaceDoc(before)
-  }
-  toast(`已导入 v${v.n} 的 prompt`, { id: `revert-${v.docId}`, action: { label: '撤销', onClick: undo } })
+  const undo = () => undoIfUnchanged(store, after, () => store.getState().replaceDoc(before))
+  toast(tr('gen.history.importedPrompt', { v0: v.n }), { id: `revert-${v.docId}`, action: { label: tr('common.undo'), onClick: undo } })
 }
 
 export async function adoptLegacyImages(docId: string, images: GenImage[]): Promise<GenImage[]> {
   if (!BROWSER_ONLY) return images
   const orphans = images.filter((x) => !x.versionId && !x.label)
   if (!orphans.length) return images
-  const list = await loadVersions(docId)
+  const list = await readVersions(docId)
   const { versions, of } = groupBatches(orphans, list)
   const made = versions.map((v): DocVersion => ({ id: newId('ver'), docId, n: v.n, kind: 'gen', createdAt: v.createdAt, snapshot: v.snapshot }))
   const all = [...list, ...made]

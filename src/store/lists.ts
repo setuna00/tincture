@@ -1,3 +1,6 @@
+import { t as tr } from '@/i18n'
+import { nameTaken } from '@/lib/names'
+import { captureUndo } from '@/lib/undo'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { addNode, addTags, deleteNode, ensurePath, exampleLists, moveNode, moveTags, newList, normalizeNodes, packHistory, removeTags, renameNode, setTags, unpackHistory, type DropPos, type PackedHistory, type UserList, type UserListNode } from '@/lib/lists'
@@ -70,13 +73,13 @@ export const useLists = create<ListsState>()(
           set({ lists, norm: 2, past: [], future: [] })
         },
         createList: (name) => {
-          const l = newList(name?.trim() || untitledName(get().lists.map((x) => x.name), '未命名 list'))
+          const l = newList(name?.trim() || untitledName(get().lists.map((x) => x.name), tr('discover.lists.untitledList')))
           commit([...get().lists, l])
           return l
         },
         renameList: (id, name) => {
           const n = name.trim()
-          if (!n || get().lists.some((l) => l.id !== id && l.name === n)) return false
+          if (!n || nameTaken(get().lists, n, (l) => l.name, id)) return false
           mapList(id, (l) => (l.name === n ? l : { ...l, name: n }))
           return true
         },
@@ -157,3 +160,11 @@ export const useLists = create<ListsState>()(
 )
 
 export const getList = (id: string) => useLists.getState().lists.find((l) => l.id === id)
+
+export function captureListUndo(onUndo?: () => void) {
+  const previous = useLists.getState().past.at(-1)
+  return captureUndo(() => useLists.getState().lists, () => {
+    const state = useLists.getState()
+    if (state.past.at(-1) === previous && state.undo()) onUndo?.()
+  })
+}

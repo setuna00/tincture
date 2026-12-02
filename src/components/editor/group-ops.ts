@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { allSections } from '@/store/doc'
 import { useActions, useDocStore } from '@/store/context'
 import { useUi } from '@/store/ui'
@@ -32,7 +33,7 @@ export function useGroupOps() {
       const ui = useUi.getState()
       ui.select(null, id)
       ui.flash(id)
-      docUndoToast(store, `已将 ${ids.length} 个 tag 提取为新区块`)
+      docUndoToast(store, tr('editor.groupOps.extractedTagsToANewBlock', { count: ids.length }))
     },
   }
 }

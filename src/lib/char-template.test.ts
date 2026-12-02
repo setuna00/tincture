@@ -3,7 +3,7 @@ import { createDocStore } from '@/store/doc'
 import type { CharacterTemplate } from '@/store/library'
 import { exampleCharacters, sampleDoc } from '@/store/sample'
 import type { Section } from '@/types'
-import { characterDisplay, characterFromTemplate, characterTags, knownWorks, relatedCharacters, sameCharacterContent, templateFromCharacter, templateFromPrompt, workSuggestions, type WorkContext } from './char-template'
+import { characterDisplay, characterFromTemplate, characterTags, hasExtraSections, knownWorks, matchTemplate, rebaseCharacters, relatedCharacters, sameAsTemplate, sameCharacterContent, templateFromCharacter, templateFromPrompt, workSuggestions, type WorkContext } from './char-template'
 import { characterPrompt, parsePrompt, toChip } from './nai'
 import { decodeChars, type CharsFile } from './char-works'
 import { decodeAliases, type LookupFile } from './tag-data'
@@ -120,6 +120,55 @@ describe('什么算改过（sameCharacterContent）', () => {
     expect(ids().at(-1)).toBe('辛美尔')
     while (store.getState().doc.characters.length < 32) store.getState().insertCharacter(characterFromTemplate(T.himmel))
     expect(store.getState().insertCharacter(characterFromTemplate(T.himmel))).toBe(false)
+  })
+})
+
+describe('基础区块（模板来的）和这一次（后加的）', () => {
+  const extra = (id: string, text: string): Section => ({ id, name: '这一次', color: 'lime', muted: false, chips: parsePrompt(text).map(toChip) })
+  it('从模板添加：所有区块记成基础；另加的区块怎么改都不算改过，动基础区块才算', () => {
+    const c = characterFromTemplate(T.frieren)
+    expect(c.baseSections).toEqual([c.prompt[0].id])
+    const more = { ...c, prompt: [c.prompt[0], extra('s-x', 'hair blowing, mutual#hug')] }
+    expect(hasExtraSections(more)).toBe(true)
+    expect(sameCharacterContent(c, more)).toBe(true)
+    expect(sameCharacterContent(more, { ...more, prompt: [extra('s-x', 'smile'), c.prompt[0]] })).toBe(true)
+    expect(sameCharacterContent(more, { ...more, uc: [extra('s-y', 'bad hands')] })).toBe(true)
+    expect(sameCharacterContent(more, { ...more, prompt: [more.prompt[1]] })).toBe(false)
+    expect(sameCharacterContent(more, { ...more, prompt: [more.prompt[1]], uc: [c.prompt[0]] })).toBe(false)
+    expect(sameCharacterContent(more, { ...more, prompt: [{ ...c.prompt[0], muted: true }, more.prompt[1]] })).toBe(false)
+  })
+  it('doc store：给来自模板的角色加区块、往里加 tag 不记改过；改基础区块的 tag 记改过', () => {
+    const doc = sampleDoc()
+    doc.characters[0] = characterFromTemplate(T.frieren)
+    const store = createDocStore(doc)
+    const c0 = () => store.getState().doc.characters[0]
+    const sid = store.getState().addSection({ kind: 'char', charId: c0().id, field: 'prompt' }, { name: '这一次' })
+    store.getState().addChips(sid, parsePrompt('hair blowing').map(toChip))
+    expect(c0().templateEdited).toBeUndefined()
+    store.getState().adjustWeight([c0().prompt[0].chips[0].id], 0.05)
+    expect(c0().templateEdited).toBe(true)
+  })
+  it('存为模板只存勾的区块；sameAsTemplate 按勾的区块和模板比', () => {
+    const c = { ...characterFromTemplate(T.frieren) }
+    c.prompt = [c.prompt[0], extra('s-x', 'smile')]
+    const base = new Set([c.prompt[0].id])
+    const t = templateFromCharacter(c, '芙莉莲', base)
+    expect(t.prompt.map((x) => x.name)).toEqual(['外观'])
+    expect(sameAsTemplate(c, base, T.frieren)).toBe(true)
+    expect(sameAsTemplate(c, new Set([...base, 's-x']), T.frieren)).toBe(false)
+  })
+  it('旧数据：已标改过的角色拿模板逐块对，模板的区块都原样在就回到来自，对上的记成基础', () => {
+    const fern = { ...ex.菲伦, templateId: 't-fern', templateEdited: true, uc: [extra('s-guard', 'white hair, pointy ears')] }
+    const [r] = rebaseCharacters([fern], [T.fern])
+    expect(r.templateEdited).toBeUndefined()
+    expect(r.baseSections).toEqual([fern.prompt[0].id])
+    expect(matchTemplate({ ...fern, prompt: [{ ...fern.prompt[0], chips: fern.prompt[0].chips.slice(1) }] }, T.fern)).toBeNull()
+    const changed = { ...fern, prompt: [{ ...fern.prompt[0], chips: fern.prompt[0].chips.slice(1) }] }
+    expect(rebaseCharacters([changed], [T.fern])[0]).toBe(changed)
+    const clean = { ...ex.芙莉莲, templateId: 't-frieren' }
+    expect(rebaseCharacters([clean], [T.frieren])[0].baseSections).toEqual([clean.prompt[0].id])
+    const list = [ex.修塔尔克]
+    expect(rebaseCharacters(list, [T.stark])).toBe(list)
   })
 })
 

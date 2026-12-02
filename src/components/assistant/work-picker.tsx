@@ -1,3 +1,5 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { ArrowDown01Icon, Book02Icon, BookPlusIcon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
@@ -6,6 +8,7 @@ import { Command, CommandGroup, CommandItem, CommandList, CommandInput } from '@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tip } from '@/components/tip'
 import { cn } from '@/lib/utils'
+import { pickerCommand, pickerOption } from './picker-command'
 
 export interface WorkSuggestion {
   label: string
@@ -18,7 +21,7 @@ export function WorkPicker({
   works,
   suggestions = [],
   variant,
-  placeholder = '无所属作品',
+  placeholder = tr('editor.workPicker.noAssociatedWork'),
   testId,
 }: {
   value: string
@@ -29,6 +32,7 @@ export function WorkPicker({
   placeholder?: string
   testId: string
 }) {
+  useTranslation()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const typed = q.trim()
@@ -61,7 +65,7 @@ export function WorkPicker({
             <Icon icon={ArrowDown01Icon} size={14} className="shrink-0 text-ink-2" />
           </Button>
         ) : (
-          <Tip label="作品：用于模板库分组和查找相关角色">
+          <Tip label={tr('editor.workPicker.workUsedForGroupingTemplatesAndFinding')}>
             <button
               type="button"
               role="combobox"
@@ -79,11 +83,11 @@ export function WorkPicker({
         )}
       </PopoverTrigger>
       <PopoverContent align="start" className={cn('p-0', variant === 'field' ? 'w-(--radix-popover-trigger-width)' : 'w-64')} data-testid={`${testId}-menu`}>
-        <Command>
-          <CommandInput placeholder="搜索，或输入新名字新建作品" value={q} onValueChange={setQ} data-testid={`${testId}-search`} />
+        <Command {...pickerCommand(value, tr('editor.workPicker.noAssociatedWork'))}>
+          <CommandInput placeholder={tr('editor.workPicker.searchOrEnterANewWorkName')} value={q} onValueChange={setQ} data-testid={`${testId}-search`} />
           <CommandList className="max-h-64">
             {sugg.length > 0 && (
-              <CommandGroup heading="按角色 tag">
+              <CommandGroup heading={tr('editor.workPicker.byCharacterTag')}>
                 {sugg.map((s) => (
                   <CommandItem key={s.label} value={`tag ${s.label} ${s.from}`} onSelect={() => pick(s.label)} data-testid={`${testId}-suggestion`}>
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -94,9 +98,9 @@ export function WorkPicker({
                 ))}
               </CommandGroup>
             )}
-            <CommandGroup heading={list.length ? '已有作品' : undefined}>
+            <CommandGroup heading={list.length ? tr('editor.workPicker.existingWorks') : undefined}>
               {list.map((w) => (
-                <CommandItem key={w} value={w} onSelect={() => pick(w)} data-testid={`${testId}-option`} data-work={w}>
+                <CommandItem key={w} value={pickerOption(w)} onSelect={() => pick(w)} data-testid={`${testId}-option`} data-work={w}>
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate">{w}</span>
                     {fromTag(w) && <span className="truncate text-[11px] text-ink-2">{fromTag(w)}</span>}
@@ -104,17 +108,17 @@ export function WorkPicker({
                   {tick(value === w)}
                 </CommandItem>
               ))}
-              <CommandItem value="无所属作品" onSelect={() => pick('')} data-testid={`${testId}-none`}>
-                <span className="text-ink-2">无所属作品</span>
+              <CommandItem value={tr('editor.workPicker.noAssociatedWork')} onSelect={() => pick('')} data-testid={`${testId}-none`}>
+                <span className="text-ink-2">{tr('editor.workPicker.noAssociatedWork')}</span>
                 {tick(!value)}
               </CommandItem>
             </CommandGroup>
             {typed && !list.includes(typed) && !sugg.some((s) => s.label === typed) && (
               <CommandGroup forceMount>
-                <CommandItem forceMount value={'新建 ' + typed} onSelect={() => pick(typed)} data-testid={`${testId}-create`}>
+                <CommandItem forceMount value={tr('editor.workPicker.create') + typed} onSelect={() => pick(typed)} data-testid={`${testId}-create`}>
                   <Icon icon={BookPlusIcon} size={14} className="shrink-0 text-ink-2" />
                   <span className="truncate">
-                    新建作品「<b className="font-medium">{typed}</b>」
+                    {tr('editor.workPicker.createWork')}<b className="font-medium">{typed}</b>」
                   </span>
                 </CommandItem>
               </CommandGroup>

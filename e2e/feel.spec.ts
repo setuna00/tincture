@@ -52,9 +52,13 @@ const inspector = (page: Page) => page.getByTestId('inspector-panel')
 const folder = (page: Page, path: string) => page.getByTestId('tpl-tree').locator(`[data-testid=template-folder][data-path="${path}"]`)
 const templateRow = (page: Page, name: string) => page.getByTestId('template-row').filter({ has: page.getByTestId('template-name').getByText(name, { exact: true }) })
 const templateItem = (_page: Page, row: Locator) => row.locator('xpath=..')
-async function newDoc(page: Page, preset = '基础') {
-  await page.getByTestId('start-new').click()
-  await page.getByTestId('start-preset').filter({ hasText: preset }).click()
+// Opens a structured doc (主体 / 画风 / 质量 + 负面, no tags) in the current new tab.
+async function newDoc(page: Page) {
+  await page.evaluate(async () => {
+    const { useTabs } = await window.__peImport('/src/store/tabs.ts')
+    const { blankDoc } = await window.__peImport('/src/store/sample.ts')
+    useTabs.getState().openInTab(useTabs.getState().activeId, blankDoc())
+  })
   await page.getByTestId('doc-title').waitFor()
 }
 
@@ -439,7 +443,18 @@ test('补全翻页：↓ 过最后一行 / PgDn PgUp / 滚轮翻页，页码，�
   await input.pressSequentially('hair', { delay: 20 })
   await expect(pageNo).toHaveText('1 / 6')
   await expect(options).toHaveCount(10)
-  const page1 = await options.locator('.tn-en').allTextContents()
+  // Results for the previous query can still be on screen with the same page count; wait until the list stops changing.
+  const settle = async () => {
+    let last = ''
+    await expect.poll(async () => {
+      const now = (await options.locator('.tn-en').allTextContents()).join('|')
+      const same = now === last
+      last = now
+      return same
+    }, { intervals: [250] }).toBe(true)
+    return last.split('|')
+  }
+  const page1 = await settle()
   expect(await suggest.locator('[cmdk-list]').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
   for (let i = 0; i < 9; i++) await input.press('ArrowDown')
   await expect.poll(highlighted).toBe(page1[9])
@@ -488,10 +503,12 @@ test('补全翻页：↓ 过最后一行 / PgDn PgUp / 滚轮翻页，页码，�
   await expect(input).toHaveValue('')
   await input.pressSequentially('hair', { delay: 20 })
   await expect(pageNo).toHaveText('1 / 6')
+  await settle()
   await input.press('PageDown')
   await expect(pageNo).toHaveText('2 / 6')
   await input.press('Backspace')
   await expect(pageNo).toHaveText('1 / 6')
+  await settle()
   await input.press('PageDown')
   await input.press('PageDown')
   await expect(pageNo).toHaveText('3 / 6')
@@ -961,7 +978,12 @@ test('区块头部：文本切换 · ⋯ · 开关 一排（没有折叠）；�
 
   await scene.getByTestId('section-more').click()
   await expect(page.getByTestId('save-template')).toBeDisabled()
+  await page.getByTestId('save-template').locator('..').hover()
+  await expect(page.getByRole('tooltip')).toHaveText(/^与模板「.+」相同$/)
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
   await section(page, '主体').getByTestId('section-more').click()
   await page.getByTestId('save-template').click()
   await expect(templateRow(page, '主体')).toHaveCount(1)
@@ -991,9 +1013,24 @@ async function clickSectionBlank(page: Page, name: string) {
   await page.mouse.click(b.x + b.width * 0.6, b.y + 14)
 }
 async function expectRecsInside(page: Page, name: string) {
-  await recs(page).evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)))
-  const card = (await section(page, name).boundingBox())!
-  const tray = (await recs(page).boundingBox())!
+  const sec = section(page, name)
+  await expect(sec.getByTestId('section-recs')).toHaveCount(1)
+  // The card above may still be closing its tray and pushing this card; measure card and tray together until the layout stops moving.
+  const measure = () => sec.evaluate((el) => {
+    const c = el.getBoundingClientRect()
+    const t = el.querySelector('[data-testid=section-recs]')!.getBoundingClientRect()
+    return { card: { x: c.x, y: c.y, width: c.width, height: c.height }, tray: { x: t.x, y: t.y, width: t.width, height: t.height } }
+  })
+  let last = ''
+  let m = await measure()
+  await expect.poll(async () => {
+    m = await measure()
+    const now = JSON.stringify(m)
+    const same = now === last
+    last = now
+    return same
+  }, { intervals: [150] }).toBe(true)
+  const { card, tray } = m
   expect(tray.x).toBeGreaterThanOrEqual(card.x)
   expect(tray.x + tray.width).toBeLessThanOrEqual(card.x + card.width + 0.5)
   expect(tray.y).toBeGreaterThan(card.y + 20)
@@ -1126,6 +1163,57 @@ test('点推荐 → 只加进当前区块，导出同步，推荐刷新；推荐
   await expect(recs(page).getByTestId('rec-chip').filter({ has: page.locator('.chip-text').getByText(name, { exact: true }) })).toHaveCount(0)
   await page.keyboard.press(`${mod}+z`)
   expect(await sectionChipTexts(page, '场景')).not.toContain(name)
+})
+
+test('空推荐组在预取未返回时也不能继续换组', async ({ page }) => {
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage
+    let held = 0
+    Worker.prototype.postMessage = function (message) {
+      if (message.type !== 'recommend' || !message.exclude.includes('sunlight')) return post.call(this, message)
+      // Hold both prefetch replies; the later on-demand load resolves to an empty group.
+      if (++held <= 2) return
+      this.dispatchEvent(new MessageEvent('message', { data: { id: message.id, recs: [] } }))
+    }
+  })
+  await clickSectionBlank(page, '场景')
+  await recNames(page)
+  const next = recs(page).getByTestId('section-recs-next')
+  await next.click()
+  await expect(recs(page)).toHaveAttribute('data-round', '1')
+  await expect(recs(page).locator('.recs-list[data-swapping]')).toHaveCount(0)
+  await expect(recs(page).getByTestId('rec-chip')).toHaveCount(0)
+  await expect(next).toBeDisabled()
+  await next.dispatchEvent('click')
+  await expect(recs(page)).toHaveAttribute('data-round', '1')
+})
+
+const breakRecWorker = (page: Page) =>
+  page.evaluate(() => {
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message) {
+      if (message.type === 'recommend' && !message.opts.fresh) throw new Error('Recommendation unavailable')
+      return post.call(this, message)
+    }
+  })
+
+test('首个常规推荐请求失败时显示空态', async ({ page }) => {
+  await breakRecWorker(page)
+  // Also break the main-thread fallback: its engine needs the search data. A bad body (not an abort) keeps the console clean.
+  let fallbackLoads = 0
+  await page.route(/\/search\.json\.gz$/, (route) => {
+    fallbackLoads++
+    return route.fulfill({ body: 'broken' })
+  })
+  await clickSectionBlank(page, '场景')
+  await expect(recs(page).locator('.section-recs-empty')).toBeVisible()
+  expect(fallbackLoads).toBeGreaterThan(0)
+})
+
+test('只有推荐 Worker 失败时，主线程照样给出推荐', async ({ page }) => {
+  await breakRecWorker(page)
+  await clickSectionBlank(page, '场景')
+  await expect(recs(page).getByTestId('rec-chip').first()).toBeVisible()
 })
 
 test('换一组：标题行右边的 ⟳ 换成和上一组不重复的一组，不改文档；换焦点回到第一组', async ({ page }) => {
@@ -1361,9 +1449,21 @@ test('拖模板中显示横向插入线', async ({ page }) => {
   await page.mouse.move(b.x + 200, b.y + 8, { steps: 14 })
   await page.waitForTimeout(150)
   await expect(section(page, '画师')).toHaveAttribute('data-insert', 'before')
-  await page.screenshot({ path: `${SHOTS}/template-drag.png` })
+  if (!process.env.E2E_NO_SCREENSHOTS) await page.screenshot({ path: `${SHOTS}/template-drag.png` })
   await page.keyboard.press('Escape')
   await page.mouse.up()
+})
+
+test('拖区块模板到两个区块之间的缝，松手后插在该处', async ({ page }) => {
+  await folder(page, '场景').click()
+  const upper = section(page, '场景')
+  const lower = section(page, '画师')
+  const a = (await upper.boundingBox())!
+  const b = (await lower.boundingBox())!
+  const gap = b.y - (a.y + a.height)
+  expect(gap).toBeGreaterThan(0)
+  await drag(page, templateRow(page, '和风场景'), lower, { dy: -(b.height + gap) / 2 })
+  expect(await sectionNames(page, 'base.prompt')).toEqual(['主体', '场景', '和风场景', '画师', '质量'])
 })
 
 const favRows = (page: Page) => page.getByTestId('tpl-fav').locator('[data-testid=template-row][data-in-favorites]')
@@ -1610,7 +1710,8 @@ test('覆盖有图的模板先问要不要沿用原来的配图；存为新模�
   await secInspector(page).getByTestId('section-inspector-save').click()
   await expect(source(page)).toBeVisible()
   await expect(source(page).getByTestId('template-image')).toHaveCount(0)
-  await expect.poll(async () => (await storedTemplates(page)).filter((t) => t.name === '柔和逆光').length).toBe(2)
+  // Names stay unique: the new template is saved as 柔和逆光 2.
+  await expect.poll(async () => (await storedTemplates(page)).map((t) => t.name).filter((n) => n.startsWith('柔和逆光')).sort()).toEqual(['柔和逆光', '柔和逆光 2'])
 })
 
 test('区块备注直接编辑（失焦保存、Esc 放弃）；存为模板带过去并关联；从模板插入时备注复制进来', async ({ page }) => {
@@ -1645,12 +1746,36 @@ test('区块备注直接编辑（失焦保存、Esc 放弃）；存为模板带�
   await expect(source(page)).toBeVisible()
 })
 
+test('新建区块模板后编辑：遮罩保留草稿，Esc 和关闭按钮先确认', async ({ page }) => {
+  await section(page, '主体').getByTestId('section-more').click()
+  await page.getByTestId('save-template').click()
+  await page.locator('[data-sonner-toast]').getByRole('button', { name: '编辑' }).click()
+  const dialog = page.getByTestId('template-edit')
+  const note = dialog.getByTestId('template-edit-note')
+  await note.fill('保留这条备注')
+  await page.locator('[data-slot=dialog-overlay]').click({ position: { x: 8, y: 8 } })
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+  await expect(note).toHaveValue('保留这条备注')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('confirm-cancel').click()
+  await expect(note).toHaveValue('保留这条备注')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.getByTestId('confirm-ok').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await storedTemplate(page, '主体'))?.note).toBe('保留这条备注')
+  await openEdit(page, treeRow(page, '主体'))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+})
+
 test('模板编辑弹窗——改名 / 换目录 / 备注 / 加图，保存后 toast 撤销；取消不改；图存在本机，刷新还在', async ({ page }) => {
   const row = favRows(page).filter({ hasText: '柔和逆光' })
   await openEdit(page, row)
   await expect(page.getByTestId('template-edit-name')).toBeFocused()
   await page.getByTestId('template-edit-name').fill('随便改改')
   await page.keyboard.press('Escape')
+  await page.getByTestId('confirm-discard').click()
   await expect(page.getByTestId('template-edit')).toHaveCount(0)
   await openEdit(page, row)
   await expect(page.getByTestId('template-edit-name')).toHaveValue('柔和逆光')
@@ -1684,9 +1809,9 @@ test('模板编辑弹窗——改名 / 换目录 / 备注 / 加图，保存后 t
   await expect(favRows(page).filter({ hasText: '柔和逆光' })).toHaveCount(1)
   expect((await storedTemplate(page, '柔和逆光'))?.imageKey).toBe('ex:backlight')
   await openEdit(page, favRows(page).filter({ hasText: '柔和逆光' }))
-  await page.getByTestId('template-edit-file').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1PX, 'base64') })
-  await expect(page.getByTestId('template-edit-image').locator('img')).toBeVisible()
-  await page.getByTestId('template-edit-name').press('Enter')
+  // The old preview is already visible. Enter must save the selected file
+  // even when its WebP encoding finishes after the keypress.
+  await submitDuringImageEncoding(page)
   await expect(page.getByTestId('template-edit')).toHaveCount(0)
   await expect.poll(async () => (await storedTemplate(page, '柔和逆光'))?.imageKey).toMatch(/^tpl-img:/)
   await page.reload()
@@ -1729,6 +1854,7 @@ test('把图拖进编辑弹窗 = 配图（不出「松开导入图片」、不�
   await expect(page.getByTestId('template-edit-image').locator('img')).toBeVisible()
   await expect(page.getByTestId('template-edit-name')).toHaveValue('通用负面')
   await page.keyboard.press('Escape')
+  await page.getByTestId('confirm-discard').click()
   await expect(page.getByTestId('template-edit')).toHaveCount(0)
   await page.locator('body').dispatchEvent('dragenter', { dataTransfer: dt })
   await expect(page.getByTestId('drop-overlay')).toHaveAttribute('data-show', '')
@@ -2061,7 +2187,7 @@ test('Ctrl+D fork：深拷贝，各自独立的 undo 栈', async ({ page }) => {
   await expect(chip(page, 'smile')).toHaveCount(0)
 })
 
-test('新标签页 = 开始页：新建（选择页）/ 我的文档 / 最近关闭；我的文档里开着的切过去', async ({ page }) => {
+test('新标签页 = 开始页：新建 / 最近关闭 / 我的文档；我的文档里开着的切过去', async ({ page }) => {
   await page.getByTestId('save-doc').click()
   await page.getByTestId('new-tab').click()
   await expect(page.getByTestId('start-page')).toBeVisible()
@@ -2083,44 +2209,50 @@ test('新标签页 = 开始页：新建（选择页）/ 我的文档 / 最近关
   await page.getByTestId('tab').nth(0).getByTestId('close-tab').click()
   await page.getByTestId('confirm-discard').click()
   await expect(page.getByTestId('start-recent')).toHaveCount(1)
+  await expect(page.getByTestId('start-from-preset')).toHaveCount(0)
   await page.getByTestId('start-new').click()
-  await expect(page.getByTestId('start-preset')).toHaveCount(5)
-  await page.getByTestId('start-preset').filter({ hasText: '基础' }).click()
-  await expect(page.getByTestId('box-base.prompt').getByTestId('section')).toHaveCount(3)
+  await expect(page.getByTestId('box-base.prompt').getByTestId('section')).toHaveCount(1)
 })
 
-test('新标签页：空搜索框 Enter 与数字键选择预设', async ({ page }) => {
-  await page.getByTestId('new-tab').click()
-  await page.getByTestId('start-search').press('Enter')
-  await expect(page.getByTestId('start-picker')).toBeVisible()
-  await page.keyboard.press('2')
-  await expect(page.getByTestId('box-base.prompt').getByTestId('section')).toHaveCount(3)
-  await page.getByTestId('new-tab').click()
-  await page.getByTestId('start-search').press('Enter')
-  await expect(page.getByTestId('start-picker')).toBeVisible()
-  await page.getByTestId('start-picker').evaluate((el) => {
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', isComposing: true, bubbles: true }))
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', ctrlKey: true, bubbles: true }))
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', altKey: true, bubbles: true }))
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', metaKey: true, bubbles: true }))
+test('我的文档卡片「创建副本」：在当前新标签页打开 ⑂ 副本，未保存，原文档不变', async ({ page }) => {
+  // The example library already holds 樱花下的师徒, so saving the open example renames it (names stay unique).
+  await page.getByTestId('save-doc').click()
+  const name = '樱花下的师徒 2'
+  const tabs = page.getByTestId('tab')
+  const linkOf = () => page.evaluate(async () => {
+    const { useTabs } = await window.__peImport('/src/store/tabs.ts')
+    const s = useTabs.getState()
+    return s.links[s.activeId] ?? null
   })
-  await expect(page.getByTestId('start-picker')).toBeVisible()
-  await page.keyboard.press('1')
+  const docCount = async () => (await storedLibrary(page)).docs.length
+  const before = await docCount()
+  await page.getByTestId('new-tab').click()
+  const card = page.getByTestId('start-doc').filter({ has: page.locator(`[data-testid=start-doc-rename][aria-label="重命名 ${name}"]`) })
+  await card.hover()
+  await card.getByTestId('start-doc-duplicate').click()
+  await expect(tabs).toHaveCount(2)
+  await expect(tabs.nth(1)).toHaveAttribute('data-active', '')
+  await expect(tabs.nth(1).getByTestId('tab-title')).toHaveText(`${name} ⑂`)
+  await expect(page.getByTestId('doc-title')).toHaveValue(`${name} ⑂`)
+  await expect(chip(page, 'smile')).toHaveCount(1)
+  expect(await linkOf()).toBeNull()
+  await tabs.nth(1).hover()
+  await expect(page.getByRole('tooltip')).toHaveText(`${name} ⑂\nfork 自「${name}」`)
+
+  await page.getByTestId('new-tab').click()
+  await card.click({ button: 'right' })
+  await page.getByTestId('start-doc-menu-duplicate').click()
+  await expect(tabs).toHaveCount(3)
+  await expect(tabs.nth(2).getByTestId('tab-title')).toHaveText(`${name} ⑂2`)
+  expect(await docCount()).toBe(before)
+  await expect(tabs.nth(0).getByTestId('tab-title')).toHaveText(name)
+})
+
+test('新标签页：空搜索框 Enter 新建空白', async ({ page }) => {
+  await page.getByTestId('new-tab').click()
+  await page.getByTestId('start-search').press('Enter')
   await expect(page.getByTestId('box-base.prompt').getByTestId('section')).toHaveCount(1)
-  await expect(page.getByTestId('chip')).toHaveCount(0)
-  for (const [key, names, characters] of [
-    ['3', ['主体', '外观', '服装', '表情动作', '场景', '画风', '质量'], 0],
-    ['4', ['主体', '场景', '画风', '质量'], 2],
-    ['5', ['场景', '光影', '构图', '画风', '质量'], 0],
-  ] as const) {
-    await page.getByTestId('new-tab').click()
-    await page.getByTestId('start-search').press('Enter')
-    await expect(page.getByTestId('start-picker')).toBeVisible()
-    await page.keyboard.press(key)
-    await expect(page.getByTestId('start-picker')).toHaveCount(0)
-    await expect.poll(() => sectionNames(page, 'base.prompt')).toEqual(names)
-    await expect(page.getByTestId('character')).toHaveCount(characters)
-  }
+  await expect(sectionNames(page, 'base.prompt')).resolves.toEqual(['新区块'])
 })
 
 test('开始页：无搜索词的方向键、读屏语义与 Escape', async ({ page }) => {
@@ -2181,13 +2313,13 @@ test('新标签页：我的文档默认两行、展开收回、搜索全部与�
   await expect(cards).toHaveCount(6)
   await page.setViewportSize({ width: 800, height: 900 })
   await expect(cards).toHaveCount(4)
-  for (let i = 0; i < 5; i++) await page.getByTestId('start-search').press('ArrowDown')
+  await page.getByTestId('start-search').press('ArrowDown')
   await expect(page.getByTestId('start-recent')).toHaveAttribute('data-active', '')
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(cards).toHaveCount(6)
 })
 
-test('开始页：最近关闭不重复、空文档不进；搜索和侧栏一致、↵ 打开；保存 = 覆盖同一份；删除可撤销', async ({ page }) => {
+test('开始页：不保存和空文档都不进最近关闭，旧副本照旧能开；搜索和侧栏一致、↵ 打开；保存 = 覆盖同一份；删除可撤销', async ({ page }) => {
   const discard = () => page.getByTestId('confirm-discard').click()
   await page.getByTestId('new-tab').click()
   await newDoc(page)
@@ -2197,13 +2329,18 @@ test('开始页：最近关闭不重复、空文档不进；搜索和侧栏一�
   await expect(page.getByTestId('start-doc')).toHaveCount(4)
   await expect(page.getByTestId('start-recent')).toHaveCount(0)
   await page.waitForTimeout(250)
+  const exampleDoc = await page.evaluate(async () => {
+    const t = await window.__peImport('/src/store/tabs.ts')
+    return t.getDocStore(t.useTabs.getState().order[0]).getState().doc
+  })
   await page.getByTestId('tab').nth(0).getByTestId('close-tab').click({ force: true })
   await discard()
-  await expect(page.getByTestId('start-recent')).toHaveCount(1)
-  await page.getByTestId('start-recent').getByRole('button', { name: /打开/ }).click()
-  await page.waitForTimeout(250)
-  await page.getByTestId('tab').nth(0).getByTestId('close-tab').click({ force: true })
-  await discard()
+  await expect(page.getByTestId('start-recent')).toHaveCount(0)
+  // A copy that older versions kept on 不保存 (旧副本) still lists and opens.
+  await page.evaluate(async (doc) => {
+    const { useLibrary } = await window.__peImport('/src/store/library.ts')
+    useLibrary.getState().pushRecent(doc.meta.title, doc)
+  }, exampleDoc)
   await expect(page.getByTestId('start-recent')).toHaveCount(1)
 
   const search = page.getByTestId('start-search')
@@ -2217,8 +2354,10 @@ test('开始页：最近关闭不重复、空文档不进；搜索和侧栏一�
   await search.fill('smile 不存在')
   await expect(page.getByTestId('start-doc')).toHaveCount(0)
   await search.fill('cherry')
-  await expect(page.getByTestId('start-doc')).toHaveAttribute('data-active', '')
+  await expect(page.getByTestId('start-recent')).toHaveAttribute('data-active', '')
   await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('start-doc')).toHaveAttribute('data-active', '')
+  await page.keyboard.press('ArrowUp')
   await expect(page.getByTestId('start-recent')).toHaveAttribute('data-active', '')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('doc-title')).toHaveValue('樱花下的师徒')
@@ -2258,6 +2397,26 @@ const storeState = (page: Page) =>
     }
   })
 
+test('新文档只改步数：关闭时确认，不保存后撤销放回原步数（不进最近关闭）', async ({ page }) => {
+  await page.getByTestId('new-tab').click()
+  await page.getByTestId('start-new').click()
+  const tab = page.getByTestId('tab').last()
+  await expect(tab).not.toHaveAttribute('data-unsaved', '')
+  await openParams(page)
+  const steps = page.getByTestId('set-steps').locator('input')
+  await page.getByTestId('set-steps-slider-dec').click()
+  const changed = await steps.inputValue()
+  await closeParams(page)
+  await tab.getByTestId('close-tab').click()
+  await expect(page.getByTestId('confirm-dialog')).toContainText('不保存将丢弃此文档')
+  await page.getByTestId('confirm-discard').click()
+  await page.getByTestId('new-tab').click()
+  await expect(page.getByTestId('start-recent')).toHaveCount(0)
+  await page.locator('[data-sonner-toast]').filter({ hasText: '已丢弃对' }).getByRole('button', { name: '撤销' }).click()
+  await openParams(page)
+  await expect(steps).toHaveValue(changed)
+})
+
 test('用户（没有 pe:seed）第一次打开没有示例：空白文档、库是空的；开始页只有「新建」「从图片导入」，状态栏写键盘操作', async ({ page }) => {
   await resetStore(page, { seed: null })
   await page.reload()
@@ -2269,10 +2428,11 @@ test('用户（没有 pe:seed）第一次打开没有示例：空白文档、库
   await page.getByTestId('new-tab').click()
   await expect(page.getByTestId('start-new')).toBeVisible()
   await expect(page.getByTestId('start-import')).toBeVisible()
+  await expect(page.getByTestId('start-from-preset')).toHaveCount(0)
   await expect(page.getByTestId('start-sample')).toHaveCount(0)
   await expect(page.getByTestId('start-doc')).toHaveCount(0)
   await expect(page.getByTestId('start-page')).toContainText('在编辑器中点击「保存」或按 Ctrl+S 后显示在此处')
-  await expect(page.getByTestId('status-hint')).toHaveText('↑↓ 选择 · ↵ 打开 · 搜索框为空时 ↵ 新建')
+  await expect(page.getByTestId('status-hint')).toHaveText('↑↓ 选择 · ↵ 打开 · 搜索框为空时 ↵ 新建空白文档')
 })
 
 test('老存档（库 v8、list v2）去掉没改过的示例；改过的、自己存的，和指向它们的收藏留着', async ({ page }) => {
@@ -2358,7 +2518,7 @@ test('tab 栏 Chrome 式：竖线在 tab 之间，悬停块和当前卡片两边
   await expect.poll(() => card(0)).toBe('1')
   for (const i of [1, 2]) await expect.poll(() => card(i)).toBe('0')
   for (let i = 0; i < 3; i++) await expect(tabs.nth(i).getByTestId('close-tab')).toBeVisible()
-  await expect.poll(() => tabs.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))).toEqual([240, 240, 240])
+  await expect.poll(() => tabs.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))).toEqual([200, 200, 200])
   await tabs.nth(1).hover()
   for (let i = 0; i < 3; i++) await expect.poll(() => sep(i)).toBe('0')
   await expect.poll(() => hover(1)).toBe('1')
@@ -2411,21 +2571,38 @@ test('tab 栏 Chrome 式：竖线在 tab 之间，悬停块和当前卡片两边
   await expect(tabs.nth(1).getByTestId('close-tab')).toBeVisible()
 })
 
-test('tab 等宽：少量 240，增多缩窄；连续关闭保持宽度，离开和右键关闭重排', async ({ page }) => {
+test('全部 tab 菜单关闭全部文档，只剩新标签页时置灰', async ({ page }) => {
+  await page.getByTestId('fork-tab').click()
+  await page.getByTestId('new-tab').click()
+  const tabs = page.getByTestId('tab')
+  await expect(tabs).toHaveCount(3)
+  const menu = page.getByTestId('all-tabs')
+  const closeAll = page.getByTestId('all-tabs-close-all')
+  await menu.click()
+  await closeAll.click()
+  await expect(page.getByTestId('confirm-dialog')).toHaveAccessibleName('保存对 2 份文档的更改？')
+  await page.getByTestId('confirm-discard').click()
+  await expect(tabs).toHaveCount(1)
+  await expect(tabs.getByTestId('tab-title')).toHaveText('新标签页')
+  await menu.click()
+  await expect(closeAll).toBeDisabled()
+})
+
+test('tab 等宽：少量 200，增多缩窄；连续关闭保持宽度，离开和右键关闭重排', async ({ page }) => {
   const tabs = page.getByTestId('tab')
   const widths = () => tabs.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
   for (let i = 0; i < 2; i++) {
     await page.getByTestId('new-tab').click()
     await newDoc(page)
   }
-  await expect.poll(widths).toEqual([240, 240, 240])
+  await expect.poll(widths).toEqual([200, 200, 200])
   for (let i = 0; i < 5; i++) {
     await page.getByTestId('new-tab').click()
     await newDoc(page)
   }
   await page.waitForTimeout(250)
   const initial = (await widths())[0]
-  expect(initial).toBeLessThan(240)
+  expect(initial).toBeLessThan(200)
   expect(initial).toBeGreaterThanOrEqual(120)
   expect(new Set(await widths()).size).toBe(1)
   const close = (await tabs.nth(1).getByTestId('close-tab').boundingBox())!
@@ -2451,7 +2628,7 @@ test('tab 等宽：少量 240，增多缩窄；连续关闭保持宽度，离开
   await tabs.nth(1).click({ button: 'right' })
   await page.getByTestId('tab-menu-close').click()
   await expect(tabs).toHaveCount(4)
-  await expect.poll(widths).toEqual([240, 240, 240, 240])
+  await expect.poll(widths).toEqual([200, 200, 200, 200])
 })
 
 test('布局：自动右栏随窗口取 40%，手动宽度保持，双击恢复自动', async ({ page }) => {
@@ -2601,6 +2778,22 @@ const shownCount = async (page: Page) => {
   await expect(count).toHaveText(/[\d,]+ 位/)
   return Number((await count.textContent())!.match(/([\d,]+) 位/)![1].replace(/,/g, ''))
 }
+
+test('画师库：切到全部后按 F 保留未收录画师的收藏', async ({ page }) => {
+  const name = 'missing k2 artist'
+  await page.evaluate(async (name) => (await window.__peImport('/src/store/library.ts')).useLibrary.getState().toggleInCollection('fav', name), name)
+  await openArtists(page)
+  const fav = page.getByTestId('artist-filter-fav')
+  await fav.click()
+  await artistCard(page, name).click()
+  await expect(page.getByTestId('artist-detail')).toBeVisible()
+  await page.getByTestId('artist-filter-all').click()
+  await expect(page.getByTestId('artist-detail')).toHaveCount(0)
+  await page.keyboard.press('f')
+  await fav.click()
+  await expect(artistCard(page, name)).toBeVisible()
+  await expect(page.getByTestId('artist-detail')).toHaveCount(0)
+})
 
 test('画师库：卡片复制、点开详情、切换、Esc', async ({ page }) => {
   await openArtists(page)
@@ -2839,9 +3032,14 @@ test('画师库：自定义合集——右键加入、新建、改名 / 描述�
   await page.getByTestId('artist-sort').click()
   await page.getByTestId('artist-sort-added').click()
   expect(await page.getByTestId('artist-name').allTextContents()).toEqual(['ebifurya', 'dairi'])
+  const favorites = page.getByTestId('artist-filter-fav')
+  const beforeDelete = await favorites.innerText()
   await page.getByTestId('collection-menu').click()
   await page.getByTestId('collection-delete').click()
-  await expect(page.getByTestId('confirm-dialog')).toContainText('删除合集「厚涂」')
+  await expect(page.getByRole('alertdialog')).toContainText('删除合集「厚涂」')
+  await expect(page.locator('[role=menu]')).toHaveCount(0)
+  await page.getByTestId('confirm-cancel').press('f')
+  await expect(favorites).toHaveText(beforeDelete, { useInnerText: true })
   await page.getByTestId('confirm-ok').click()
   await expect(page.getByTestId('artist-filter-collection')).toHaveCount(0)
   await expect(page.getByTestId('artist-filter-all')).toHaveAttribute('data-state', 'active')
@@ -2875,7 +3073,7 @@ test('画师库：旧存档迁移——收藏（favoritedAt）变成内置合集
   await page.getByTestId('artist-filter-fav').click()
   await page.getByTestId('artist-sort').click()
   await page.getByTestId('artist-sort-added').click()
-  expect(await page.getByTestId('artist-name').allTextContents()).toEqual(['ask (askzy)', 'wlop', 'huke'])
+  await expect(page.getByTestId('artist-name')).toHaveText(['ask (askzy)', 'wlop', 'huke'])
   await artistCard(page, 'wlop').click()
   await expect(page.getByTestId('artist-note')).toHaveValue('旧备注')
   await artistCard(page, 'ask (askzy)').click()
@@ -3247,6 +3445,42 @@ test('双击编辑：没打字时弹「替换为」（同档在前、不含区�
   await expect(page.getByTestId('chip-edit')).toHaveCount(0)
 })
 
+test('双击编辑：Tab 等当前候选，Escape 和失焦先结束编辑', async ({ page }) => {
+  const box = page.getByTestId('box-base.prompt')
+  const input = page.getByTestId('chip-edit')
+  const first = page.getByTestId('chip-edit-suggest').getByRole('option').first()
+  for (const end of ['Escape', 'Tab', 'blur']) {
+    const original = end === 'blur' ? 'long hair' : 'cherry blossoms'
+    await chip(box, original).locator('.chip-text').dblclick()
+    await input.fill('blue ey')
+    await expect(first).toContainText('blue eyes')
+    const release = await page.evaluateHandle(() => {
+      const post = Worker.prototype.postMessage
+      const held: (() => void)[] = []
+      Worker.prototype.postMessage = function (...args: Parameters<Worker['postMessage']>) {
+        const [message] = args
+        const send = () => post.apply(this, args)
+        if (message.type === 'search' && message.q === 'changfa') held.push(send)
+        else send()
+      }
+      return () => {
+        Worker.prototype.postMessage = post
+        held.forEach((send) => send())
+        return held.length
+      }
+    })
+    await input.fill('changfa')
+    await input.press('Tab')
+    await expect(input).toBeFocused()
+    if (end === 'Escape') await input.press('Escape')
+    if (end === 'blur') await input.blur()
+    expect(await release.evaluate((send) => send())).toBeGreaterThan(0)
+    await page.evaluate(async () => (await window.__peImport('/src/lib/tagdb.ts')).searchTags('smile', 1))
+    const expected = end === 'Tab' ? 'long hair' : end === 'blur' ? 'changfa' : original
+    await expect(chip(box, expected).getByTestId('chip-weight')).toHaveText('1.2')
+  }
+})
+
 test('双击编辑：打字弹和 + tag 一样的补全；中文 ↵ 按原文（不替用户改字），Tab 用候选；英文前缀 ↵ 补全；权重不变', async ({ page }) => {
   await chip(page, 'cherry blossoms').locator('.chip-text').dblclick()
   await page.keyboard.type('樱')
@@ -3547,7 +3781,7 @@ test('模板库分段 [区块 | 角色]，角色按作品分组；单击展开�
   expect(await charNames(page)).toEqual(['芙莉莲', '菲伦', '修塔尔克'])
 })
 
-test('角色来自角色模板 / 改过（改 tag 算、改颜色不算，Ctrl+Z 撤回去才回来）；覆盖 + toast 撤销；相关角色单击插到后面', async ({ page }) => {
+test('角色来自角色模板 / 改过（改 tag 算、改颜色不算，Ctrl+Z 撤回去才回来）；保存框覆盖 + toast 撤销；相关角色单击插到后面', async ({ page }) => {
   await selectCharacter(page, 0)
   const insp = page.getByTestId('character-inspector')
   await expect(insp.getByTestId('character-source')).toContainText('来自角色模板 芙莉莲')
@@ -3567,13 +3801,16 @@ test('角色来自角色模板 / 改过（改 tag 算、改颜色不算，Ctrl+Z
   await expect(insp.getByTestId('character-source')).toHaveCount(0)
   await page.keyboard.press(`${mod}+z`)
   await expect(insp.getByTestId('character-source')).toHaveCount(1)
+  // 菲伦 only adds a 防串色 section to the template's own: still 来自; saving with the template's name overwrites it.
   await selectCharacter(page, 1)
-  await expect(insp.getByTestId('character-edited-hint')).toBeVisible()
-  await insp.getByTestId('character-overwrite').click()
-  await page.getByTestId('character-overwrite-run').click()
+  await expect(insp.getByTestId('character-source')).toContainText('来自角色模板 菲伦')
+  await insp.getByTestId('character-inspector-save').click()
+  await page.getByTestId('char-save-name').fill('菲伦')
+  await expect(page.getByTestId('char-save-hint')).toHaveText('将覆盖角色模板「菲伦」')
+  await page.getByTestId('char-save-run').click()
   await expect(insp.getByTestId('character-source')).toContainText('来自角色模板 菲伦')
   await page.locator('[data-sonner-toast]').filter({ hasText: '已覆盖角色模板' }).getByRole('button', { name: '撤销' }).click()
-  await expect(insp.getByTestId('character-edited-hint')).toBeVisible()
+  await expect(insp.getByTestId('character-source')).toContainText('来自角色模板 菲伦')
 })
 
 const libNode = (page: Page, id: string) => page.locator(`[data-testid=lib-node][data-node="${id}"]`)
@@ -3663,11 +3900,27 @@ test('搜索定位到两处之一，那一行一直亮着；‹ › 在几处之
   await page.getByTestId('discover-locate-next').click()
   await expect(dNode(page, '外观/服装/按部位/上身/@上衣')).toHaveAttribute('data-selected', '')
   await expect(page.locator('[data-located]')).toHaveCount(1)
+  await dNode(page, '外观/服装/按类型/上衣外套/@上衣').click()
+  await expect(page.getByTestId('discover-locate-pos')).toHaveText('1/2')
   await page.waitForTimeout(800)
   await expect(page.locator('[data-located]')).toHaveCount(1)
   await page.getByTestId('discover-title').click()
   await expect(page.locator('[data-located]')).toHaveCount(0)
   await expect(page.getByTestId('discover-locate')).toHaveCount(0)
+})
+
+test('定位已用标签时暂时显示，清除定位后恢复只看没用过', async ({ page }) => {
+  await page.getByTestId('page-discover').click()
+  await dNode(page, '外观/头发').click()
+  await page.getByTestId('discover-unused').click()
+  const search = page.getByTestId('discover-search')
+  await search.fill('twintails')
+  await page.locator('[data-testid=discover-search-hit][data-name="twintails"]').click()
+  await expect(dRow(page, 'twintails')).toHaveAttribute('data-located', '')
+  await expect(page.getByTestId('discover-unused')).not.toBeChecked()
+  await page.getByTestId('discover-locate-clear').click()
+  await expect(page.getByTestId('discover-unused')).toBeChecked()
+  await expect(dRow(page, 'twintails')).toHaveCount(0)
 })
 
 const listTags = (page: Page, title: string) =>
@@ -3901,12 +4154,12 @@ test('画师模板——名单晚到时先空着（Space 也不记成抽过了�
   await page.keyboard.press('Space')
   await expect(gachaPool(page, '画师').getByTestId('gacha-draw')).toHaveCount(0)
   release()
-  await expect(gachaPool(page, '画师').getByTestId('gacha-draw')).toHaveCount(2)
+  await expect(gachaPool(page, '画师').getByTestId('gacha-draw')).toHaveCount(3)
   await expect(gachaPool(page, '画师').getByTestId('gacha-pool-source')).toContainText('画师库 · 代表作人气前 1000 · 1,000 位')
   await gachaPool(page, '画师').getByTestId('gacha-tune-toggle').click()
   await gachaPool(page, '画师').getByTestId('gacha-tune-count-min').getByLabel('最少加一').click()
   const saved = await page.evaluate(async () => (await window.__peImport('/src/store/storage.ts')).safeStorage.getItem('pe:gacha') ?? '')
-  expect(saved).toContain('"tpl:artist":{"tpl-artist":{"count":[3,3]}}')
+  expect(saved).toContain('"tpl:artist":{"tpl-artist":{"count":[4,4]}}')
   expect(saved).not.toContain('"dairi"')
 })
 
@@ -4132,6 +4385,7 @@ test('弹窗开着时 Ctrl+V 归弹窗：模板编辑 = 配图，Ctrl+K 不导�
   await expect(page.getByTestId('template-edit-name')).toHaveValue('通用负面')
   await expect(importDialog(page)).toHaveCount(0)
   await page.keyboard.press('Escape')
+  await page.getByTestId('confirm-discard').click()
   await expect(page.getByTestId('template-edit')).toHaveCount(0)
 
   await clickSectionBlank(page, '场景')
@@ -4265,7 +4519,7 @@ test('预览一处一个勾，不勾的不改（变淡、不算进「会改」�
   const dlg = aiDialog(page)
   await expect(dlg.getByTestId('ai-change')).toHaveCount(2)
   await expect(dlg.getByTestId('ai-import-summary')).toContainText('将修改：正面 1 个区块 · 参数 1 项')
-  await expect(dlg.locator('[data-ai-mark]')).toHaveCount(2)
+  await expect(dlg.locator('[data-mk=add], [data-mk=w]')).toHaveCount(2)
   const sizeRow = dlg.getByTestId('ai-change').filter({ hasText: '尺寸' })
   await sizeRow.getByTestId('ai-change-check').click()
   await expect(sizeRow.locator('.imp-dim')).toHaveAttribute('data-off', '')
@@ -4812,7 +5066,7 @@ test('画师补全标签和首列；1920 画师库九列', async ({ page }) => {
   })).toBe(9)
 })
 
-test('我的文档原地重命名、撤销及允许重名', async ({ page }) => {
+test('我的文档原地重命名、撤销及不能重名', async ({ page }) => {
   await page.getByTestId('new-tab').click()
   const cards = page.getByTestId('start-doc')
   const card = cards.first()
@@ -4831,7 +5085,9 @@ test('我的文档原地重命名、撤销及允许重名', async ({ page }) => 
   await card.getByTestId('start-doc-rename').click()
   await card.getByRole('textbox', { name: '文档名' }).fill(otherName)
   await card.getByRole('textbox', { name: '文档名' }).press('Enter')
-  await expect(page.locator(`[data-testid="start-doc-rename"][aria-label="重命名 ${otherName}"]`)).toHaveCount(2)
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: `已有同名文档「${otherName}」` })).toBeVisible()
+  await expect(page.locator(`[data-testid="start-doc-rename"][aria-label="重命名 ${otherName}"]`)).toHaveCount(1)
+  await expect(card.getByTestId('start-doc-rename')).toHaveAttribute('aria-label', `重命名 ${oldName}`)
 })
 
 test('AI 未识别 tag 照常应用，参数越界不应用', async ({ page }) => {
@@ -4978,7 +5234,7 @@ test('默认 NSFW 用于新建空白和抽卡新文档', async ({ page }) => {
   await page.getByTestId('doc-defaults').getByTestId('doc-nsfw').click()
   await page.getByTestId('page-editor').click()
   await page.getByTestId('new-tab').click()
-  await newDoc(page, '空白')
+  await page.getByTestId('start-new').click()
   const enabled = () => page.evaluate(async () => {
     const t = await window.__peImport('/src/store/tabs.ts')
     return t.getDocStore(t.useTabs.getState().activeId).getState().doc.settings.nsfw
@@ -5038,7 +5294,13 @@ test('开始页卡片和最近关闭的悬停过渡', async ({ page }) => {
     expect(await actions.evaluate(e => parseFloat(getComputedStyle(e).transitionDuration))).toBeGreaterThanOrEqual(.15)
     await page.mouse.move(2, 890)
     await expect(actions).toHaveCSS('opacity', '0')
-    for (const button of [page.getByTestId('start-new'), page.getByTestId('start-recent').first().getByRole('button', { name: /打开/ })]) {
+    const recent = page.getByTestId('start-recent').first()
+    const recentBorder = await recent.evaluate(e => getComputedStyle(e).borderColor)
+    await recent.hover()
+    await expect.poll(() => recent.evaluate(e => getComputedStyle(e).borderColor)).not.toBe(recentBorder)
+    await page.mouse.move(2, 890)
+    await expect.poll(() => recent.evaluate(e => getComputedStyle(e).borderColor)).toBe(recentBorder)
+    for (const button of [page.getByTestId('start-new')]) {
       const bg = await button.evaluate(e => getComputedStyle(e).backgroundColor)
       await button.hover()
       await expect.poll(() => button.evaluate(e => getComputedStyle(e).backgroundColor)).not.toBe(bg)
@@ -5054,11 +5316,14 @@ test('画师翻页淡入和收藏筛选重置页码', async ({ page }) => {
   await page.getByTestId('artist-page-jump').fill('400')
   const [opacity] = await Promise.all([
     page.evaluate(async () => {
+      // Sample until the fade has run (a loaded machine can start it after 600ms), at most 3s.
       const samples: number[] = []
-      const end = performance.now() + 600
+      const end = performance.now() + 3000
       while (performance.now() < end) {
         const grid = document.querySelector('[data-testid=artist-grid]')
-        if (grid) samples.push(Number(getComputedStyle(grid).opacity))
+        const v = grid ? Number(getComputedStyle(grid).opacity) : NaN
+        if (grid) samples.push(v)
+        if (v >= .99 && samples.some((x) => x > 0 && x < .99)) break
         await new Promise(requestAnimationFrame)
       }
       return samples
@@ -5177,13 +5442,11 @@ test('长标题和重复 fork 提示', async ({ page }) => {
   await expect(page.locator('[data-sonner-toast]').filter({ hasText: '已 fork 当前 tab' })).toHaveCount(1)
 })
 
-test('1100 宽预设一排和状态栏 tag 叫法', async ({ page }) => {
+test('1100 宽新建一排和状态栏 tag 叫法', async ({ page }) => {
   await expect(page.getByTestId('status-bar')).toContainText(/\d+ 个 tag/)
   await page.setViewportSize({ width: 1100, height: 900 })
   await page.getByTestId('new-tab').click()
-  await page.getByTestId('start-new').click()
-  await expect(page.getByTestId('start-preset')).toHaveCount(5)
-  const boxes = await page.getByTestId('start-preset').evaluateAll((els) => els.map((e) => ({ y: e.getBoundingClientRect().y, right: e.getBoundingClientRect().right })))
+  const boxes = await page.locator('[data-testid=start-new], [data-testid=start-import]').evaluateAll((els) => els.map((e) => ({ y: e.getBoundingClientRect().y, right: e.getBoundingClientRect().right })))
   expect(new Set(boxes.map((b) => Math.round(b.y))).size).toBe(1)
   expect(Math.max(...boxes.map((b) => b.right))).toBeLessThanOrEqual(1100)
 })
@@ -5373,6 +5636,7 @@ test('设置窄侧栏和空画师合集', async ({ page }) => {
   expect(center).toBeGreaterThanOrEqual(.35)
   expect(center).toBeLessThanOrEqual(.65)
   await page.getByTestId('artist-filter-all').click()
+  await findArtist(page, 'dairi')
   await page.getByTestId('artist-name').filter({ hasText: /^dairi$/ }).click()
   await expect(page.getByTestId('status-hint')).toContainText('Esc 收起详情')
   await page.getByTestId('artist-gallery').click()
@@ -5509,12 +5773,14 @@ test('编辑器两侧栏收起 / 展开是 200ms 的列宽过渡，栏里的内�
   const w0 = Math.round((await page.getByTestId('template-filter').locator('..').boundingBox())!.width)
   const shut = await frames('assist-collapse')
   expect(shut.some((f) => f.col > 40 && f.col < a0 - 20), JSON.stringify(shut)).toBe(true)
-  expect(shut.at(-1)!.col).toBe(30)
+  // Under a loaded full run the 200ms transition can outlast the 320ms sample, so the end width is polled.
+  const colWidth = () => page.locator('.editor-assistant').evaluate((el) => Math.round(el.getBoundingClientRect().width))
+  await expect.poll(colWidth).toBe(30)
   const open = await frames('assist-rail')
   const mid = open.filter((f) => f.col > 40 && f.col < a0 - 20)
   expect(mid.length, JSON.stringify(open)).toBeGreaterThan(0)
   for (const f of mid) expect(Math.abs(f.box - w0)).toBeLessThanOrEqual(1)
-  expect(open.at(-1)!.col).toBe(a0)
+  await expect.poll(colWidth).toBe(a0)
 })
 
 test('模板库、新标签页、画师库的搜索框长得一样（高、圆角、描边、底色、聚焦一圈）', async ({ page }) => {
@@ -5650,3 +5916,18 @@ test('助手栏和模板管理的菜单叫法一致（编辑 · 移至目录 · 
   await page.locator('[data-testid=lib-node][data-node="s:表情"]').click({ button: 'right' })
   await expect(page.getByTestId('lib-node-menu').getByRole('menuitem', { name: /^删除目录/ })).toBeVisible()
 })
+
+async function submitDuringImageEncoding(page: Page) {
+  const resume = await page.evaluateHandle(() => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const encode = HTMLCanvasElement.prototype.toBlob
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      HTMLCanvasElement.prototype.toBlob = encode
+      void promise.then(() => encode.apply(this, args))
+    }
+    return resolve
+  })
+  await page.getByTestId('template-edit-file').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1PX, 'base64') })
+  await page.getByTestId('template-edit-name').press('Enter')
+  await resume.evaluate((finish) => finish())
+}

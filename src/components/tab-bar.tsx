@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import { MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -8,17 +10,21 @@ import { useDraftField } from '@/components/draft-field'
 import { Icon } from '@/components/icon'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sortable, SortableContent, SortableItem } from '@/components/ui/sortable'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Tip } from '@/components/tip'
 import { cn } from '@/lib/utils'
-import { requestCloseTab } from '@/store/save-close'
+import { requestCloseAllTabs, requestCloseTab } from '@/store/save-close'
 import { getDocStore, useTabs, useTabUnsaved } from '@/store/tabs'
 
 const COMPRESSED_WIDTH = 120
 
+// activate() blurs the focused field first, so a half-edited section text box commits before its tab unmounts.
+const activateTab = (id: string) => useTabs.getState().activate(id)
+
 export function TabBar() {
+  useTranslation()
   const order = useTabs((s) => s.order)
   const activeId = useTabs((s) => s.activeId)
   const starts = useTabs((s) => s.starts)
@@ -41,7 +47,7 @@ export function TabBar() {
     scroller.current?.querySelector(`[data-tab-id="${activeId}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activeId, order.length])
 
-  const [tabW, setTabW] = useState(240)
+  const [tabW, setTabW] = useState(200)
   const [heldWidth, setHeldWidth] = useState<number | null>(null)
   const width = Math.min(tabW, heldWidth ?? Infinity)
   useLayoutEffect(() => {
@@ -55,7 +61,7 @@ export function TabBar() {
       const room = row.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight) - others
         - parseFloat(ss.paddingLeft) - parseFloat(ss.paddingRight)
       const gaps = parseFloat(ss.columnGap) * Math.max(0, order.length - 1)
-      setTabW(Math.min(240, Math.max(96, Math.floor((room - gaps) / Math.max(1, order.length)))))
+      setTabW(Math.min(200, Math.max(96, Math.floor((room - gaps) / Math.max(1, order.length)))))
     }
     check()
     const ro = new ResizeObserver(check)
@@ -77,7 +83,7 @@ export function TabBar() {
       }}
     >
       <Sortable value={order} onValueChange={reorder} orientation="horizontal" sensors={sensors} flatCursor>
-        <SortableContent ref={scroller} style={{ '--tab-w': `${width}px` } as CSSProperties} className="flex min-w-0 items-end gap-0 self-stretch overflow-x-auto px-2 [scrollbar-width:none]" data-testid="tab-bar" role="tablist">
+        <SortableContent ref={scroller} style={{ '--tab-w': `${width}px` } as CSSProperties} className="flex min-w-0 items-end gap-0 self-stretch overflow-x-auto pr-2 pl-1 [scrollbar-width:none]" data-testid="tab-bar" role="tablist">
           {order.map((id) => (
             <SortableItem key={id} value={id} asHandle className="tab-item flex shrink-0" data-tab-id={id}>
               {starts.includes(id) ? <StartTabButton id={id} active={id === activeId} /> : <TabButton id={id} active={id === activeId} />}
@@ -85,14 +91,14 @@ export function TabBar() {
           ))}
         </SortableContent>
       </Sortable>
-      <div className="mb-0.5 flex shrink-0 items-center self-end">
+      <div className="flex shrink-0 items-center self-center">
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="size-7 rounded-full text-ink-2 hover:bg-(--tab-hover)" onClick={() => newTab()} aria-label="新标签页" data-testid="new-tab">
+            <Button variant="ghost" size="icon-sm" className="size-7 rounded-full text-ink-2 hover:bg-(--tab-hover)" onClick={() => newTab()} aria-label={tr('shell.newTab')} data-testid="new-tab">
               <Icon icon={Add01Icon} size={16} />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>新标签页：新建 / 我的文档 / 最近关闭</TooltipContent>
+          <TooltipContent>{tr('shell.newTabHint')}</TooltipContent>
         </Tooltip>
       </div>
       <AllTabsMenu />
@@ -101,6 +107,7 @@ export function TabBar() {
 }
 
 function AllTabsMenu() {
+  useTranslation()
   const order = useTabs((s) => s.order)
   const activeId = useTabs((s) => s.activeId)
   const starts = useTabs((s) => s.starts)
@@ -109,22 +116,27 @@ function AllTabsMenu() {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="mb-1 ml-auto shrink-0 self-end text-ink-2 data-[state=open]:bg-surface-2 data-[state=open]:text-ink-1" aria-label="全部 tab" data-testid="all-tabs">
+            <Button variant="ghost" size="icon-sm" className="ml-auto shrink-0 self-center text-ink-2 data-[state=open]:bg-surface-2 data-[state=open]:text-ink-1" aria-label={tr('shell.allTabs')} data-testid="all-tabs">
               <Icon icon={ArrowDown01Icon} size={16} />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>全部 tab</TooltipContent>
+        <TooltipContent>{tr('shell.allTabs')}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel>已打开 {order.length} 个</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={activeId} onValueChange={(id) => useTabs.getState().activate(id)}>
+        <DropdownMenuLabel>{tr('shell.openTabCount', { v0: order.length })}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={activeId} onValueChange={activateTab}>
           {order.map((id) => (
             <DropdownMenuRadioItem key={id} value={id} className="text-[13px]" data-testid="all-tabs-item">
-              <span className="truncate">{starts.includes(id) ? '新标签页' : <DocTitle id={id} />}</span>
+              <span className="truncate">{starts.includes(id) ? tr('shell.newTab') : <DocTitle id={id} />}</span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={order.length === 1 && starts.includes(order[0])} onSelect={() => void requestCloseAllTabs()} data-testid="all-tabs-close-all">
+          <Icon size={14} icon={Cancel01Icon} />
+          {tr('shell.closeAll')}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -135,16 +147,17 @@ function DocTitle({ id }: { id: string }) {
 }
 
 const TAB_CLASS =
-  'tab-face group relative isolate mb-0 flex h-8 w-full min-w-0 cursor-default items-center gap-1.5 pr-2 pl-3 text-[12px] text-ink-2 transition-colors duration-(--dur) hover:text-ink-1 data-[active]:font-medium data-[active]:text-ink-1'
+  'tab-face group relative isolate mb-0 flex h-9 w-full min-w-0 cursor-default items-center gap-1.5 pr-3 pl-3 text-[12px] text-ink-2 transition-colors duration-(--dur) hover:text-ink-1 data-[active]:font-medium data-[active]:text-ink-1'
 
 function CloseButton({ id, unsaved = false }: { id: string; unsaved?: boolean }) {
+  useTranslation()
   return (
     <button
       type="button"
       className="tab-close ml-auto grid size-[18px] shrink-0 place-items-center rounded-full transition-[background-color,color] duration-(--dur-fast) hover:bg-line-strong hover:text-ink-1"
       onMouseDown={(e) => e.stopPropagation()}
       onClick={() => void requestCloseTab(id)}
-      aria-label="关闭 tab"
+      aria-label={tr('shell.closeTab')}
       data-unsaved={unsaved ? '' : undefined}
       data-testid="close-tab"
     >
@@ -158,7 +171,7 @@ function CloseButton({ id, unsaved = false }: { id: string; unsaved?: boolean })
 }
 
 function StartTabButton({ id, active }: { id: string; active: boolean }) {
-  const { activate } = useTabs.getState()
+  useTranslation()
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -168,18 +181,16 @@ function StartTabButton({ id, active }: { id: string; active: boolean }) {
           data-testid="tab"
           data-active={active ? '' : undefined}
           className={TAB_CLASS}
-          onMouseDown={(e) => (e.button === 1 ? (e.preventDefault(), void requestCloseTab(id)) : e.button === 0 && activate(id))}
+          onMouseDown={(e) => (e.button === 1 ? (e.preventDefault(), void requestCloseTab(id)) : e.button === 0 && activateTab(id))}
         >
-          <span className="truncate" data-testid="tab-title">
-            新标签页
-          </span>
+          <span className="truncate" data-testid="tab-title">{tr('shell.newTab')}</span>
           <CloseButton id={id} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-40" onCloseAutoFocus={(e) => e.preventDefault()} data-testid="tab-menu">
         <ContextMenuItem onSelect={() => void requestCloseTab(id)} data-testid="tab-menu-close">
           <Icon size={14} icon={Cancel01Icon} />
-          关闭
+          {tr('shell.close')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -187,6 +198,7 @@ function StartTabButton({ id, active }: { id: string; active: boolean }) {
 }
 
 function TabButton({ id, active }: { id: string; active: boolean }) {
+  useTranslation()
   const store = getDocStore(id)
   const title = useStore(store, (s) => s.doc.meta.title)
   const forkedFrom = useStore(store, (s) => s.doc.meta.forkedFrom)
@@ -198,12 +210,11 @@ function TabButton({ id, active }: { id: string; active: boolean }) {
   const [renaming, setRenaming] = useState(false)
   const menu = useAfterMenu({ refocus: false })
   const unsaved = useTabUnsaved(id)
-  const { activate } = useTabs.getState()
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <Tip label={forkedFrom ? `${title}\nfork 自「${parentTitle ?? '已关闭的 tab'}」` : title}>
+        <Tip label={forkedFrom ? tr('shell.forkedFrom', { v0: title, v1: parentTitle ?? tr('shell.closedTab') }) : title}>
           <div
             role="tab"
             aria-selected={active}
@@ -215,7 +226,7 @@ function TabButton({ id, active }: { id: string; active: boolean }) {
               if (e.button === 1) {
                 e.preventDefault()
                 void requestCloseTab(id)
-              } else if (e.button === 0) activate(id)
+              } else if (e.button === 0) activateTab(id)
             }}
             onDoubleClick={() => setRenaming(true)}
           >
@@ -234,12 +245,12 @@ function TabButton({ id, active }: { id: string; active: boolean }) {
       <ContextMenuContent className="w-40" onCloseAutoFocus={menu.onCloseAutoFocus} data-testid="tab-menu">
         <ContextMenuItem onSelect={() => menu.later(() => setRenaming(true))} data-testid="tab-menu-rename">
           <Icon size={14} icon={PencilEdit02Icon} />
-          重命名
+          {tr('common.rename')}
         </ContextMenuItem>
         <ContextMenuItem
           onSelect={() => {
             useTabs.getState().forkTab(id)
-            toast('已 fork 当前 tab', { id: 'fork-tab' })
+            toast(tr('shell.tabForked'), { id: 'fork-tab' })
           }}
           data-testid="tab-menu-fork"
         >
@@ -249,7 +260,7 @@ function TabButton({ id, active }: { id: string; active: boolean }) {
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => void requestCloseTab(id)} data-testid="tab-menu-close">
           <Icon size={14} icon={Cancel01Icon} />
-          关闭
+          {tr('shell.close')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

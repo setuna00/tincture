@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { ArrowDown01Icon, PaintBoardIcon, PinIcon, Refresh01Icon, SquareLock02Icon, SquareUnlock02Icon, UserIcon, ZapIcon } from '@hugeicons/core-free-icons'
 import { ChipFace, chipAttrs } from '@/components/editor/chip-face'
@@ -6,9 +8,8 @@ import { GenderIcon, GenderName } from '@/components/gender'
 import { Icon } from '@/components/icon'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Tip } from '@/components/tip'
-import { childKey, countLabel, drawChip, isFixed, popBasis, type Count, type Draw, type GachaCollection, type GachaPool } from '@/lib/gacha'
+import { childKey, countLabel, drawChip, isFixed, type Count, type Draw, type GachaCollection, type GachaPool } from '@/lib/gacha'
 import { toChip } from '@/lib/nai'
-import { lookupTag } from '@/lib/tagdb'
 import { cn } from '@/lib/utils'
 import { nextCharColor } from '@/store/doc'
 import { tagKey, useGacha, useGachaRun } from '@/store/gacha'
@@ -22,6 +23,7 @@ const NO_OFF: never[] = []
 const NO_DRAWS: Draw[] = []
 
 const DrawChip = memo(function DrawChip({ pool, d, sel, i, k }: { pool: GachaPool; d: Draw; sel: boolean; i: number; k: string }) {
+  useTranslation()
   const chip = useMemo(() => ({ ...toChip(drawChip(pool, d)), id: d.tag }), [pool, d])
   return (
     <span
@@ -40,23 +42,25 @@ const DrawChip = memo(function DrawChip({ pool, d, sel, i, k }: { pool: GachaPoo
 })
 
 export const LockPin = () => (
-  <span className="pointer-events-none absolute -top-2 -right-1.5 grid size-4 place-items-center rounded-full bg-lamp text-lamp-ink shadow-sm" aria-label="已锁定">
+  <span className="pointer-events-none absolute -top-2 -right-1.5 grid size-4 place-items-center rounded-full bg-lamp text-lamp-ink shadow-sm" aria-label={tr('gacha.poolCard.locked')}>
     <Icon icon={PinIcon} size={14} />
   </span>
 )
 
 export function EmptySlot({ label, hint }: { label: string; hint?: string }) {
+  useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="inline-block w-11 border border-dashed border-line-strong" style={{ height: 'var(--chip-h)', borderRadius: 'var(--chip-radius)' }} data-testid="gacha-empty-slot" />
+        <span className="inline-block w-11 border border-dashed border-line-strong dark:border-ink-3/50" style={{ height: 'var(--chip-h)', borderRadius: 'var(--chip-radius)' }} data-testid="gacha-empty-slot" />
       </TooltipTrigger>
-      <TooltipContent>{hint ?? `抽 ${label}：本次未抽满`}</TooltipContent>
+      <TooltipContent>{hint ?? tr('gacha.poolCard.drawNotEnoughEntriesThisTime', { v0: label })}</TooltipContent>
     </Tooltip>
   )
 }
 
 export function HeadButton({ icon, label, on, disabled, onClick, testId }: { icon: typeof PinIcon; label: string; on?: boolean; disabled?: boolean; onClick: () => void; testId: string }) {
+  useTranslation()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -81,6 +85,7 @@ export function HeadButton({ icon, label, on, disabled, onClick, testId }: { ico
 }
 
 function Draws({ p, list, k, selTags }: { p: GachaPool; list: readonly Draw[]; k: string; selTags: readonly string[] }) {
+  useTranslation()
   const maxN = Math.min(p.count[1], p.tags.length)
   const empty = isFixed(p) ? 0 : Math.max(0, maxN - list.length)
   return (
@@ -96,6 +101,7 @@ function Draws({ p, list, k, selTags }: { p: GachaPool; list: readonly Draw[]; k
 }
 
 export function PoolCard({ c, p }: { c: GachaCollection; p: GachaPool }) {
+  useTranslation()
   const draws = useGachaRun((s) => s.results[c.id]?.[p.id]) ?? NO_DRAWS
   const selected = useGachaRun((s) => s.selPools.includes(p.id))
   const selTags = useGachaRun((s) => s.selTags)
@@ -144,8 +150,8 @@ export function PoolCard({ c, p }: { c: GachaCollection; p: GachaPool }) {
           </span>
           {!fixed && (
             <span className="ml-1 flex items-center gap-0.5">
-              <HeadButton icon={locked ? SquareLock02Icon : SquareUnlock02Icon} label={locked ? '解锁（抽一组时重新抽取）' : '锁定（抽一组时保持不变）'} on={locked} onClick={() => toggleLockPools(c, [p.id])} testId="gacha-pool-lock" />
-              <HeadButton icon={Refresh01Icon} label="重抽" onClick={() => rollPools(c, [p.id])} testId="gacha-pool-reroll" />
+              <HeadButton icon={locked ? SquareLock02Icon : SquareUnlock02Icon} label={locked ? tr('gacha.poolCard.unlockRerollWhenDrawingASet') : tr('gacha.poolCard.lockKeepWhenDrawingASet')} on={locked} onClick={() => toggleLockPools(c, [p.id])} testId="gacha-pool-lock" />
+              <HeadButton icon={Refresh01Icon} label={tr('gacha.poolCard.reroll')} onClick={() => rollPools(c, [p.id])} testId="gacha-pool-reroll" />
             </span>
           )}
         </span>
@@ -167,7 +173,7 @@ export function PoolCard({ c, p }: { c: GachaCollection; p: GachaPool }) {
         ) : (
           <>
             <Draws p={live} list={draws} k={p.id} selTags={selTags} />
-            {!p.tags.length && <span className="text-[12px] text-ink-3">加载中…</span>}
+            {!p.tags.length && <span className="text-[12px] text-ink-3">{tr('gacha.poolCard.loading')}</span>}
           </>
         )}
       </div>
@@ -178,6 +184,7 @@ export function PoolCard({ c, p }: { c: GachaCollection; p: GachaPool }) {
 const sameCount = (a: Count, b: Count) => a[0] === b[0] && a[1] === b[1]
 
 function TuneStrip({ c, p }: { c: GachaCollection; p: GachaPool }) {
+  useTranslation()
   const t = useGacha((s) => s.templates[c.id]?.[p.id])
   const count = t?.count ?? p.count
   const pop = t?.popularity ?? p.popularity
@@ -190,25 +197,26 @@ function TuneStrip({ c, p }: { c: GachaCollection; p: GachaPool }) {
   return (
     <div className="mt-2 mb-1 grid grid-cols-[auto_auto] justify-start gap-x-7 rounded-md bg-shell px-3 pt-2 pb-2" data-tune="" data-testid="gacha-tune">
       <span className="flex items-center gap-2 pb-2.5 text-[12px] text-ink-2">
-        抽
+        {tr('gacha.poolCard.draw')}
         <CountControl value={count} size={p.tags.length} onChange={setCount} testId="gacha-tune-count" />
       </span>
       <span className="flex items-center gap-2 pb-2.5 text-[12px] text-ink-2">
-        抽法
+        {tr('gacha.poolCard.drawMethod')}
         <PopStepper value={pop} onChange={setPop} testId="gacha-tune-pop" />
-        <PopSlider value={pop} onChange={setPop} width={170} basis={popBasis(p)} testId="gacha-tune-pop-slider" />
+        <PopSlider value={pop} onChange={setPop} width={170} testId="gacha-tune-pop-slider" />
       </span>
       <Tuned show={!!t?.count} testId="gacha-tune-count-reset" onReset={() => (tune(c.id, p.id, { count: undefined }), refit(c, p))}>
-        默认为 {countLabel(p, p.count)}
+        {tr('gacha.poolCard.default')} {countLabel(p, p.count)}
       </Tuned>
       <Tuned show={t?.popularity !== undefined} testId="gacha-tune-pop-reset" onReset={() => tune(c.id, p.id, { popularity: undefined })}>
-        默认为 {popText(p.popularity)}
+        {tr('gacha.poolCard.default')} {popText(p.popularity)}
       </Tuned>
     </div>
   )
 }
 
 function Tuned({ show, onReset, testId, children }: { show: boolean; onReset: () => void; testId: string; children: ReactNode }) {
+  useTranslation()
   return (
     <div
       className="grid transition-[grid-template-rows,opacity] duration-200"
@@ -222,7 +230,7 @@ function Tuned({ show, onReset, testId, children }: { show: boolean; onReset: ()
         <span className="py-0.5">
           {children} ·{' '}
           <button type="button" className="text-lamp-text hover:underline" onClick={onReset} data-testid={`${testId}-btn`}>
-            恢复
+            {tr('gacha.poolCard.restore')}
           </button>
         </span>
       </p>
@@ -237,6 +245,7 @@ function charColors(n: number): SectionColor[] {
 }
 
 function CharDraws({ c, p, draws, selTags }: { c: GachaCollection; p: GachaPool; draws: readonly Draw[]; selTags: readonly string[] }) {
+  useTranslation()
   const results = useGachaRun((s) => s.results[c.id])
   const maxN = Math.min(p.count[1], p.tags.length)
   const empty = Math.max(0, maxN - draws.length)
@@ -251,10 +260,10 @@ function CharDraws({ c, p, draws, selTags }: { c: GachaCollection; p: GachaPool;
           className="flex h-9 w-full items-center justify-center rounded-(--section-radius) border border-dashed border-line-strong text-[12px] text-ink-2"
           data-testid="gacha-char-empty"
         >
-          抽 {countLabel(p, p.count)}：本次少 {empty} 个角色
+          {tr('gacha.poolCard.missingCharacters', { draw: countLabel(p, p.count), count: empty })}
         </div>
       )}
-      {!p.tags.length && <span className="text-[12px] text-ink-3">加载中…</span>}
+      {!p.tags.length && <span className="text-[12px] text-ink-3">{tr('gacha.poolCard.loading')}</span>}
     </>
   )
 }
@@ -276,6 +285,7 @@ function CharDrawCard({
   selTags: readonly string[]
   results: Record<string, Draw[]> | undefined
 }) {
+  useTranslation()
   const key = tagKey(p.id, d.tag)
   const sel = selTags.includes(key)
   const work = workOf(p, d.tag)
@@ -297,20 +307,20 @@ function CharDrawCard({
           <GenderIcon gender={g} />
           <GenderName value={{ gender: g, genderExtra: d.genderExtra }} className="-ml-0.5" />
           <span className="char-name truncate text-[13px] font-semibold">{charName(d.tag)}</span>
-          {work && <span className="truncate text-[12px] text-ink-2">{lookupTag(work)?.zh || work}</span>}
-          {d.locked && <Icon icon={PinIcon} size={14} className="shrink-0 text-lamp-text" aria-label="已锁定" />}
+          {work && <span className="truncate text-[12px] text-ink-2">{charName(work)}</span>}
+          {d.locked && <Icon icon={PinIcon} size={14} className="shrink-0 text-lamp-text" aria-label={tr('gacha.poolCard.locked')} />}
         </span>
         <HeadButton
           icon={d.locked ? SquareLock02Icon : SquareUnlock02Icon}
-          label={d.locked ? '解锁角色' : '锁定角色（抽一组时保留）'}
+          label={d.locked ? tr('gacha.poolCard.unlockCharacter') : tr('gacha.poolCard.lockCharacterKeepWhenDrawingASet')}
           on={d.locked}
           onClick={() => toggleLockTags(c, [key])}
           testId="gacha-char-lock"
         />
-        <HeadButton icon={Refresh01Icon} label="更换角色" onClick={() => rerollTags(c, [key])} testId="gacha-char-reroll" />
+        <HeadButton icon={Refresh01Icon} label={tr('gacha.poolCard.replaceCharacter')} onClick={() => rerollTags(c, [key])} testId="gacha-char-reroll" />
       </header>
       <div className="mt-2 flex flex-col gap-1">
-        <Row label="角色">
+        <Row label={tr('gacha.poolCard.character')}>
           <span className="chip" data-cat="character" data-has-zh="" data-testid="gacha-char-chip">
             <CharChipFace tag={d.tag} gender={g} />
           </span>
@@ -334,6 +344,7 @@ function CharDrawCard({
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  useTranslation()
   return (
     <div className="flex items-start gap-2.5">
       <Tip label={label}>
@@ -347,6 +358,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function CountBlock({ c }: { c: GachaCollection }) {
+  useTranslation()
   const results = useGachaRun((s) => s.results[c.id])
   const tags = countChips(c, results ?? {})
   if (!tags) return null
@@ -354,9 +366,9 @@ export function CountBlock({ c }: { c: GachaCollection }) {
     <div className="section border-dashed! bg-transparent!" style={sectionVars('slate')} data-testid="gacha-count">
       <div className="section-head">
         <Icon icon={ZapIcon} size={14} className="text-ink-2" />
-        <span className="section-name text-ink-2!">人数</span>
-        <span className="text-[11px] text-ink-2">自动</span>
-        <span className="ml-auto text-[11px] text-ink-2">跟随角色池</span>
+        <span className="section-name text-ink-2!">{tr('gacha.poolCard.characterCount')}</span>
+        <span className="text-[11px] text-ink-2">{tr('gacha.poolCard.automatic')}</span>
+        <span className="ml-auto text-[11px] text-ink-2">{tr('gacha.poolCard.followCharacterPool')}</span>
       </div>
       <div className="section-body">
         {tags.map((t) => {
@@ -367,9 +379,8 @@ export function CountBlock({ c }: { c: GachaCollection }) {
             </span>
           )
         })}
-        {!tags.length && <span className="text-[12px] text-ink-2">本次未抽到角色</span>}
+        {!tags.length && <span className="text-[12px] text-ink-2">{tr('gacha.poolCard.noCharactersDrawn')}</span>}
       </div>
     </div>
   )
 }
-

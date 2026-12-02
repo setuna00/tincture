@@ -30,7 +30,7 @@ export type AccountState =
 
 interface NaiState extends NaiSettings {
   account: AccountState
-  set(patch: Partial<NaiSettings>): void
+  set(patch: Partial<Omit<NaiSettings, 'token'>>): void
   setToken(token: string): void
   refresh(): Promise<void>
 }
@@ -60,7 +60,8 @@ export const useNai = create<NaiState>()(
       account: { status: 'none' },
       set: (patch) => set(patch),
       setToken: (token) => {
-        set({ token: token.trim() })
+        const next = token.trim()
+        if (next !== get().token) set({ token: next, account: { status: 'none' } })
         void get().refresh()
       },
       refresh: async () => {
@@ -107,5 +108,8 @@ export const useNai = create<NaiState>()(
 export const useConnected = () => useNai((s) => s.token !== '')
 
 export const accountOf = (a: AccountState): NaiAccount | null => (a.status === 'none' ? null : (a.account ?? null))
+// A routine refresh keeps the same token's account while checking; setToken() clears it when the token changes,
+// so a new token is never priced with the old account's free tier.
+export const pricingAccount = ({ account }: NaiState): NaiAccount | null => accountOf(account)
 
 if (typeof window !== 'undefined') queueMicrotask(() => void useNai.getState().refresh())

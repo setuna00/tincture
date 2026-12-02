@@ -1,3 +1,5 @@
+import { Trans, useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Add01Icon, Folder01Icon, Search01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { toast } from 'sonner'
@@ -11,7 +13,7 @@ import { useDiscover } from '@/store/discover'
 import { useLists } from '@/store/lists'
 import type { Catalog } from '@/lib/discover'
 import { listTagOf, mergedNote, normalizeListTags, rowTagOf } from './data'
-import { SEL_BG } from './tree'
+import { SEL_BG } from '@/components/tree-style'
 
 interface Target {
   listId: string
@@ -29,16 +31,17 @@ const SHOW_MAX = 200
 
 export function PutDialog({ catalog }: { catalog: Catalog | null }) {
   const put = useDiscover((s) => s.put)
-  const [shown, setShown] = useState(put)
-  if (put && put !== shown) setShown(put)
+  const [shown, setShown] = useState({ put, openId: 0 })
+  if (put && put !== shown.put) setShown({ put, openId: shown.openId + 1 })
   return (
     <Dialog open={!!put} onOpenChange={(o) => !o && useDiscover.getState().set({ put: null })}>
-      {shown && catalog && <PutForm key={shown.tags.join('|') + shown.from} tags={shown.tags} from={shown.from} catalog={catalog} />}
+      {shown.put && catalog && <PutForm key={shown.openId} tags={shown.put.tags} from={shown.put.from} catalog={catalog} />}
     </Dialog>
   )
 }
 
 function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalog: Catalog }) {
+  useTranslation()
   const lists = useLists((s) => s.lists)
   const rows = useMemo(() => {
     const out: Row[] = []
@@ -50,8 +53,8 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
   const shownRows = query ? rows.filter((r) => r.path.toLowerCase().includes(query)) : rows
   const [target, setTarget] = useState<Target | null>(() => {
     const last = useDiscover.getState().lastPut
-    if (last && rows.some((r) => r.listId === last.listId && r.nodeId === last.nodeId)) return last
-    return rows[0] ? { listId: rows[0].listId, nodeId: rows[0].nodeId } : null
+    // No preselection until something has been added once, so a stray Enter cannot add anywhere.
+    return last && rows.some((r) => r.listId === last.listId && r.nodeId === last.nodeId) ? last : null
   })
   const createIn: UserList | undefined = lists.find((l) => l.id === target?.listId) ?? lists[0]
   const typedPath = q
@@ -105,9 +108,9 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
     useDiscover.getState().set({ put: null, lastPut: { listId, nodeId } })
     const skipped = norm.tags.length - added.length
     const note = mergedNote(norm.merged)
-    toast(added.length ? `已加入「${where}」· ${added.length} 个${skipped ? `（${skipped} 个已存在）` : ''}` : `均已在「${where}」中`, {
+    toast(added.length ? tr('discover.putDialog.added', { count: added.length, v0: where, v1: added.length, v2: skipped ? tr('discover.putDialog.skipped', { v0: skipped }) : '' }) : tr('discover.putDialog.allPresent', { v0: where }), {
       description: note ?? undefined,
-      action: added.length || asNew ? { label: '撤销', onClick: () => useLists.getState().undo() } : undefined,
+      action: added.length || asNew ? { label: tr('discover.putDialog.undo'), onClick: () => useLists.getState().undo() } : undefined,
     })
   }
   const move = (d: number) => {
@@ -126,12 +129,12 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
       data-testid="discover-put"
     >
       <div className="border-b border-line px-4 py-3">
-        <DialogTitle className="text-[13px] font-semibold">加入 list</DialogTitle>
-        <DialogDescription className="mt-0.5 text-[12px] text-ink-2">{from} · 跳过节点中已有的 tag</DialogDescription>
+        <DialogTitle className="text-[13px] font-semibold">{tr('discover.putDialog.title')}</DialogTitle>
+        <DialogDescription className="mt-0.5 text-[12px] text-ink-2">{tr('discover.putDialog.description', { from })}</DialogDescription>
       </div>
       <div className="grid" style={{ gridTemplateColumns: '260px minmax(0, 1fr)', height: 360 }}>
         <div className="flex min-h-0 flex-col border-r border-line">
-          <p className="px-3 pt-2.5 pb-1 text-[11px] text-ink-2">待加入 {tags.length} 个</p>
+          <p className="px-3 pt-2.5 pb-1 text-[11px] text-ink-2">{tr('discover.putDialog.pending', { count: tags.length })}</p>
           <ScrollArea className="min-h-0 flex-1">
             <div className="px-1.5 pb-2" data-testid="discover-put-tags">
               {tags.slice(0, SHOW_MAX).map((t) => {
@@ -143,28 +146,28 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
                       <span className="tn-en text-ink-1">{t}</span>
                       {r.zh && <span className="tn-zh text-[12px]">{r.zh}</span>}
                     </span>
-                    {on && <span className="shrink-0 text-[11px] text-ink-2">已存在</span>}
+                    {on && <span className="shrink-0 text-[11px] text-ink-2">{tr('discover.putDialog.present')}</span>}
                   </div>
                 )
               })}
               {tags.length > SHOW_MAX && (
                 <p className="px-1.5 pt-1.5 text-[11px] leading-relaxed text-ink-2" data-testid="discover-put-more">
-                  …还有 {(tags.length - SHOW_MAX).toLocaleString()} 个
-                  {skip > 0 && `（共 ${skip.toLocaleString()} 个已存在）`}
+                  {tr('discover.putDialog.more', { n: (tags.length - SHOW_MAX).toLocaleString() })}
+                  {skip > 0 && tr('discover.putDialog.totalPresent', { v0: skip.toLocaleString() })}
                 </p>
               )}
             </div>
           </ScrollArea>
         </div>
         <div className="flex min-h-0 flex-col">
-          <p className="px-3 pt-2.5 pb-1 text-[11px] text-ink-2">加入到节点</p>
+          <p className="px-3 pt-2.5 pb-1 text-[11px] text-ink-2">{tr('discover.putDialog.target')}</p>
           <div className="relative mx-3 shrink-0">
             <span className="pointer-events-none absolute inset-y-0 left-0 grid w-8 place-items-center text-ink-3">
               <Icon icon={Search01Icon} size={14} />
             </span>
             <input
               className="h-8 w-full rounded-md border border-line bg-transparent pr-2 pl-8 text-[13px] text-ink-1 outline-none placeholder:text-ink-3 focus:border-lamp-text"
-              placeholder="搜索节点，或输入新名字新建（/ 分层）"
+              placeholder={tr('discover.putDialog.searchNode')}
               value={q}
               autoFocus
               onChange={(e) => setQ(e.target.value)}
@@ -234,11 +237,11 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
                 >
                   <Icon icon={Add01Icon} size={14} className="shrink-0 text-ink-2" />
                   <span className="min-w-0 truncate text-ink-2">
-                    在「{createIn!.name}」新建节点「<b className="font-medium text-ink-1">{typedPath}</b>」
+                    <Trans i18nKey="discover.putDialog.createNode" values={{ list: createIn!.name, path: typedPath }} components={{ name: <b className="font-medium text-ink-1" /> }} />
                   </span>
                 </div>
               )}
-              {!shownRows.length && !canCreate && <p className="px-2 py-6 text-center text-[12px] text-ink-2">暂无节点。输入名字即可新建</p>}
+              {!shownRows.length && !canCreate && <p className="px-2 py-6 text-center text-[12px] text-ink-2">{tr('discover.putDialog.noNodes')}</p>}
             </div>
           </ScrollArea>
         </div>
@@ -247,21 +250,21 @@ function PutForm({ tags, from, catalog }: { tags: string[]; from: string; catalo
         <span className="min-w-0 truncate text-[12px] text-ink-2" data-testid="discover-put-summary">
           {isNew ? (
             <>
-              新建「{typedPath}」并加入 <b className="font-semibold text-ink-1">{tags.length}</b> 个
+              <Trans i18nKey="discover.putDialog.createAndAdd" count={tags.length} values={{ path: typedPath }} components={{ n: <b className="font-semibold text-ink-1" /> }} />
             </>
           ) : sel ? (
             <>
-              添加 <b className="font-semibold text-ink-1">{add}</b> 个到「{listName(sel.listId)} › {sel.path}」{skip > 0 && <span className="text-ink-2"> · 跳过 {skip} 个已存在的</span>}
+              <Trans i18nKey="discover.putDialog.addTo" count={add} values={{ list: listName(sel.listId), path: sel.path }} components={{ n: <b className="font-semibold text-ink-1" /> }} />{skip > 0 && <span className="text-ink-2">{tr('discover.putDialog.skipExisting', { count: skip })}</span>}
             </>
           ) : (
-            <span className="text-ink-2">请选择节点</span>
+            <span className="text-ink-2">{tr('discover.putDialog.selectNode')}</span>
           )}
         </span>
         <Button variant="ghost" size="sm" className="ml-auto h-7 text-[12px]" onClick={() => useDiscover.getState().set({ put: null })}>
-          取消
+          {tr('discover.putDialog.cancel')}
         </Button>
         <Button size="sm" className="h-7 text-[12px]" disabled={!isNew && (!sel || add === 0)} onClick={() => submit()} data-testid="discover-put-ok">
-          加入
+          {tr('discover.putDialog.add')}
         </Button>
       </div>
     </DialogContent>

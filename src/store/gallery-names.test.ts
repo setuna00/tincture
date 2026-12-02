@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { blankDoc } from './sample'
 import type { GenImage } from './storage'
 import { useMarks } from './gallery-marks'
-import { currentDocTitles, makeNamer, nameKey, renameImage, renameStack } from './gallery-names'
+import { currentDocTitles, liveDocIds, makeNamer, nameKey, renameImage, renameStack } from './gallery-names'
 import { getDocStore, useTabs } from './tabs'
 
 let t = 0
@@ -55,5 +55,17 @@ describe('图库里的名字', () => {
     store.getState().setTitle('改过名的文档')
     const docId = store.getState().doc.meta.docId!
     expect(currentDocTitles().get(docId)).toBe('改过名的文档')
+  })
+})
+
+describe('还在的文档（按文档列哪些）', () => {
+  it('开着的 tab + 我的文档；关掉没保存的不算', () => {
+    const saved = blankDoc('存过')
+    saved.meta.docId = 'd_saved'
+    const open = blankDoc('开着')
+    open.meta.docId = 'd_open'
+    const live = liveDocIds([{ id: 'dt1', title: '存过', doc: saved, createdAt: 1, savedAt: 1 }], [open.meta])
+    expect([...live].sort()).toEqual(['d_open', 'd_saved'])
+    expect(live.has('d_closed')).toBe(false)
   })
 })

@@ -35,6 +35,8 @@ let hardened: ReturnType<typeof spawn> | null = null
 let secondInstance: ChildProcess | null = null
 
 test.beforeAll(() => {
+  // Every app launched by this test worker must use the isolated backend.
+  delete process.env.PE_DEV_URL
   const source = newestSource()
   if (packaged) {
     const res = path.join(path.dirname(exe), 'resources')
@@ -180,9 +182,10 @@ test('Packaged app starts with all three fuses disabled', async () => {
     env: { ...process.env, PE_APP_DIR: path.join(root, 'hardened-app'), PE_LIBRARY_DIR: path.join(root, 'hardened-library'), PE_PORT: String(PORT + 2), PE_NO_FOCUS: '1' },
     stdio: 'ignore',
   })
+  // The packaged app's /api answers only its own window (session cookie); other processes get 401.
   await expect.poll(async () => {
     try { return (await fetch(`http://127.0.0.1:${PORT + 2}/api/bootstrap`)).status } catch { return 0 }
-  }).toBe(200)
+  }).toBe(401)
   expect(await (await fetch(`http://127.0.0.1:${PORT + 2}/`)).text()).toContain('<html')
   expect(hardened.exitCode).toBeNull()
 })
@@ -461,9 +464,13 @@ test('关窗口：藏起来，等出图和写盘做完再退出；还在关时�
   test.setTimeout(150_000)
   const GEN_MS = 4000
   // Backend shutdown is expected while polling; -1 means unavailable, not an empty library.
+  // /api needs the window's per-launch session cookie; read it from the main process after each launch.
+  let session = ''
+  const sessionOf = async (a: ElectronApplication) =>
+    `pe-session=${await a.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({ name: 'pe-session' }))[0]?.value ?? '')}`
   const images = async () => {
     try {
-      return ((await (await fetch(`http://127.0.0.1:${PORT}/api/images`)).json()) as unknown[]).length
+      return ((await (await fetch(`http://127.0.0.1:${PORT}/api/images`, { headers: { cookie: session } })).json()) as unknown[]).length
     } catch {
       return -1
     }
@@ -513,6 +520,7 @@ test('关窗口：藏起来，等出图和写盘做完再退出；还在关时�
   }
 
   let { app, page } = await launch()
+  session = await sessionOf(app)
   const before = await images()
   await generate(page)
   const exited = new Promise((r) => app.process().once('exit', r))
@@ -526,6 +534,7 @@ test('关窗口：藏起来，等出图和写盘做完再退出；还在关时�
   expect(Date.now() - t0).toBeGreaterThan(GEN_MS)
   expect(gens).toBe(1)
   ;({ app, page } = await launch())
+  session = await sessionOf(app)
   expect(await images()).toBe(before + 1)
 
   // app.evaluate can hang after process exit; check liveness before querying the closing app.

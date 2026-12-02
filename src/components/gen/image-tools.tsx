@@ -1,7 +1,9 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { Anlas, PricePill } from '@/components/anlas'
+import { Anlas, anlasLabel, PricePill } from '@/components/anlas'
 import { useAfterMenu } from '@/components/after-menu'
 import { composing } from '@/components/draft-field'
 import { Icon } from '@/components/icon'
@@ -20,9 +22,9 @@ import { modelInfo, modelName, refModelFor } from '@/lib/nai-models'
 import {
   actionRefSettings,
   CANNOT,
-  DEFRY_LABELS,
+  defryLabel,
   DIRECTOR_TOOLS,
-  EMOTIONS,
+  emotions,
   defaultEnhanceScale,
   enhancePriceParts,
   enhanceScales,
@@ -39,7 +41,7 @@ import { cn } from '@/lib/utils'
 import { imageBlob, useGen, vibeEncoded, type GenImage } from '@/store/gen'
 import { runAction, type ActionOptions } from '@/store/image-actions'
 import { openInpaint } from '@/store/inpaint'
-import { accountOf, useNai } from '@/store/nai'
+import { pricingAccount, useNai } from '@/store/nai'
 import { useVibeCodes } from '@/store/ref-images'
 import { getDocStore } from '@/store/tabs'
 import type { Doc } from '@/types'
@@ -54,7 +56,8 @@ import { SpendConfirm, SpendPopover } from './spend-confirm'
 type Opener = 'upscale' | 'enhance' | 'variations' | 'more'
 
 export function ImageTools({ tabId, docId, img }: { tabId: string; docId: string; img: GenImage }) {
-  const account = useNai((s) => accountOf(s.account))
+  useTranslation()
+  const account = useNai(pricingAccount)
   const lost = !!img.missing
   const busy = useGen((s) => !!s.running) || lost
   const hasPrompt = img.model !== ''
@@ -86,8 +89,9 @@ export function ImageTools({ tabId, docId, img }: { tabId: string; docId: string
   const open = ask?.open ? ask : null
 
   const start = (at: Opener, action: ImageAction) => {
-    if (prices[action] === 0 && !HAS_OPTIONS.has(action)) return void runAction(tabId, docId, img, action)
-    setAsk({ open: true, at, action, o: defaultOptions(action, enhanceScales(img.width, img.height, v5)) })
+    const defaults = ACTION_OPTIONS[action]
+    if (prices[action] === 0 && !defaults) return void runAction(tabId, docId, img, action)
+    setAsk({ open: true, at, action, o: defaults?.(enhanceScales(img.width, img.height, v5)) ?? {} })
   }
   const pop = (at: Opener, anchor: ReactNode) => (
     <SpendPopover
@@ -116,7 +120,7 @@ export function ImageTools({ tabId, docId, img }: { tabId: string; docId: string
     </SpendPopover>
   )
 
-  const busyTip = lost ? '图片文件已丢失' : busy ? '已有图片在生成' : null
+  const busyTip = lost ? tr('gen.image.missing') : busy ? tr('gen.page.busy') : null
   const main = (a: Opener & ImageAction, cannot?: string) => {
     const p = prices[a]
     const no = p === CANNOT
@@ -142,19 +146,20 @@ export function ImageTools({ tabId, docId, img }: { tabId: string; docId: string
   }
   return (
     <div className="-ml-2 flex h-8 min-w-0 items-center gap-0.5" data-testid="image-tools">
-      {main('upscale', '图大于 1536 × 2048，无法放大')}
-      {main('enhance', '图大于 1536 × 2048，无法 Enhance')}
-      {hasPrompt && main('variations', '图大于 1536 × 2048，无法生成变体')}
+      {main('upscale', tr('gen.actions.upscaleTooLarge'))}
+      {main('enhance', tr('gen.actions.enhanceTooLarge'))}
+      {hasPrompt && main('variations', tr('gen.actions.variationsTooLarge'))}
       <Tip
         label={
           busyTip ??
           (noInpaint ? (
-            '当前模型无法重绘'
+            tr('gen.actions.noInpaint')
           ) : inpaint === PRICE_TOO_LONG ? (
-            '当前参数生成耗时过长'
+            tr('gen.page.tooLong')
           ) : (
             <span className="inline-flex items-center gap-1.5">
-              重绘 <Anlas n={inpaint} />
+
+              {tr('gen.actions.inpaint')} <Anlas n={inpaint} />
             </span>
           ))
         }
@@ -162,7 +167,7 @@ export function ImageTools({ tabId, docId, img }: { tabId: string; docId: string
         <span className="flex">
           <ToolButton
             icon={INPAINT_ICON}
-            name="重绘"
+            name={tr('gen.actions.inpaint')}
             price={noInpaint || inpaint === PRICE_TOO_LONG ? null : inpaint}
             disabled={busy || noInpaint || inpaint === PRICE_TOO_LONG}
             onClick={() => void openInpaint(tabId, docId, img)}
@@ -191,18 +196,22 @@ const encodedFor = (have: Set<string>, doc: Doc) => vibeEncoded(have, naiModelId
 
 function refsLine(doc: Doc): string | null {
   const { vibes, characters } = activeRefs(actionRefSettings(doc))
-  const parts = [vibes.length && `Vibe Transfer ${vibes.length} 张`, characters.length && `精准参考 ${characters.length} 张`].filter(Boolean)
-  return parts.length ? `将带上${vibes.length ? ' ' : ''}${parts.join('、')}` : null
+  const parts = [vibes.length && tr('gen.refs.vibeCount', { count: vibes.length, v0: vibes.length }), characters.length && tr('gen.refs.preciseCount', { count: characters.length, v0: characters.length })].filter(Boolean)
+  return parts.length ? tr('gen.refs.included', { v0: vibes.length ? ' ' : '', v1: parts.join(tr('gen.refs.separator')) }) : null
 }
 
-const HAS_OPTIONS = new Set<ImageAction>(['enhance', 'colorize', 'emotion', 'declutter'])
 const ENHANCE_DEFAULT = { strength: 0.5, noise: 0 }
 
-function defaultOptions(action: ImageAction, scales: ReturnType<typeof enhanceScales>): ActionOptions {
-  if (action === 'enhance') return { scale: defaultEnhanceScale(scales), ...ENHANCE_DEFAULT }
-  if (action === 'emotion') return { emotion: 'neutral', defry: 0 }
-  if (action === 'colorize') return { prompt: '', defry: 0 }
-  return {}
+const ACTION_OPTIONS: Record<ImageAction, ((scales: ReturnType<typeof enhanceScales>) => ActionOptions) | null> = {
+  upscale: null,
+  variations: null,
+  enhance: (scales) => ({ scale: defaultEnhanceScale(scales), ...ENHANCE_DEFAULT }),
+  'bg-removal': null,
+  lineart: null,
+  sketch: null,
+  colorize: () => ({ prompt: '', defry: 0 }),
+  emotion: () => ({ emotion: 'neutral', defry: 0 }),
+  declutter: () => ({}),
 }
 
 function ToolButton({
@@ -219,7 +228,7 @@ function ToolButton({
     <Button
       variant="ghost"
       className={cn('h-7 gap-1 px-2 text-[12px] font-normal whitespace-nowrap text-ink-1 @max-[430px]:px-1.5', active && 'bg-surface-2', className)}
-      aria-label={name}
+      aria-label={price == null ? name : `${name} ${anlasLabel(price)}`}
       data-testid={testId}
       {...rest}
     >
@@ -250,16 +259,29 @@ function MoreMenu({
   onPick: (t: ImageAction) => void
   onRef: (k: RefKind) => void
 }) {
+  useTranslation()
   // Wait for menu focus restoration before opening the popover, or that focus change dismisses it as an outside interaction.
   const menu = useAfterMenu()
-  const open = useToolsMenu((s) => s.openFor === imgId) && !busy
+  const [open, setOpen] = useState(false)
+  const requested = useToolsMenu((s) => s.pendingFor === imgId)
+  useEffect(() => {
+    if (!requested || busy) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (useToolsMenu.getState().pendingFor !== imgId) return
+        useToolsMenu.setState({ pendingFor: null })
+        setOpen(true)
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [requested, busy, imgId])
   return (
     <span className="flex">
-      <DropdownMenu open={open} onOpenChange={(o) => useToolsMenu.setState({ openFor: o ? imgId : null })}>
-        <Tip label={busyTip ?? '更多'}>
+      <DropdownMenu open={open && !busy} onOpenChange={setOpen}>
+        <Tip label={busyTip ?? tr('editor.editor.more')}>
           <span className="flex">
             <DropdownMenuTrigger asChild disabled={busy}>
-              <ToolButton name="更多" more disabled={busy} active={active} testId="tool-more" />
+              <ToolButton name={tr('editor.editor.more')} more disabled={busy} active={active} testId="tool-more" />
             </DropdownMenuTrigger>
           </span>
         </Tip>
@@ -315,10 +337,11 @@ function ToolConfirm({
   doc: Doc
   v5: boolean
   prices: Record<ImageAction, number>
-  account: ReturnType<typeof accountOf>
+  account: ReturnType<typeof pricingAccount>
   onCancel: () => void
   onRun: () => void
 }) {
+  useTranslation()
   const scales = useMemo(() => enhanceScales(img.width, img.height, v5), [img, v5])
   const have = useVibeCodes((v) => v.have)
   const parts: ActionPrice | null =
@@ -329,13 +352,12 @@ function ToolConfirm({
         : null
   const price = parts ? parts.total : prices[action]
   const refs = action === 'enhance' ? refsLine(doc) : action === 'variations' ? refsLine(img.doc) : null
-  const go = useRef<HTMLButtonElement>(null)
   const name = ACTION_NAME[action]
   const count = action === 'variations' ? variationsCount(img.width, img.height) : 1
   return (
     <SpendConfirm
       title={name}
-      desc={`${ACTION_DESC[action]}${count > 1 ? `（${count} 张）` : ''}`}
+      desc={`${ACTION_DESC[action]}${count > 1 ? tr('gen.actions.countSuffix', { v0: count }) : ''}`}
       notes={
         <>
           {refs && (
@@ -354,14 +376,13 @@ function ToolConfirm({
       price={price}
       onRun={onRun}
       onCancel={onCancel}
-      runRef={go}
       align="start"
       ids={{ box: 'tool-confirm', cancel: 'tool-cancel', run: 'tool-run', price: 'tool-run-price' }}
       data={{ 'data-action': action }}
     >
       {action === 'enhance' && (
         <div className="flex flex-col gap-1">
-          <OptRow label="放大">
+          <OptRow label={tr('gen.actions.upscale')}>
             <Seg
               value={String(o.scale)}
               onChange={(v) => set({ scale: v === 'max' ? 'max' : Number(v) })}
@@ -369,8 +390,8 @@ function ToolConfirm({
               testId="tool-enhance-scale"
             />
           </OptRow>
-          <SliderOpt label="强度" value={o.strength ?? 0.5} min={0.01} max={0.99} step={0.01} onChange={(v) => set({ strength: v })} testId="tool-enhance-strength" />
-          <SliderOpt label="噪声" value={o.noise ?? 0} min={0} max={0.99} step={0.01} onChange={(v) => set({ noise: v })} testId="tool-enhance-noise" />
+          <SliderOpt label={tr('editor.refImages.strength')} value={o.strength ?? 0.5} min={0.01} max={0.99} step={0.01} onChange={(v) => set({ strength: v })} testId="tool-enhance-strength" />
+          <SliderOpt label={tr('editor.refImages.noise')} value={o.noise ?? 0} min={0} max={0.99} step={0.01} onChange={(v) => set({ noise: v })} testId="tool-enhance-noise" />
         </div>
       )}
       {action === 'colorize' && (
@@ -379,42 +400,44 @@ function ToolConfirm({
             <input
               className="h-7 min-w-0 flex-1 rounded-md border border-line bg-surface-2/60 px-2 text-[12px] text-ink-1 outline-none placeholder:text-ink-3 focus:border-lamp-text"
               value={o.prompt ?? ''}
-              placeholder="选填"
+              placeholder={tr('gen.actions.optional')}
               onChange={(e) => set({ prompt: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || composing(e) || e.repeat) return
                 e.preventDefault()
-                go.current?.click()
+                e.stopPropagation()
+                e.currentTarget.blur()
               }}
               data-testid="tool-colorize-prompt"
             />
           </OptRow>
-          <DefryOpt label="强度" value={o.defry ?? 0} onChange={(v) => set({ defry: v })} testId="tool-colorize-defry" />
+          <DefryOpt label={tr('gen.actions.defry')} value={o.defry ?? 0} onChange={(v) => set({ defry: v })} testId="tool-colorize-defry" />
         </div>
       )}
       {action === 'emotion' && (
         <div className="flex flex-col gap-1">
-          <OptRow label="表情">
+          <OptRow label={tr('gen.actions.emotionLabel')}>
             <Select value={o.emotion} onValueChange={(v) => set({ emotion: v as Emotion })}>
               <SelectTrigger size="sm" className="h-7 flex-1 text-[12px]" data-testid="tool-emotion-pick">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="max-h-72">
-                {EMOTIONS.map(([id, zh]) => (
+                {emotions().map(([id, label]) => (
                   <SelectItem key={id} value={id} className="text-[12px]">
-                    {zh}
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </OptRow>
-          <DefryOpt label="程度" value={o.defry ?? 0} onChange={(v) => set({ defry: v })} testId="tool-emotion-defry" />
+          <DefryOpt label={tr('gen.actions.emotionStrength')} value={o.defry ?? 0} onChange={(v) => set({ defry: v })} testId="tool-emotion-defry" />
         </div>
       )}
       {action === 'declutter' && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-ink-1">
           <Checkbox checked={!!o.keepBubbles} onCheckedChange={(v) => set({ keepBubbles: v === true })} data-testid="tool-declutter-keep" />
-          保留对话框
+
+          {tr('gen.actions.keepBubbles')}
         </label>
       )}
     </SpendConfirm>
@@ -440,10 +463,11 @@ function SliderOpt({ label, value, min, max, step, onChange, testId }: { label: 
 }
 
 function DefryOpt({ label, value, onChange, testId }: { label: string; value: number; onChange: (v: number) => void; testId: string }) {
+  useTranslation()
   return (
     <OptRow label={label}>
       <SliderSteps className={SLIDER} value={value} min={0} max={5} step={1} onChange={onChange} label={label} testId={testId} />
-      <span className="w-8 shrink-0 text-right text-ink-1">{DEFRY_LABELS[value]}</span>
+      <span className="w-8 shrink-0 text-right text-ink-1">{defryLabel(value)}</span>
     </OptRow>
   )
 }

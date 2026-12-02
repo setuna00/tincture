@@ -4,6 +4,7 @@
 import { MODELS } from './nai-models'
 import { CHARACTER_REF_TYPES } from './nai-refs'
 import { checkFileSize } from './import-budget'
+import { VIBE_TEXT_LIMIT } from './ref-file-limits'
 import { inflateBudget, spend, TooLargeError } from './inflate'
 import type { CharacterRefType, ModelId } from '@/types'
 
@@ -12,7 +13,7 @@ export const BUNDLE_ID = 'novelai-vibe-transfer-bundle'
 export const VIBE_EXT = '.naiv4vibe'
 export const BUNDLE_EXT = '.naiv4vibebundle'
 export const CHARACTER_ZIP_NAME = 'reference_images.zip'
-export const VIBE_TEXT_LIMIT = 64 * 1024 * 1024
+export { VIBE_TEXT_LIMIT }
 export const VIBE_MAX_ENTRIES = 1000
 export const VIBE_ENCODED_LIMIT = 48 * 1024 * 1024
 

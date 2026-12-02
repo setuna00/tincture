@@ -1,3 +1,6 @@
+import { treeLabel } from '@/lib/tree-label'
+import { useTranslation } from 'react-i18next'
+import { t as tr } from '@/i18n'
 import { createContext, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -16,15 +19,17 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { TagSuggest, useTagSuggest } from '@/components/editor/tag-suggest'
+import { useAddTagKeys } from '@/components/editor/use-add-tag-keys'
 import { Tip } from '@/components/tip'
 import { looksLikePromptString } from '@/lib/nai'
 import { countLabel } from '@/lib/tagdb'
-import { atomVisible, findNode, foldItems, groupHolding, itemSize, leafOf, nodeAtoms, pathTo, sorter, UNASSIGNED, UNASSIGNED_PATH, type Catalog, type Item, type ListNode } from '@/lib/discover'
+import { atomVisible, findNode, foldItems, groupHolding, HOLDING_ATOM, itemSize, leafOf, nodeAtoms, pathTo, sorter, UNASSIGNED, UNASSIGNED_PATH, type Catalog, type Item, type ListNode } from '@/lib/discover'
 import { nodeChain, nodeText, parseNodeText, type UserList } from '@/lib/lists'
 import { cn } from '@/lib/utils'
 import { confirmDelete } from '@/store/confirm'
-import { cartHas, overlayOpen, ROW_DRAG, selectedNames, splitRowKey, useDiscover } from '@/store/discover'
-import { useLists } from '@/store/lists'
+import { overlayOpen } from '@/lib/overlay'
+import { cartHas, ROW_DRAG, selectedNames, splitRowKey, useDiscover } from '@/store/discover'
+import { captureListUndo, useLists } from '@/store/lists'
 import { NSFW_MAX_LEVEL, usePrefs, type DiscoverSort } from '@/store/prefs'
 import type { TagEntry } from '@/types'
 import { mergedNote, normalizeListTags, officialOf, rowTagOf, type RowTag } from './data'
@@ -45,7 +50,7 @@ export async function copyTag(name: string) {
     await navigator.clipboard.writeText(name)
     return true
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('discover.catalog.copyFailed'))
     return false
   }
 }
@@ -79,7 +84,7 @@ function customCards(node: ListNode, keep: (t: RowTag) => boolean): CardModel[] 
       const seen = new Set<string>()
       const rows = n.tags.map(rowTagOf).filter((t) => !seen.has(t.name) && seen.add(t.name))
       const unknown = rows.filter((t) => t.kind === 'unknown').length
-      out.push({ key: n.id!, nodeId: n.id, title, note: unknown ? `${unknown} 个未识别（不在 tag 库中）` : '', tags: rows.filter(keep), path: n.path })
+      out.push({ key: n.id!, nodeId: n.id, title, note: unknown ? tr('discover.catalog.unknownCount', { v0: unknown }) : '', tags: rows.filter(keep), path: n.path })
     }
     for (const c of n.children) visit(c, n === node ? c.title : `${title} / ${c.title}`)
   }
@@ -91,7 +96,7 @@ function customCards(node: ListNode, keep: (t: RowTag) => boolean): CardModel[] 
 function cardGroups(card: CardModel, items: Item[], single: boolean, editable: boolean, catalog: Catalog) {
   const limited = !single && items.length > PER_ATOM
   const top = limited ? items.slice(0, PER_ATOM) : items
-  const groups = single && card.key === '拿着' && !editable ? groupHolding(top, catalog.holdingAtom) : [{ atom: '', items: top }]
+  const groups = single && card.key === HOLDING_ATOM && !editable ? groupHolding(top, catalog.holdingAtom) : [{ atom: '', items: top }]
   return { limited, groups }
 }
 
@@ -105,11 +110,13 @@ function shownRows(items: Item[], scope: string, expanded: Record<string, boolea
 let rowOrder: () => string[] = () => []
 
 export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }: { catalog: Catalog; node: ListNode; tree: ListNode; custom: UserList | null; usage: Map<string, string[]>; onSelect: (path: string) => void }) {
+  const { t: tr } = useTranslation()
   const nsfw = usePrefs((s) => s.nsfw)
   const maxLevel = NSFW_MAX_LEVEL[nsfw]
   const sort = usePrefs((s) => s.discoverSort)
-  const unused = usePrefs((s) => s.discoverUnused)
+  const unusedPref = usePrefs((s) => s.discoverUnused)
   const located = useDiscover((s) => s.located)
+  const unused = unusedPref && !(located && usage.has(located.name))
   const selectedKeys = useDiscover((s) => s.selected)
   const selected = useMemo(() => new Set(selectedKeys), [selectedKeys])
   const unassigned = node.path === UNASSIGNED_PATH
@@ -123,7 +130,7 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
       cards = atoms.map((a) => ({
         key: a,
         title: a,
-        note: a === UNASSIGNED ? '未归入小类的通用 / 元信息 tag（多为作品数较少的专有名词）' : (catalog.atomInfo.get(a)?.note ?? ''),
+        note: a === UNASSIGNED ? tr('discover.catalog.unassignedNote') : tr(`discover.notes.${a as keyof typeof import('@/locales/zh/discover.json').notes}`, { defaultValue: catalog.atomInfo.get(a)?.note ?? '' }),
         tags: (a === UNASSIGNED ? catalog.unassigned : (catalog.byAtom.get(a) ?? [])).filter((t) => (t.level ?? 0) <= maxLevel && (!unused || !usage.has(t.name))),
         path: leafOf(node, a) ?? node.path,
       }))
@@ -137,7 +144,7 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
           if (usage.has(official(t))) used++
         }
     return { cards, total: seen.size, used }
-  }, [custom, node, unassigned, catalog, maxLevel, unused, usage, official])
+  }, [custom, node, unassigned, catalog, maxLevel, unused, usage, official, tr])
 
   const cmp = useMemo(() => withUnknownLast(sorter(sort.by, sort.desc)), [sort])
   const single = cards.length === 1
@@ -168,7 +175,6 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
   const locatedKey = locScope && locRow ? `${locScope}|${locRow}` : null
   useEffect(() => {
     if (!located || !locScope || !locRow) return
-    if (usage.has(located.name) && usePrefs.getState().discoverUnused) usePrefs.getState().set({ discoverUnused: false })
     const card = cards.find((c) => c.key === locScope)
     const chain = card ? (pathTo(foldItems(card.tags, catalog.parents, cmp), locRow) ?? []) : []
     useDiscover.getState().expand(chain.map((p) => `${locScope}|${p}`))
@@ -192,13 +198,13 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
   useHotkeys('escape', () => !overlayOpen() && useDiscover.getState().selected.length && useDiscover.getState().set({ selected: [], anchor: null }), [])
   useHotkeys('delete', () => custom && !overlayOpen() && removeRows(custom.id, useDiscover.getState().selected), [custom])
 
-  const crumbs = useMemo(() => {
+  const crumbs = (() => {
     if (unassigned) return [UNASSIGNED]
     if (!custom) return node.path.split('/').map((s) => s.replace(/^@/, ''))
     if (!node.path) return [custom.name]
     const ids = node.path.split('/')
     return ids.map((_, i) => findNode(tree, ids.slice(0, i + 1).join('/'))?.title ?? '')
-  }, [unassigned, custom, node.path, tree])
+  })().map((name) => custom ? name : treeLabel(name))
   const nSel = selectedNames(selectedKeys).length
   return (
     <Ctx.Provider value={ctx}>
@@ -220,8 +226,8 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
               {crumbs[crumbs.length - 1]}
             </h1>
             <span className="shrink-0 text-[12px] text-ink-2 tabular-nums" data-testid="discover-count">
-              {cards.length > 1 ? `${cards.length} 个${custom ? '节点' : '小类'} · ` : ''}
-              {total} 个 tag{unused ? '（未使用）' : ` · 已使用 ${used}`}
+              {cards.length > 1 ? (custom ? tr('discover.catalog.nodes', { count: cards.length }) : tr('discover.catalog.subcategories', { count: cards.length })) : ''}
+              {tr('discover.common.tags', { count: total })}{unused ? tr('discover.catalog.unusedSuffix') : tr('discover.catalog.usedSuffix', { v0: used })}
             </span>
             <AnimatePresence>
               {nSel > 0 && (
@@ -234,7 +240,7 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
                   style={{ background: 'color-mix(in srgb, var(--accent) 22%, transparent)' }}
                   data-testid="discover-selected"
                 >
-                  已选 {nSel} 个 · Esc 取消
+                  {tr('discover.catalog.selected', { count: nSel })}
                 </motion.span>
               )}
             </AnimatePresence>
@@ -242,7 +248,7 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
           <div className="ml-auto flex shrink-0 items-center gap-3">
             <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-ink-2">
               <Switch size="sm" checked={unused} onCheckedChange={(v) => usePrefs.getState().set({ discoverUnused: v })} data-testid="discover-unused" />
-              仅显示未使用
+              {tr('discover.catalog.unusedOnly')}
             </label>
             <SortControl sort={sort} />
           </div>
@@ -259,12 +265,12 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
               )}
               {custom && !cards.length && (
                 <p className="py-16 text-center text-[13px] leading-relaxed text-ink-2" data-testid="discover-empty">
-                  此 list 为空：点击左侧「新建节点」，
+                  {tr('discover.catalog.emptyList')}
                   <br />
-                  或在其他 list 中选中 tag，右键选择「加入 list…」
+                  {tr('discover.catalog.emptyListMore')}
                 </p>
               )}
-              {!custom && total === 0 && <p className="py-16 text-center text-[13px] text-ink-2">{unused ? '此处的 tag 均已使用' : '暂无 tag（超出 NSFW 设置的不显示）'}</p>}
+              {!custom && total === 0 && <p className="py-16 text-center text-[13px] text-ink-2">{unused ? tr('discover.catalog.allUsed') : tr('discover.catalog.noTags')}</p>}
             </div>
           </ScrollArea>
         </SelectionMenu>
@@ -294,21 +300,29 @@ const BULK_REMOVE = 10
 function confirmRemove(listId: string, nodeIds: string[], names: string[], refocus?: HTMLElement | null) {
   const list = useLists.getState().lists.find((l) => l.id === listId)
   const paths = [...new Set(nodeIds)].map((id) => `「${(list ? nodeChain(list.nodes, id) : []).map((n) => n.title).join(' / ')}」`)
-  const where = paths.length > 3 ? `${paths.slice(0, 3).join('')}等 ${paths.length} 个节点` : paths.join('')
-  const sample = names.length > 3 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 个` : names.join('、')
-  return confirmDelete({ title: `移除 ${names.length} 个 tag？`, body: `将从${where}中移除 ${sample}。`, action: '移除', refocus })
+  const where = paths.length > 3 ? tr('discover.catalog.nodeSummary', { count: paths.length, v0: paths.slice(0, 3).join(''), v1: paths.length }) : paths.join('')
+  const sample = names.length > 3 ? tr('discover.catalog.tagSummary', { count: names.length, v0: names.slice(0, 3).join('、'), v1: names.length }) : names.join('、')
+  return confirmDelete({ title: tr('discover.catalog.removeConfirm', { count: names.length, v0: names.length }), body: tr('discover.catalog.removeBody', { v0: where, v1: sample }), action: tr('discover.catalog.remove'), refocus })
 }
 
 async function removeRows(listId: string, keys: string[]) {
   if (!keys.length) return
   const names = selectedNames(keys)
   if (names.length >= BULK_REMOVE && !(await confirmRemove(listId, keys.map((k) => splitRowKey(k)[0]), names))) return
-  useLists.getState().removeTags(listId, keys.map(splitRowKey))
+  removeTags(listId, keys.map(splitRowKey), names.length)
   useDiscover.getState().set({ selected: [], anchor: null })
-  toast(`已移除 ${names.length} 个`, { action: { label: '撤销', onClick: () => useLists.getState().undo() } })
+}
+
+function removeTags(listId: string, items: [string, string][], count: number) {
+  const before = useLists.getState()
+  before.removeTags(listId, items)
+  if (useLists.getState().lists !== before.lists) {
+    toast(tr('discover.catalog.removed', { count, v0: count }), { action: { label: tr('discover.catalog.undo'), onClick: captureListUndo() } })
+  }
 }
 
 function SelectionMenu({ custom, children }: { custom: UserList | null; children: ReactNode }) {
+  useTranslation()
   const [keys, setKeys] = useState<string[]>([])
   const hasLists = useLists((s) => s.lists.length > 0)
   const menu = useAfterMenu()
@@ -330,39 +344,39 @@ function SelectionMenu({ custom, children }: { custom: UserList | null; children
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-48" onCloseAutoFocus={menu.onCloseAutoFocus} data-testid="discover-sel-menu">
-        <ContextMenuLabel className="font-normal text-ink-3">{names.length} 个 tag</ContextMenuLabel>
+        <ContextMenuLabel className="font-normal text-ink-3">{tr('discover.common.tags', { count: names.length })}</ContextMenuLabel>
         <ContextMenuItem onSelect={() => useDiscover.getState().set({ selected: [], anchor: null })} data-testid="discover-sel-clear">
           <Icon size={14} icon={Cancel01Icon} />
-          取消选择
+          {tr('discover.catalog.deselect')}
           <ContextMenuShortcut>Esc</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => useDiscover.getState().addCart(names)} data-testid="discover-sel-cart">
           <Icon size={14} icon={ShoppingBasket01Icon} />
-          加入购物车
+          {tr('discover.catalog.addCart')}
         </ContextMenuItem>
         {hasLists && (
           <ContextMenuItem
-            onSelect={() => menu.later(() => useDiscover.getState().set({ put: { tags: names, from: `选中的 ${names.length} 个` } }))}
+            onSelect={() => menu.later(() => useDiscover.getState().set({ put: { tags: names, from: tr('discover.catalog.selectedFrom', { count: names.length, v0: names.length }) } }))}
             data-testid="discover-sel-put"
           >
             <Icon size={14} icon={ListViewIcon} />
-            加入 list…
+            {tr('discover.catalog.addList')}
           </ContextMenuItem>
         )}
         <ContextMenuItem
-          onSelect={() => copyTag(names.join(', ')).then((ok) => ok && toast.success(`已复制 ${names.length} 个 tag`))}
+          onSelect={() => copyTag(names.join(', ')).then((ok) => ok && toast.success(tr('discover.catalog.copiedCount', { count: names.length, v0: names.length })))}
           data-testid="discover-sel-copy"
         >
           <Icon size={14} icon={Copy01Icon} />
-          复制 {names.length} 个
+          {tr('discover.catalog.copyCount', { count: names.length })}
         </ContextMenuItem>
         {custom && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onSelect={() => removeRows(custom.id, keys)} data-testid="discover-sel-remove">
               <Icon size={14} icon={Delete02Icon} />
-              移除 {names.length} 个
+              {tr('discover.catalog.removeCount', { count: names.length })}
               <ContextMenuShortcut>Del</ContextMenuShortcut>
             </ContextMenuItem>
           </>
@@ -373,25 +387,26 @@ function SelectionMenu({ custom, children }: { custom: UserList | null; children
 }
 
 function SortControl({ sort }: { sort: DiscoverSort }) {
+  useTranslation()
   const set = (patch: Partial<DiscoverSort>) => usePrefs.getState().set({ discoverSort: { ...sort, ...patch } })
-  const dir = sort.by === 'name' ? (sort.desc ? 'Z → A' : 'A → Z') : sort.desc ? '作品多的在前' : '作品少的在前'
+  const dir = sort.by === 'name' ? (sort.desc ? 'Z → A' : 'A → Z') : sort.desc ? tr('discover.catalog.mostPosts') : tr('discover.catalog.fewestPosts')
   return (
     <div className="flex h-7 items-center rounded-md border border-border bg-background shadow-xs" data-testid="discover-sort-group">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" className="h-full gap-1.5 rounded-r-none pr-2 pl-2.5 text-[12px] font-normal text-ink-2" data-testid="discover-sort">
             <Icon icon={Sorting01Icon} size={14} className="text-ink-2" />
-            {sort.by === 'count' ? '作品数' : '名称'}
+            {sort.by === 'count' ? tr('discover.catalog.postCount') : tr('discover.catalog.name')}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-32">
-          <DropdownMenuLabel className="text-ink-3">排序方式</DropdownMenuLabel>
+          <DropdownMenuLabel className="text-ink-3">{tr('discover.catalog.sortBy')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={sort.by} onValueChange={(v) => set({ by: v as DiscoverSort['by'], desc: v === 'count' })}>
             <DropdownMenuRadioItem value="count" className="text-[13px]">
-              作品数
+              {tr('discover.catalog.postCount')}
             </DropdownMenuRadioItem>
             <DropdownMenuRadioItem value="name" className="text-[13px]" data-testid="discover-sort-name">
-              名称
+              {tr('discover.catalog.name')}
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
@@ -403,26 +418,28 @@ function SortControl({ sort }: { sort: DiscoverSort }) {
             <Icon icon={sort.desc ? ArrowDown02Icon : ArrowUp02Icon} size={16} />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{dir}（点击反转）</TooltipContent>
+        <TooltipContent>{tr('discover.catalog.reverse', { dir })}</TooltipContent>
       </Tooltip>
     </div>
   )
 }
 
 function UnknownCard({ t }: { t: RowTag }) {
+  useTranslation()
   return (
     <div className="flex flex-col gap-1.5" data-testid="discover-unknown-card" data-name={t.name}>
       <div className="flex items-baseline gap-2">
         <span className="text-[13px] font-semibold text-ink-2 underline decoration-ink-3 decoration-dotted decoration-[1.5px] underline-offset-[3px]">{t.name}</span>
-        <span className="meta-chip">未识别</span>
+        <span className="meta-chip">{tr('discover.catalog.unknown')}</span>
       </div>
-      <p className="text-[12px] leading-relaxed text-ink-2">不在 tag 库中，NAI 可能按普通英文处理</p>
-      <p className="text-[11px] text-ink-2">点击 = 复制 · + = 加入购物车 · 修改：点击卡片右上角 T 切换为文本</p>
+      <p className="text-[12px] leading-relaxed text-ink-2">{tr('discover.catalog.unknownNote')}</p>
+      <p className="text-[11px] text-ink-2">{tr('discover.catalog.rowHint')}</p>
     </div>
   )
 }
 
 function Card({ card, catalog, cmp, single, custom, onAll }: { card: CardModel; catalog: Catalog; cmp: (a: TagEntry, b: TagEntry) => number; single: boolean; custom: UserList | null; onAll: () => void }) {
+  useTranslation()
   const items = useMemo(() => foldItems(card.tags, catalog.parents, cmp), [card.tags, catalog, cmp])
   const textOn = useDiscover((s) => !!card.nodeId && !!s.textNodes[card.nodeId])
   const editable = !!custom && !!card.nodeId
@@ -431,7 +448,7 @@ function Card({ card, catalog, cmp, single, custom, onAll }: { card: CardModel; 
   return (
     <section className="rounded-lg border border-line-strong bg-work" data-testid="discover-atom" data-atom={card.key} data-title={card.title}>
       <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-        <h2 className="shrink-0 text-[13px] font-semibold text-ink-1">{card.title}</h2>
+        <h2 className="shrink-0 text-[13px] font-semibold text-ink-1">{custom ? card.title : treeLabel(card.title)}</h2>
         <span className="shrink-0 text-[11px] text-ink-2">{card.tags.length}</span>
         <Tip label={card.note}>
           <span className="min-w-0 truncate text-[12px] text-ink-2">
@@ -449,14 +466,14 @@ function Card({ card, catalog, cmp, single, custom, onAll }: { card: CardModel; 
                   const d = useDiscover.getState()
                   d.set({ textNodes: { ...d.textNodes, [card.nodeId!]: !textOn } })
                 }}
-                aria-label={textOn ? '切换为 tag 显示' : '切换成文本'}
+                aria-label={textOn ? tr('discover.catalog.tagView') : tr('discover.catalog.textView')}
                 aria-pressed={textOn}
                 data-testid="discover-text-toggle"
               >
                 <Icon icon={textOn ? Tag01Icon : TextIcon} size={16} />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{textOn ? '切换为 tag 显示' : '切换为文本显示（整段复制、粘贴）'}</TooltipContent>
+            <TooltipContent>{textOn ? tr('discover.catalog.tagView') : tr('discover.catalog.textViewHint')}</TooltipContent>
           </Tooltip>
         )}
       </div>
@@ -469,7 +486,7 @@ function Card({ card, catalog, cmp, single, custom, onAll }: { card: CardModel; 
               <div key={g.atom || '-'} className={cn(groups.length > 1 && 'mb-2 last:mb-0')}>
                 {groups.length > 1 && (
                   <p className="mt-1 mb-0.5 text-[11px] text-ink-2">
-                    拿着 · {g.atom || '其他'} <span className="tabular-nums">{g.items.reduce((n, i) => n + itemSize(i), 0)}</span>
+                    {treeLabel(HOLDING_ATOM)} · {g.atom ? treeLabel(g.atom) : tr('discover.catalog.other')} <span className="tabular-nums">{g.items.reduce((n, i) => n + itemSize(i), 0)}</span>
                   </p>
                 )}
                 <Columns items={g.items} scope={card.key} nodeId={card.nodeId} />
@@ -477,7 +494,7 @@ function Card({ card, catalog, cmp, single, custom, onAll }: { card: CardModel; 
             ))}
             {limited && (
               <button type="button" className="mt-2 text-[12px] text-ink-2 hover:text-ink-1" onClick={onAll} data-testid="discover-all">
-                全部 {card.tags.length} 个 →
+                {tr('discover.catalog.all', { count: card.tags.length })}
               </button>
             )}
             {editable && (!limited || single) && <ListTagInput listId={custom!.id} nodeId={card.nodeId!} title={card.title} catalog={catalog} />}
@@ -650,6 +667,7 @@ function clickRow(key: string, e: MouseEvent): boolean {
 }
 
 const Row = memo(function Row({ t, scope, depth, kids, open, nodeId }: { t: RowTag; scope: string; depth: number; kids: number; open: boolean; nodeId?: string }) {
+  useTranslation()
   const ctx = useContext(Ctx)!
   const inCart = useDiscover((s) => cartHas(s.cart, t.name))
   const [copied, setCopied] = useState(false)
@@ -710,20 +728,20 @@ const Row = memo(function Row({ t, scope, depth, kids, open, nodeId }: { t: RowT
         {t.zh && <span className="tn-zh text-[12px]">{t.zh}</span>}
       </span>
       {kids > 0 && !open && <span className="text-[11px] text-ink-2">+{kids}</span>}
-      {used && <span className="size-1.5 shrink-0 rounded-full bg-ink-2" aria-label="已使用" data-testid="discover-used" />}
+      {used && <span className="size-1.5 shrink-0 rounded-full bg-ink-2" aria-label={tr('discover.catalog.used')} data-testid="discover-used" />}
       <span className="relative grid h-6 w-11 shrink-0 justify-items-end">
-        <span className={cn('row-count pointer-events-none col-start-1 row-start-1 self-center text-[11px] text-ink-2 tabular-nums transition-opacity duration-(--dur)', unknown && 'font-sans', copied && 'opacity-0', editable && 'group-hover/row:opacity-0')}>{unknown ? '未识别' : countLabel(t)}</span>
+        <span className={cn('row-count pointer-events-none col-start-1 row-start-1 self-center text-[11px] text-ink-2 tabular-nums transition-opacity duration-(--dur)', unknown && 'font-sans', copied && 'opacity-0', editable && 'group-hover/row:opacity-0')}>{unknown ? tr('discover.catalog.unknown') : countLabel(t)}</span>
         {editable && (
-          <Tip label="从 list 中移除（Ctrl+Z 撤销）">
+          <Tip label={tr('discover.catalog.removeHint')}>
             <button
               type="button"
               className={cn('pointer-events-none col-start-1 row-start-1 grid size-6 place-items-center rounded-md text-ink-2 opacity-0 transition-[opacity,background-color,color] duration-(--dur-fast) hover:bg-surface-3 hover:text-ink-1 focus-visible:pointer-events-auto focus-visible:opacity-100', !copied && 'group-hover/row:pointer-events-auto group-hover/row:opacity-100')}
               onClick={(e) => {
                 e.stopPropagation()
-                useLists.getState().removeTags(ctx.listId!, [[nodeId!, t.name]])
+                removeTags(ctx.listId!, [[nodeId!, t.name]], 1)
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              aria-label={`从 list 中移除 ${t.name}`}
+              aria-label={tr('discover.catalog.removeFromList', { v0: t.name })}
               data-testid="discover-row-remove"
             >
               <Icon icon={Cancel01Icon} size={14} />
@@ -732,10 +750,10 @@ const Row = memo(function Row({ t, scope, depth, kids, open, nodeId }: { t: RowT
         )}
         <span className={cn('pointer-events-none col-start-1 row-start-1 flex items-center gap-0.5 text-[11px] whitespace-nowrap text-lamp-text opacity-0 transition-opacity duration-(--dur)', copied && 'opacity-100')} data-testid={copied ? 'discover-copied' : undefined}>
           <Icon icon={Tick02Icon} size={14} />
-          已复制
+          {tr('discover.catalog.copied')}
         </span>
       </span>
-      <Tip label={selected && ctx.selected.size > 1 ? `将选中的 ${ctx.selected.size} 个加入购物车` : inCart ? '已在购物车中 · 再次点击移除' : '加入购物车'}>
+      <Tip label={selected && ctx.selected.size > 1 ? tr('discover.catalog.addSelectedCart', { count: ctx.selected.size, v0: ctx.selected.size }) : inCart ? tr('discover.catalog.inCart') : tr('discover.catalog.addCart')}>
         <button
           type="button"
           className={cn('grid size-6 shrink-0 place-items-center rounded-md transition-colors duration-(--dur-fast) hover:bg-surface-3', inCart ? 'text-lamp-text' : 'text-ink-2 hover:text-ink-1')}
@@ -746,7 +764,7 @@ const Row = memo(function Row({ t, scope, depth, kids, open, nodeId }: { t: RowT
             else d.toggleCart(t.name)
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          aria-label={inCart ? '从购物车中移除' : '加入购物车'}
+          aria-label={inCart ? tr('discover.catalog.removeCart') : tr('discover.catalog.addCart')}
           data-testid="discover-plus"
           data-on={inCart ? '' : undefined}
         >
@@ -758,46 +776,38 @@ const Row = memo(function Row({ t, scope, depth, kids, open, nodeId }: { t: RowT
 })
 
 function ListTagInput({ listId, nodeId, title, catalog }: { listId: string; nodeId: string; title: string; catalog: Catalog }) {
+  useTranslation()
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
   const s = useTagSuggest(q)
-  const composing = useRef(false)
-  const input = useRef<HTMLInputElement>(null)
   const open = focused && s.searching && s.results.length > 0
-  const add = (names: string[]) => {
+  const add = (names: string[], nextText: string | ((current: string) => string) = '') => {
     if (!names.length) return
     const { tags, merged } = normalizeListTags(names, catalog)
     const added = useLists.getState().addTags(listId, nodeId, tags)
-    setQ('')
+    setQ(nextText)
     const note = mergedNote(merged)
-    if (!added.length) toast(`${note ? `${note}。` : ''}${tags.length === 1 ? `「${tags[0]}」已在「${title}」中` : `均已在「${title}」中`}`)
+    if (!added.length) toast(`${note ? `${note}。` : ''}${tags.length === 1 ? tr('discover.catalog.alreadyIn', { v0: tags[0], v1: title }) : tr('discover.catalog.allAlreadyIn', { v0: title })}`)
     else if (note) toast(note)
   }
-  const addRaw = () => add(parseNodeText(q))
-  const accept = (tag = s.pick()) => (tag ? add([tag.name]) : addRaw())
-  const confirm = () => {
-    if (!q.trim()) return
-    if (!s.searching) return addRaw()
-    const apply = (tag: TagEntry | undefined) => (tag ? add([tag.name]) : addRaw())
-    const r = s.enterPickLatest()
-    if (r instanceof Promise) r.then(apply)
-    else apply(r)
-  }
+  const accept = (tag?: TagEntry, clear?: (current: string) => string) =>
+    add(tag ? [tag.name] : parseNodeText(q), clear)
+  const keys = useAddTagKeys(q, setQ, s, open, accept)
+
   return (
     <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
       <TagSuggest
         s={s}
         open={focused}
-        onPick={(tag) => accept(tag)}
+        onPick={accept}
         hints={
           <>
-            <span>Tab / ↓ 选择候选</span>
-            <span>↵ 补全英文，否则保留原文</span>
+            <span>{tr('discover.catalog.selectSuggestion')}</span>
+            <span>{tr('discover.catalog.completeSuggestion')}</span>
           </>
         }
       >
         <input
-          ref={input}
           className="tag-input"
           style={{ minWidth: 120 }}
           placeholder="+ tag"
@@ -805,32 +815,14 @@ function ListTagInput({ listId, nodeId, title, catalog }: { listId: string; node
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onCompositionStart={() => (composing.current = true)}
-          onCompositionEnd={() => (composing.current = false)}
+          {...keys}
           onPaste={(e) => {
             const text = e.clipboardData.getData('text')
             if (!looksLikePromptString(text)) return
             e.preventDefault()
             const names = parseNodeText(text)
             add(names)
-            toast.success(`已拆分为 ${names.length} 个 tag`)
-          }}
-          onKeyDown={(e) => {
-            if (composing.current || e.nativeEvent.isComposing) return
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              if (e.shiftKey) addRaw()
-              else confirm()
-            } else if (e.key === 'Tab' && open) {
-              e.preventDefault()
-              accept()
-            } else if (e.key === ',' || e.key === '，') {
-              e.preventDefault()
-              confirm()
-            } else if (e.key === 'Escape') {
-              setQ('')
-              input.current?.blur()
-            }
+            toast.success(tr('discover.catalog.splitTags', { count: names.length, v0: names.length }))
           }}
           data-testid="discover-add-input"
         />
@@ -840,6 +832,7 @@ function ListTagInput({ listId, nodeId, title, catalog }: { listId: string; node
 }
 
 function NodeTextBox({ listId, nodeId, catalog }: { listId: string; nodeId: string; catalog: Catalog }) {
+  useTranslation()
   const tags = useLists((s) => {
     let found: string[] = []
     const l = s.lists.find((x) => x.id === listId)
@@ -854,6 +847,7 @@ function NodeTextBox({ listId, nodeId, catalog }: { listId: string; nodeId: stri
   })
   const text = nodeText(tags)
   const [draft, setDraft] = useState<string | null>(null)
+  const textAtFocus = useRef(text)
   const ref = useRef<HTMLTextAreaElement>(null)
   const keep = useRef<string | null>(null)
   return (
@@ -862,16 +856,18 @@ function NodeTextBox({ listId, nodeId, catalog }: { listId: string; nodeId: stri
         ref={ref}
         className="section-textarea"
         value={draft ?? text}
-        placeholder="输入或粘贴 tag，逗号分隔"
+        placeholder={tr('discover.catalog.inputTags')}
         spellCheck={false}
+        data-discover-text=""
         data-testid="discover-text"
         onFocus={() => {
+          textAtFocus.current = text
           setDraft(keep.current ?? text)
           keep.current = null
         }}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={async () => {
-          if (draft !== null && draft !== text) {
+          if (draft !== null && draft !== textAtFocus.current && draft !== text) {
             const { tags: next, merged } = normalizeListTags(parseNodeText(draft), catalog)
             const left = new Set(next.map((t) => t.toLowerCase()))
             const gone = tags.filter((t) => !left.has(t.toLowerCase()))

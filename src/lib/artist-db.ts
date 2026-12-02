@@ -8,6 +8,7 @@ import { rankOrder, type ArtistAlgo, type PopAlgo, type PopularityFile } from '.
 import { artistTopics, unpackPost, type DanbooruPost, type PackedPost, type RatingMode, type TopicMeta } from './danbooru-core'
 import { fetchAlias, fetchArtistPosts, fetchArtistRelated, fetchArtistUrls, fetchNsfwCount, isAbort, peek, postsKey } from './danbooru-api'
 import { fetchJsonGz } from './tag-data'
+import { lazyLoad } from './lazy-load'
 
 const shardUrls = import.meta.glob<string>('../assets/artists/top-*.json.gz', { query: '?url', import: 'default', eager: true })
 const abs = (u: string) => new URL(u, location.href).href
@@ -49,7 +50,7 @@ export interface ArtistDetail {
   topics?: string[]
   urls?: string[]
   nsfwCount?: number
-  failed?: boolean
+  topicsFailed?: boolean
 }
 
 export interface ArtistPopularity {
@@ -68,9 +69,8 @@ interface State {
 }
 export const useArtistData = create<State>(() => ({ list: null, pop: null, aliases: null, shards: {}, posts: {}, detail: {} }))
 
-let listP: Promise<ArtistList> | null = null
-export function loadArtistList(): Promise<ArtistList> {
-  return (listP ??= fetchJsonGz<ListFile>(artistListUrl()).then((f) => {
+export const loadArtistList = lazyLoad(() =>
+  fetchJsonGz<ListFile>(artistListUrl()).then((f) => {
     const names = f.names.split('\n')
     const list: ArtistList = {
       names,
@@ -85,22 +85,13 @@ export function loadArtistList(): Promise<ArtistList> {
     useArtistData.setState({ list })
     return list
   }))
-}
 
-let popP: Promise<ArtistPopularity> | null = null
-export function loadArtistPopularity(): Promise<ArtistPopularity> {
-  return (popP ??= fetchJsonGz<PopularityFile>(abs(popUrl)).then(
-    (f) => {
-      const pop: ArtistPopularity = { until: f.until, algos: f.algos, orders: new Map() }
-      useArtistData.setState({ pop })
-      return pop
-    },
-    (e) => {
-      popP = null
-      throw e
-    },
-  ))
-}
+export const loadArtistPopularity = lazyLoad(() =>
+  fetchJsonGz<PopularityFile>(abs(popUrl)).then((f) => {
+    const pop: ArtistPopularity = { until: f.until, algos: f.algos, orders: new Map() }
+    useArtistData.setState({ pop })
+    return pop
+  }))
 export function useArtistPopularity(enabled = true): ArtistPopularity | null {
   const pop = useArtistData((s) => s.pop)
   useEffect(() => {
@@ -133,14 +124,12 @@ export function artistScore(name: string, algo: ArtistAlgo, mode: RatingMode): n
   return pop ? (popScore(pop, algo, mode, i) ?? undefined) : undefined
 }
 
-let aliasesP: Promise<string[][]> | null = null
-export function loadAliases(): Promise<string[][]> {
-  return (aliasesP ??= fetchJsonGz<{ rows: string }>(abs(aliasesUrl)).then((f) => {
+export const loadAliases = lazyLoad(() =>
+  fetchJsonGz<{ rows: string }>(abs(aliasesUrl)).then((f) => {
     const aliases = f.rows.split('\n').map((l) => (l ? l.split('\t') : []))
     useArtistData.setState({ aliases })
     return aliases
   }))
-}
 
 const shardP = new Map<number, Promise<void>>()
 function loadShard(k: number) {
@@ -158,8 +147,7 @@ function loadShard(k: number) {
   )
 }
 
-let metaP: Promise<TopicMeta> | null = null
-const loadTopicMeta = () => (metaP ??= fetchJsonGz<TopicMeta>(abs(metaUrl)))
+const loadTopicMeta = lazyLoad(() => fetchJsonGz<TopicMeta>(abs(metaUrl)))
 
 export function useArtistList(): ArtistList | null {
   const list = useArtistData((s) => s.list)
@@ -257,15 +245,18 @@ export function useArtistDetail(name: string, mode: RatingMode): ArtistDetail {
     const ac = new AbortController()
     const opts = { priority: 0, signal: ac.signal }
     const put = (patch: ArtistDetail) => useArtistData.setState((s) => ({ detail: { ...s.detail, [key]: { ...s.detail[key], ...patch } } }))
-    const fail = (e: unknown) => {
-      if (isAbort(e)) return
+    const fail = (e: unknown, topics = false) => {
+      if (ac.signal.aborted || isAbort(e)) return
       console.warn(e)
-      put({ failed: true })
+      if (topics) put({ topicsFailed: true })
     }
-    if (useArtistData.getState().detail[key]?.failed) put({ failed: false })
+    if (useArtistData.getState().detail[key]?.topicsFailed) put({ topicsFailed: false })
     fetchArtistUrls(name, opts).then((urls) => put({ urls }), fail)
     fetchNsfwCount(name, opts).then((nsfwCount) => put({ nsfwCount }), fail)
-    Promise.all([fetchArtistRelated(name, mode, opts), loadTopicMeta()]).then(([rel, meta]) => put({ topics: artistTopics(rel, meta) }), fail)
+    Promise.all([fetchArtistRelated(name, mode, opts), loadTopicMeta()]).then(
+      ([rel, meta]) => put({ topics: artistTopics(rel, meta) }),
+      (e) => fail(e, true),
+    )
     return () => ac.abort()
   }, [rank, key, name, mode])
   if (row) return { topics: mode === 'sfw' ? row.t.s : (row.t.a ?? row.t.s), urls: row.u, nsfwCount: row.n }

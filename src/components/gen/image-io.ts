@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
 import { desktop } from '@/lib/desktop'
 import { buildFilename, type FilenameMeta } from '@/lib/filename-template'
@@ -23,7 +24,7 @@ function filenameMeta(img: GenImage): FilenameMeta {
   }
 }
 
-export const SAVE_LABEL = desktop ? '另存为…' : '下载'
+export const saveLabel = () => desktop ? tr('gen.image.saveAs') : tr('gen.image.download')
 
 const extOf = (type: string) => (type === 'image/png' ? 'png' : type === 'image/jpeg' ? 'jpg' : 'webp')
 
@@ -51,10 +52,10 @@ export async function downloadImage(img: GenImage) {
   try {
     file = await exportFile(img)
   } catch {
-    toast.error('无法读取图片')
+    toast.error(tr('editor.intake.cannotReadImage'))
     return
   }
-  if (file.pngFailed) toast.error('无法转换为 PNG', { description: '已下载原图' })
+  if (file.pngFailed) toast.error(tr('gen.image.cannotConvert'), { description: tr('gen.image.downloadedOriginal') })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(file.blob)
   a.download = `${file.name}.${file.ext}`
@@ -67,10 +68,10 @@ export async function copyImage(img: GenImage): Promise<boolean> {
     // Use PNG for image clipboard support; putting conversion inside ClipboardItem preserves user activation.
     const png = imageBlob(img).then((b) => (b.type === 'image/png' ? b : toPngBlob(b)))
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
-    toast.success('已复制图片')
+    toast.success(tr('gen.image.copied'))
     return true
   } catch {
-    toast.error('复制失败：无剪贴板权限')
+    toast.error(tr('common.clipboardDenied'))
     return false
   }
 }

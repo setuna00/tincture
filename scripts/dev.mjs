@@ -7,7 +7,8 @@ import path from 'node:path'
 const args = process.argv.slice(2)
 const test = args.includes('--test')
 const desktop = args.includes('--app')
-const viteArgs = args.filter((a) => a !== '--test' && a !== '--app')
+const background = args.includes('--background')
+const viteArgs = args.filter((a) => a !== '--test' && a !== '--app' && a !== '--background')
 const portAt = viteArgs.indexOf('--port')
 const vitePort = Number(portAt >= 0 ? viteArgs[portAt + 1] : 5173)
 
@@ -19,6 +20,7 @@ if (test) {
     const root = path.join(os.tmpdir(), `pe-e2e-${vitePort}`)
     await rm(root, { recursive: true, force: true })
     env.PE_APP_DIR ??= path.join(root, 'app')
+    if (!env.PE_LIBRARY_DIR) env.PE_TEST_ROOT = root
     env.PE_LIBRARY_DIR ??= path.join(root, 'library')
   }
 }
@@ -64,7 +66,7 @@ if (desktop) {
     await new Promise((r) => setTimeout(r, 150))
   }
   const { default: electron } = await import('electron')
-  run(electron, ['electron/main.ts'], { PE_DEV_URL: url })
+  run(electron, ['electron/main.ts', ...(background ? ['--background'] : [])], { PE_DEV_URL: url })
 }
 
 process.on('SIGINT', () => quit(0))

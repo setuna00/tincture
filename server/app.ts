@@ -1,14 +1,17 @@
 // Loopback Host validation prevents DNS rebinding; Sec-Fetch-Site rejects requests initiated by other websites.
-// Require the current library ID so stale pages cannot write into a switched or reset library.
+// Bind writes to the database ID and canonical directory so copied libraries reject stale pages.
 // Reject test cookies outside test mode so misdirected tests cannot modify the real library.
+// The desktop shell sets a per-launch session cookie; with it configured, /api answers only Tincture's own window.
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import { spawn } from 'node:child_process'
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
-import { appendFile, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants, createReadStream, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { appendFile, open, realpath, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { registerAgent } from './agent.ts'
+import { IMAGE_FILE_LIMIT, VIBE_TEXT_LIMIT } from '../src/lib/ref-file-limits.ts'
+import { registerAgent, sameSecret } from './agent.ts'
 import { registerAi } from './ai.ts'
-import { readSettings, writeSettings, type Config } from './config.ts'
+import { readSettings, SESSION_COOKIE, writeSettings, type Config } from './config.ts'
 import { ID_RE, Library, LibraryLocked, type ImageMeta, type VersionMeta } from './library.ts'
 
 const TEST_COOKIE = 'pe-test'
@@ -172,7 +175,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   async function writable(req: FastifyRequest): Promise<Library> {
     const lib = await libOf(req)
-    if (req.headers['x-pe-library'] !== lib.id) throw new HttpError(409, '图库已更换')
+    if (req.headers['x-pe-library'] !== lib.writeId) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
     return lib
   }
 
@@ -184,6 +187,8 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '')
     if (!LOCAL_HOSTS.has(host)) return reply.code(403).send()
     if (!config.test && cookie(req, TEST_COOKIE) !== undefined) return reply.code(403).send({ message: '不是测试模式' })
+    // Other local processes and Windows accounts can reach 127.0.0.1; only the desktop window holds this HttpOnly cookie.
+    if (config.sessionKey && /^\/api(\/|\?|$)/.test(req.url) && !sameSecret(cookie(req, SESSION_COOKIE), config.sessionKey)) return reply.code(401).send({ message: 'Unauthorized' })
   })
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, req, reply) => {
@@ -216,7 +221,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       return reply.code(503).send({ message: err.message, dir: scopeOf(req).dir, code: err.code })
     }
     reply.header('cache-control', 'no-store')
-    return { libraryId: lib.id, dir: lib.dir, empty: lib.isEmpty(), kv: lib.kvAll(), imageTabs: lib.imageTabs() }
+    return { libraryId: lib.writeId, dir: lib.dir, empty: lib.isEmpty(), kv: lib.kvAll(), imageTabs: lib.imageTabs() }
   })
 
   app.get<{ Params: { key: string } }>('/api/kv/:key', async (req, reply) => {
@@ -242,6 +247,31 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   app.get<{ Params: { id: string } }>('/api/images/:id', async (req, reply) => sendFile(reply, (await libOf(req)).imageFile(req.params.id)))
 
+  app.get<{ Querystring: { path?: string } }>('/api/agent/file', async (req, reply) => {
+    const file = req.query.path
+    if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0') ||
+        (process.platform === 'win32' && !/^[a-z]:[/\\][^:]*$/i.test(file)) || /^[/\\]{2}/.test(file))
+      throw new HttpError(400, 'Expected an absolute local file path.')
+    const formats: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.naiv4vibe': 'application/json', '.naiv4vibebundle': 'application/json' }
+    const mime = formats[path.extname(file).toLowerCase()]
+    if (!mime) throw new HttpError(415, 'Unsupported reference file extension.')
+    const target = await realpath(file).catch(() => { throw new HttpError(404, 'Reference file not found.') })
+    if (formats[path.extname(target).toLowerCase()] !== mime || /^[/\\]{2}/.test(target)) throw new HttpError(415, 'Unsupported reference file target.')
+    const handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW).catch(() => { throw new HttpError(403, 'Cannot open reference file.') })
+    try {
+      const stat = await handle.stat()
+      if (!stat.isFile()) throw new HttpError(400, 'Expected a regular file.')
+      if (stat.size > (mime === 'application/json' ? VIBE_TEXT_LIMIT : IMAGE_FILE_LIMIT)) throw new HttpError(413, 'Reference file is too large.')
+      reply.type(mime).header('cache-control', 'no-store').header('content-security-policy', FILE_CSP)
+      if (stat.size) return reply.send(handle.createReadStream({ end: stat.size - 1 }))
+    } catch (e) {
+      await handle.close()
+      throw e
+    }
+    await handle.close()
+    return reply.send(Buffer.alloc(0))
+  })
+
   app.get<{ Params: { id: string } }>('/api/images/:id/path', async (req, reply) => {
     const f = (await libOf(req)).imageFile(req.params.id)
     reply.header('cache-control', 'no-store')
@@ -257,8 +287,16 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   app.delete<{ Params: { id: string }; Querystring: { purge?: string } }>('/api/images/:id', async (req, reply) => {
     const lib = await writable(req)
-    if (req.query.purge) await lib.purge(req.params.id)
-    else lib.softDelete(req.params.id)
+    if (req.query.purge) {
+      try {
+        await lib.purge(req.params.id)
+      } catch (e) {
+        // A file held by another program stays in the trash; 423 makes the page drop this op instead of retrying it at the head of the queue.
+        const code = (e as NodeJS.ErrnoException).code
+        if (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') throw new HttpError(423, '图片文件被占用', 'IMAGE_LOCKED')
+        throw e
+      }
+    } else lib.softDelete(req.params.id)
     return reply.code(204).send()
   })
 
@@ -273,9 +311,8 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     return reply.header('content-type', 'application/json; charset=utf-8').header('cache-control', 'no-store').send(lib.versionsJson(req.query.doc))
   })
 
-  app.post<{ Body: Partial<VersionMeta> & { snapshot?: unknown } }>('/api/versions', async (req, reply) => {
-    const lib = await writable(req)
-    const b = req.body ?? {}
+  type VersionBody = Partial<VersionMeta> & { snapshot?: unknown }
+  function parseVersion(b: VersionBody) {
     const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined)
     if (!b.id || !ID_RE.test(b.id) || typeof b.docId !== 'string' || !b.docId || !int(b.n) || (b.kind !== 'gen' && b.kind !== 'ai') || !b.snapshot || typeof b.snapshot !== 'object')
       throw new HttpError(400, '格式不对')
@@ -288,8 +325,14 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       ...(typeof b.aiRequest === 'string' ? { aiRequest: b.aiRequest } : {}),
       ...(int(b.aiCount) !== undefined ? { aiCount: b.aiCount } : {}),
     }
-    lib.addVersion(v, JSON.stringify(b.snapshot))
-    return reply.code(201).send({ id: v.id })
+    return { meta: v, snapshot: JSON.stringify(b.snapshot) }
+  }
+
+  app.post<{ Body: VersionBody }>('/api/versions', async (req, reply) => {
+    const lib = await writable(req)
+    const { meta, snapshot } = parseVersion(req.body ?? {})
+    lib.addVersion(meta, snapshot)
+    return reply.code(201).send({ id: meta.id })
   })
 
   app.get<{ Querystring: { doc?: string } }>('/api/chats', async (req, reply) => {
@@ -335,16 +378,23 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
   app.get('/api/library', async (req) => ({ dir: scopeOf(req).dir, defaultDir: defaultDirOf(req) }))
 
   app.post<{ Body: { dir?: string } }>('/api/library', async (req) => {
-    await writable(req)
+    const current = await writable(req)
     const s = scopeOf(req)
-    const dir = await checkLibraryDir(req.body?.dir ?? '')
+    const dir = await checkLibraryDir(req.body?.dir ?? '', config.test ? config.testRoot ?? config.defaultLibraryDir : undefined)
+    if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
     if (path.resolve(dir) === path.resolve(s.dir)) return { dir: s.dir }
     const next = openLibrary(dir, 400)
-    await next.tidy()
-    s.lib?.close()
+    try {
+      await next.tidy()
+      if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
+      if (!config.test) writeSettings(config.appDir, { ...readSettings(config.appDir), libraryDir: dir === config.defaultLibraryDir ? undefined : dir })
+    } catch (error) {
+      next.close()
+      throw error
+    }
     s.lib = next
     s.dir = dir
-    if (!config.test) writeSettings(config.appDir, { ...readSettings(config.appDir), libraryDir: dir === config.defaultLibraryDir ? undefined : dir })
+    current.close()
     return { dir }
   })
 
@@ -376,7 +426,14 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     return reply.code(204).send()
   })
 
-  app.post<{ Params: { token: string }; Body: { kv: Record<string, string>; expect: { images: number; imageBytes: number; assets: number; assetBytes: number } } }>(
+  app.post<{ Params: { token: string }; Body: VersionBody }>('/api/migrate/:token/version', async (req, reply) => {
+    const lib = await writable(req)
+    const { meta, snapshot } = parseVersion(req.body ?? {})
+    lib.stageVersion(req.params.token, meta, snapshot)
+    return reply.code(204).send()
+  })
+
+  app.post<{ Params: { token: string }; Body: { kv: Record<string, string>; expect: Parameters<Library['commitMigration']>[2] } }>(
     '/api/migrate/:token/commit',
     async (req) => {
       const lib = await writable(req)
@@ -387,7 +444,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
   )
 
   registerAi(app)
-  registerAgent(app)
+  registerAgent(app, config.agentAuth ? { appDir: config.appDir } : null)
 
   if (config.test) {
     app.post<{ Body: { kv?: Record<string, string> } | null }>('/api/test/reset', async (req) => {
@@ -396,10 +453,18 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       s.lib?.close()
       s.lib = null
       s.dir = defaultDirOf(req)
-      await Library.wipe(s.dir)
-      const lib = await libOf(req)
+      // Requests arriving while the files are deleted must wait; reopening library.db mid-wipe fails with EBUSY on Windows.
+      const dir = s.dir
+      s.opening = (async () => {
+        await Library.wipe(dir)
+        const fresh = openLibrary(dir, 503)
+        await fresh.tidy()
+        s.lib = fresh
+        return fresh
+      })().finally(() => (s.opening = null))
+      const lib = await s.opening
       if (req.body?.kv) lib.kvApply(req.body.kv, [])
-      return { libraryId: lib.id, dir: lib.dir }
+      return { libraryId: lib.writeId, dir: lib.dir }
     })
 
     app.post('/api/test/reopen', async (req) => {
@@ -408,7 +473,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       s.lib?.close()
       s.lib = null
       const lib = await libOf(req)
-      return { libraryId: lib.id, dir: lib.dir }
+      return { libraryId: lib.writeId, dir: lib.dir }
     })
   }
 
@@ -435,26 +500,40 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
   return app
 }
 
-async function checkLibraryDir(raw: string): Promise<string> {
+function requireTestChild(root: string, dir: string) {
+  const rel = path.relative(root, dir)
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new HttpError(400, '无法写入该文件夹', 'LIBRARY_WRITE_FAILED')
+}
+
+async function checkLibraryDir(raw: string, testRoot?: string): Promise<string> {
   const dir = raw.trim().replace(/^"(.*)"$/, '$1')
-  if (!dir || !path.isAbsolute(dir) || (process.platform === 'win32' && !/^([a-zA-Z]:[\\/]|\\\\)/.test(dir))) throw new HttpError(400, '请输入完整路径')
-  const abs = path.resolve(dir)
-  if (existsSync(abs)) {
-    if (!statSync(abs).isDirectory()) throw new HttpError(400, '该路径不是文件夹')
+  if (!dir || !path.isAbsolute(dir) || (process.platform === 'win32' && !/^([a-zA-Z]:[\\/]|\\\\)/.test(dir))) throw new HttpError(400, '请输入完整路径', 'LIBRARY_PATH_REQUIRED')
+  let abs = path.resolve(dir)
+  if (testRoot) requireTestChild(testRoot, abs)
+  const exists = existsSync(abs)
+  const parent = path.dirname(abs)
+  if (!exists && !existsSync(parent)) throw new HttpError(400, '上级文件夹不存在', 'LIBRARY_PARENT_MISSING')
+  if (testRoot) {
+    const root = realpathSync.native(testRoot)
+    const target = exists ? realpathSync.native(abs) : path.join(realpathSync.native(parent), path.basename(abs))
+    requireTestChild(root, target)
+    abs = path.join(testRoot, path.relative(root, target))
+  }
+  if (exists) {
+    if (!statSync(abs).isDirectory()) throw new HttpError(400, '该路径不是文件夹', 'LIBRARY_NOT_DIRECTORY')
   } else {
-    if (!existsSync(path.dirname(abs))) throw new HttpError(400, '上级文件夹不存在')
     try {
       mkdirSync(abs)
     } catch {
-      throw new HttpError(400, '无法在此处新建文件夹')
+      throw new HttpError(400, '无法在此处新建文件夹', 'LIBRARY_CREATE_FAILED')
     }
   }
-  const probe = path.join(abs, `.write-test-${process.pid}`)
+  const probe = path.join(abs, `.write-test-${randomUUID()}`)
   try {
-    await writeFile(probe, '')
+    await writeFile(probe, '', { flag: 'wx' })
     await unlink(probe)
   } catch {
-    throw new HttpError(400, '无法写入该文件夹')
+    throw new HttpError(400, '无法写入该文件夹', 'LIBRARY_WRITE_FAILED')
   }
   return abs
 }

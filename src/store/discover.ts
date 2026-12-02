@@ -75,5 +75,3 @@ export const selectedNames = (keys: string[]) => [...new Set(keys.map((k) => spl
 export const ROW_DRAG = 'row:'
 export const NODE_DRAG = 'tnode:'
 export const NODE_DROP = 'drop:'
-
-export const overlayOpen = () => !!document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')

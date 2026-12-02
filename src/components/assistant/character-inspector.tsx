@@ -1,6 +1,7 @@
+import { t as tr } from '@/i18n'
+import { useTranslation } from 'react-i18next'
 import { characterLabel } from '@/lib/character-label'
 import { Fragment, useMemo } from 'react'
-import { toast } from 'sonner'
 import { Delete02Icon, ToggleOffIcon, ToggleOnIcon } from '@hugeicons/core-free-icons'
 import { GenderIcon, GenderSelect } from '@/components/gender'
 import { useDraftField } from '@/components/draft-field'
@@ -10,29 +11,31 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useCharacterOps } from '@/components/editor/character-ops'
 import { sectionTint } from '@/components/editor/labels'
 import { Tip } from '@/components/tip'
-import { characterDisplay, knownWorks, relatedCharacters, templateFromCharacter, workSuggestions } from '@/lib/char-template'
+import { characterDisplay, knownWorks, relatedCharacters, workSuggestions } from '@/lib/char-template'
 import { useCharWorks, WORK_CTX } from '@/lib/char-works'
 import { genderTags } from '@/lib/gender'
 import { linkState } from '@/lib/template-link'
-import { useActions, useDoc } from '@/store/context'
-import { useLibrary, type CharacterTemplate } from '@/store/library'
+import { useActions, useDoc, useDocStore } from '@/store/context'
+import { saveDisabledFor } from '@/lib/char-save'
+import { useLibrary } from '@/store/library'
 import { useUi } from '@/store/ui'
 import type { Character, Section } from '@/types'
 import { charDragId, CharacterTemplateRow, useAddCharacter } from './character-library'
 import { InspectorHeader } from './inspector'
 import { ShowMore, SubSection, useShowMore } from './panel'
-import { ColorRow, NoteField, OverwriteButton, SaveOps, SourceCard } from './section-inspector'
-import { templateSaved } from './template-edit'
+import { openCharSave } from './char-save-dialog'
+import { ColorRow, NoteField, SaveOps, SourceCard } from './section-inspector'
 import { WorkPicker } from './work-picker'
 
 export function CharacterInspector() {
+  useTranslation()
   const id = useUi((s) => s.focusCharacterId)
   const c = useDoc((s) => s.doc.characters.find((x) => x.id === id) ?? null)
   const index = useDoc((s) => s.doc.characters.findIndex((x) => x.id === id))
   if (!c) return null
   return (
     <section className="flex h-full min-h-0 flex-col bg-shell" data-testid="character-inspector">
-      <InspectorHeader label="选中的角色" onClose={() => useUi.getState().selectCharacter(null)} testId="character-inspector-close" />
+      <InspectorHeader label={tr('editor.characterInspector.selectedCharacter')} onClose={() => useUi.getState().selectCharacter(null)} testId="character-inspector-close" />
       <ScrollArea className="min-h-0 flex-1">
         <div className="px-3 pt-1 pb-4">
           <Head key={c.id} c={c} index={index} />
@@ -51,6 +54,7 @@ export function CharacterInspector() {
 }
 
 function Head({ c, index }: { c: Character; index: number }) {
+  useTranslation()
   const label = useDoc((s) => characterLabel(s.doc, c))
   const actions = useActions()
   const field = useDraftField({ value: c.name, enterBlurs: true, onCommit: (name) => actions.updateCharacter(c.id, { name }) })
@@ -68,29 +72,30 @@ function Head({ c, index }: { c: Character; index: number }) {
             e.stopPropagation()
             field.props.onKeyDown(e)
           }}
-          aria-label="角色名"
+          aria-label={tr('editor.characterInspector.characterName')}
           data-testid="character-inspector-name"
         />
-        {!c.enabled && <span className="meta-chip shrink-0">未启用 · 不导出</span>}
+        {!c.enabled && <span className="meta-chip shrink-0">{tr('editor.characterInspector.disabledExcludedFromExport')}</span>}
         <span className="meta-chip shrink-0" data-testid="character-inspector-index">
-          角色 {index + 1}
+          {tr('editor.characterInspector.character')}{index + 1}
         </span>
       </div>
       <Work c={c} placeholder={shown.workFromTag ? shown.work : undefined} />
       <Composition c={c} />
-      <NoteField value={c.note} onCommit={(note) => actions.updateCharacter(c.id, { note })} label="角色备注" testId="character-note" />
+      <NoteField value={c.note} onCommit={(note) => actions.updateCharacter(c.id, { note })} label={tr('editor.characterInspector.characterNotes')} testId="character-note" />
       <Source c={c} />
     </div>
   )
 }
 
 function Work({ c, placeholder }: { c: Character; placeholder?: string }) {
+  useTranslation()
   const actions = useActions()
   const ready = useCharWorks()
   const templates = useLibrary((s) => s.characterTemplates)
   const chars = useDoc((s) => s.doc.characters)
   const works = useMemo(() => knownWorks(templates, chars), [templates, chars])
-  const suggestions = useMemo(() => (ready ? workSuggestions(c, WORK_CTX) : []), [c, ready])
+  const suggestions = ready ? workSuggestions(c, WORK_CTX) : []
   return (
     <div className="mt-0.5 flex">
       <WorkPicker
@@ -107,6 +112,7 @@ function Work({ c, placeholder }: { c: Character; placeholder?: string }) {
 }
 
 function Composition({ c }: { c: Character }) {
+  useTranslation()
   const go = (s: Section) => {
     useUi.getState().focusSection(s.id)
     document.querySelector(`[data-section-id="${CSS.escape(s.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -117,7 +123,7 @@ function Composition({ c }: { c: Character }) {
       {list.length ? (
         <div className="flex flex-wrap gap-1">
           {list.map((s) => (
-            <Tip key={s.id} label={`选中区块「${s.name}」${s.muted ? '（未启用）' : ''}`}>
+            <Tip key={s.id} label={tr('editor.characterInspector.selectBlock', { v0: s.name, v1: s.muted ? tr('editor.characterInspector.disabledSuffix') : '' })}>
               <button
                 type="button"
                 className="inline-flex h-[22px] max-w-full items-center gap-1 rounded-md border border-line bg-surface-2 px-[7px] text-[12px] text-ink-1 transition-colors duration-(--dur-fast) hover:border-line-strong hover:bg-surface-3 data-[off]:opacity-55"
@@ -133,50 +139,53 @@ function Composition({ c }: { c: Character }) {
           ))}
         </div>
       ) : (
-        <span className="text-[12px] leading-[22px] text-ink-2">空</span>
+        <span className="text-[12px] leading-[22px] text-ink-2">{tr('editor.characterInspector.empty')}</span>
       )}
     </>
   )
   return (
     <div className="mt-1.5 grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-1.5" data-testid="character-composition">
-      {row('正面', c.prompt)}
-      {row('负面', c.uc)}
+      {row(tr('editor.characterInspector.positive'), c.prompt)}
+      {row(tr('storage.negative'), c.uc)}
     </div>
   )
 }
 
 function Source({ c }: { c: Character }) {
+  useTranslation()
   const templates = useLibrary((s) => s.characterTemplates)
   const { state, template } = linkState(c, templates)
   return (
     <SourceCard show={!!template && state === 'clean'} imageKey={template?.imageKey} testId="character-source">
-      来自角色模板 <b className="font-medium text-ink-2">{template?.name}</b>
+      {tr('editor.characterInspector.fromCharacterTemplate')}<b className="font-medium text-ink-2">{template?.name}</b>
       {template?.work && <span> · {template.work}</span>}
     </SourceCard>
   )
 }
 
 function CharColor({ c }: { c: Character }) {
+  useTranslation()
   const actions = useActions()
   return (
-    <ColorRow value={c.color} onPick={(color) => actions.updateCharacter(c.id, { color })} label="角色颜色" testId="character-inspector-color">
-      <span className="text-[11px] text-ink-2">其中的区块默认跟随角色颜色，可单独修改</span>
+    <ColorRow value={c.color} onPick={(color) => actions.updateCharacter(c.id, { color })} label={tr('editor.characterInspector.characterColor')} testId="character-inspector-color">
+      <span className="text-[11px] text-ink-2">{tr('editor.characterInspector.blocksInheritTheCharacterColorByDefault')}</span>
     </ColorRow>
   )
 }
 
 function GenderRow({ c }: { c: Character }) {
+  useTranslation()
   const actions = useActions()
   const tags = genderTags(c)
   return (
     <div className="flex items-start gap-2">
-      <span className="shrink-0 text-[12px] leading-6 font-medium text-ink-2">性别</span>
+      <span className="shrink-0 text-[12px] leading-6 font-medium text-ink-2">{tr('editor.characterInspector.gender')}</span>
       <div className="ml-auto flex min-w-0 flex-col items-end gap-1.5">
         <GenderSelect value={c} onChange={(v) => actions.updateCharacter(c.id, { gender: v.gender, genderExtra: v.genderExtra })} testId="character-inspector-gender" />
         <span className="text-right text-[11px] text-ink-2" data-testid="character-inspector-gender-hint">
           {tags.length ? (
             <>
-              导出时在角色正面最前面添加{' '}
+              {tr('editor.characterInspector.prependedToTheCharacterPositivePromptOn')}{' '}
               {tags.map((t, i) => (
                 <Fragment key={t}>
                   {i > 0 && ', '}
@@ -187,7 +196,7 @@ function GenderRow({ c }: { c: Character }) {
               ))}
             </>
           ) : (
-            '不添加性别词'
+            tr('editor.characterInspector.noGenderTagsAdded')
           )}
         </span>
       </div>
@@ -195,50 +204,28 @@ function GenderRow({ c }: { c: Character }) {
   )
 }
 
-/** Library writes are outside document undo; toast undo must restore both the template and its edited link state. */
+/** Saving opens the shared save box (name + sections); the name there decides between a new template and overwriting this one. */
 function Ops({ c }: { c: Character }) {
-  const label = useDoc((s) => characterLabel(s.doc, c))
-  const actions = useActions()
+  useTranslation()
+  const store = useDocStore()
   const templates = useLibrary((s) => s.characterTemplates)
   const { state, template } = linkState(c, templates)
-  const edited = state === 'edited' && template
-  const save = () => {
-    const name = label
-    const t = useLibrary.getState().saveCharacterTemplate(templateFromCharacter(c, name))
-    actions.updateCharacter(c.id, { templateId: t.id, templateEdited: undefined })
-    templateSaved(t, 'character')
-  }
-  const overwrite = (t: CharacterTemplate, keep: boolean) => {
-    const { name: _, ...content } = templateFromCharacter(c, t.name)
-    const old = useLibrary.getState().updateCharacterTemplate(t.id, { ...content, genderExtra: content.genderExtra, note: c.note || undefined, work: c.work?.trim() || undefined, imageKey: keep ? t.imageKey : undefined })
-    actions.updateCharacter(c.id, { templateEdited: undefined })
-    if (old)
-      toast(`已覆盖角色模板「${t.name}」`, {
-        action: {
-          label: '撤销',
-          onClick: () => {
-            useLibrary.getState().putCharacterTemplate(old)
-            actions.updateCharacter(c.id, { templateEdited: true })
-          },
-        },
-      })
-  }
+  const same = saveDisabledFor(c, templates)
   return (
     <SaveOps
-      edited={!!edited}
-      cleanName={state === 'clean' ? template?.name : undefined}
-      saveLabel={edited ? '保存为新模板' : '保存为角色模板'}
-      onSave={save}
-      overwrite={
-        edited && <OverwriteButton name={template.name} imageKey={template.imageKey} subject="角色" what="角色的区块、性别、颜色、备注" onRun={(keep) => overwrite(template, keep)} testId="character-overwrite" />
-      }
-      hint={edited ? `从角色模板「${template.name}」添加后已修改` : ''}
+      edited={state === 'edited' && !!template}
+      cleanName={same?.name}
+      saveLabel={tr('editor.characterInspector.saveAsCharacterTemplate')}
+      onSave={() => openCharSave(store, c.id)}
+      overwrite={null}
+      hint={state === 'edited' && template ? tr('editor.characterInspector.modifiedAfterAddingFromTemplate', { v0: template.name }) : ''}
       testId="character"
     />
   )
 }
 
 function Related({ c }: { c: Character }) {
+  useTranslation()
   const label = useDoc((s) => characterLabel(s.doc, c))
   const ready = useCharWorks()
   const templates = useLibrary((s) => s.characterTemplates)
@@ -248,7 +235,7 @@ function Related({ c }: { c: Character }) {
   const { shown, hidden, expand } = useShowMore(list, 8, c.id)
   const name = label
   return (
-    <SubSection id="related-characters" title="相关角色" hint={list.length ? `同作品的角色模板 · 单击插入到${name}后面，或拖动到角色区` : undefined}>
+    <SubSection id="related-characters" title={tr('editor.characterInspector.relatedCharacters')} hint={list.length ? tr('editor.characterInspector.characterTemplatesFromTheSameWorkClick', { v0: name }) : undefined}>
       {list.length ? (
         <div className="-mx-1 flex flex-col" data-testid="related-characters">
           {shown.map((r) => (
@@ -258,7 +245,7 @@ function Related({ c }: { c: Character }) {
               depth={0}
               dragId={charDragId('rel', r.template.id)}
               onAdd={add}
-              note={r.why === 'work' ? (r.work ?? '同作品') : '常同时出现'}
+              note={r.why === 'work' ? (r.work ?? tr('editor.characterInspector.sameWork')) : tr('editor.characterInspector.oftenAppearTogether')}
               onActivate={() => add(r.template, { after: c.id })}
             />
           ))}
@@ -269,10 +256,10 @@ function Related({ c }: { c: Character }) {
       ) : (
         <p className="text-[11px] leading-relaxed text-ink-2" data-testid="related-characters-empty">
           {!ready
-            ? '加载中…'
+            ? tr('editor.characterInspector.loading')
             : templates.length
-              ? '暂无同作品的角色模板'
-              : '暂无角色模板'}
+              ? tr('editor.characterInspector.noCharacterTemplatesFromTheSameWork')
+              : tr('editor.characterInspector.noCharacterTemplates')}
         </p>
       )}
     </SubSection>
@@ -280,6 +267,7 @@ function Related({ c }: { c: Character }) {
 }
 
 function Footer({ c }: { c: Character }) {
+  useTranslation()
   const label = useDoc((s) => characterLabel(s.doc, c))
   const actions = useActions()
   const ops = useCharacterOps()
@@ -287,13 +275,12 @@ function Footer({ c }: { c: Character }) {
     <footer className="flex shrink-0 items-center justify-between border-t border-line px-3 py-2.5">
       <Button variant="outline" onClick={() => actions.updateCharacter(c.id, { enabled: !c.enabled })} data-testid="character-inspector-toggle">
         <Icon icon={c.enabled ? ToggleOffIcon : ToggleOnIcon} size={14} />
-        {c.enabled ? '停用' : '启用'}
+        {c.enabled ? tr('editor.characterInspector.disable') : tr('editor.characterInspector.enable')}
       </Button>
-      <Tip label={`删除「${label}」`}>
+      <Tip label={tr('editor.characterInspector.delete', { v0: label })}>
         <Button variant="destructive" onClick={() => ops.remove(c)} data-testid="character-inspector-delete">
           <Icon icon={Delete02Icon} size={14} />
-          删除角色
-        </Button>
+          {tr('editor.characterInspector.deleteCharacter')}</Button>
       </Tip>
     </footer>
   )

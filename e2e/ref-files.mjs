@@ -63,6 +63,8 @@ const clearToasts = async () => {
 const generate = async () => {
   await page.evaluate(() => (window.__naiRequests.length = 0))
   await tid('gen-button').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid=gen-confirm-run]') || document.querySelector('[data-testid=gen-button][data-running]') || window.__naiRequests.length)
+  if (await tid('gen-confirm-run').isVisible()) await tid('gen-confirm-run').click()
   await idle()
   await page.waitForTimeout(300)
   return requests()

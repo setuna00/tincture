@@ -1,14 +1,16 @@
+import { t as tr } from '@/i18n'
 import { produce } from 'immer'
 import { temporal } from 'zundo'
 import { immer } from 'zustand/middleware/immer'
 import { createStore } from 'zustand/vanilla'
 import { V5_DEFAULT_GEN, clampWeight, newId, stepWeight } from '@/lib/nai'
-import { applySectionText, sameChips as sameChipsWithIds } from '@/lib/section-text'
-import { sameChips } from '@/lib/template-link'
+import { applySectionText, sameChipsWithIds } from '@/lib/section-text'
+import { sameChipContent } from '@/lib/template-link'
+import { undoIfUnchanged as guardUndo } from '@/lib/undo'
 import { sameCharacterContent } from '@/lib/char-template'
 import { cleanGenderExtra, takeGender, type GenderValue } from '@/lib/gender'
 import { normalizeRandomSection } from '@/lib/random-block'
-import type { BoxField, BoxRef, Character, Chip, Doc, Gender, GenderExtra, GenParams, RandomRule, Section, SectionColor } from '@/types'
+import type { BoxField, BoxRef, Character, Chip, Doc, DocSettings, Gender, GenderExtra, GenParams, RandomRule, Section, SectionColor } from '@/types'
 import { SECTION_COLORS } from '@/types'
 import { isModelId, maxCharacters, switchModel } from '@/lib/nai-models'
 
@@ -47,7 +49,7 @@ export interface DocActions {
   applyDrag(cols: Record<string, Chip[]> | null, move?: { id: string; targetId: string } | null): void
 
   addCharacter(gender: Gender, genderExtra?: GenderExtra): string | null
-  updateCharacter(id: string, patch: Partial<Pick<Character, 'name' | 'enabled' | 'center' | 'gender' | 'genderExtra' | 'note' | 'color' | 'work' | 'templateId' | 'templateEdited'>>): void
+  updateCharacter(id: string, patch: Partial<Pick<Character, 'name' | 'enabled' | 'center' | 'gender' | 'genderExtra' | 'note' | 'color' | 'work' | 'templateId' | 'templateEdited' | 'baseSections'>>): void
   insertCharacter(c: Character, at?: { after: string } | { index: number }): boolean
   followCharacterColor(sectionId: string): void
   moveCharacter(id: string, toIndex: number): void
@@ -70,18 +72,25 @@ const unfold = (list: Section[]) =>
   })
 
 /** Persisted qualityTags may be boolean and forkedFrom may be a tab-ID string; normalize both before stores use them. */
-export function normalizeDoc(doc: Doc): Doc {
-  const fork = doc.meta.forkedFrom as Doc['meta']['forkedFrom'] | string | undefined
-  const q = doc.settings.qualityTags as Doc['settings']['qualityTags'] | boolean | undefined
+function normalizeSettings(s: DocSettings): DocSettings {
+  const q = s.qualityTags as DocSettings['qualityTags'] | boolean | undefined
   const qualityTags = q === true || q === undefined ? 'standard' : q === false ? 'none' : q
   const def = defaultSettings()
-  const model = isModelId(doc.settings.model) ? doc.settings.model : def.model
-  const perModel = doc.settings.perModel ? Object.fromEntries(Object.entries(doc.settings.perModel).filter(([k, v]) => isModelId(k) && k !== model && v && typeof v === 'object')) : undefined
+  const model = isModelId(s.model) ? s.model : def.model
+  const perModel = s.perModel ? Object.fromEntries(Object.entries(s.perModel).filter(([k, v]) => isModelId(k) && k !== model && v && typeof v === 'object')) : undefined
+  return { ...def, ...s, model, qualityTags, gen: { ...def.gen, ...s.gen }, ...(perModel ? { perModel } : {}) }
+}
+
+export function normalizeDoc(doc: Doc): Doc {
+  const fork = doc.meta.forkedFrom as Doc['meta']['forkedFrom'] | string | undefined
+  let meta = typeof fork === 'string' ? { ...doc.meta, forkedFrom: { docId: fork } } : doc.meta
+  // The blank baseline must gain new setting defaults too, or untouched documents would read as edited after an upgrade.
+  if (meta.blankSettings) meta = { ...meta, blankSettings: normalizeSettings(meta.blankSettings) }
   return freshIds({
     ...doc,
-    meta: typeof fork === 'string' ? { ...doc.meta, forkedFrom: { docId: fork } } : doc.meta,
+    meta,
     base: { prompt: unfold(doc.base.prompt), uc: unfold(doc.base.uc) },
-    settings: { ...def, ...doc.settings, model, qualityTags, gen: { ...def.gen, ...doc.settings.gen }, ...(perModel ? { perModel } : {}) },
+    settings: normalizeSettings(doc.settings),
     characters: doc.characters.map((c) => {
       const { position: _, genderExtra: rawExtra, ...rest } = c as Character & { position?: unknown }
       const genderExtra = cleanGenderExtra(rawExtra)
@@ -91,7 +100,8 @@ export function normalizeDoc(doc: Doc): Doc {
       const own = (list: Section[]) => (rest.color ? list : list.map((x) => (x.color === color ? x : { ...x, ownColor: true })))
       return {
         ...rest,
-        name: /^角色 \d+$/.test(rest.name.trim()) ? '' : rest.name,
+        // Automatic "角色 N" names predate the gender field; a character that has a gender was named by the user.
+        name: !c.gender && /^角色 \d+$/.test(rest.name.trim()) ? '' : rest.name,
         gender: g.gender,
         ...(genderExtra ? { genderExtra } : {}),
         color,
@@ -201,7 +211,7 @@ function pendingFixes(prev: Doc, next: Doc) {
     if (!s.templateId || s.templateEdited) continue
     before ??= new Map(allSections(prev).map((x) => [x.id, x]))
     const p = before.get(s.id)
-    if (p && p.chips !== s.chips && !sameChips(p.chips, s.chips)) sections.push(s.id)
+    if (p && p.chips !== s.chips && !sameChipContent(p.chips, s.chips)) sections.push(s.id)
   }
   const chars: string[] = []
   for (const c of next.characters) {
@@ -217,9 +227,9 @@ function pendingFixes(prev: Doc, next: Doc) {
 /** Apply derived markers and colors in the same state update so undo restores the entire edit. */
 /** Preserve docId and forkedFrom when replacing content so image history remains attached to this document. */
 function keepIdentity(prev: Doc, next: Doc): Doc {
-  const { docId, forkedFrom } = prev.meta
-  if (next.meta.docId === docId && next.meta.forkedFrom === forkedFrom) return next
-  const meta = { ...next.meta, docId }
+  const { docId, forkedFrom, blankSettings } = prev.meta
+  if (next.meta.docId === docId && next.meta.forkedFrom === forkedFrom && next.meta.blankSettings === blankSettings) return next
+  const meta = { ...next.meta, docId, blankSettings }
   if (forkedFrom) meta.forkedFrom = forkedFrom
   else delete meta.forkedFrom
   return { ...next, meta }
@@ -255,6 +265,12 @@ export function makeSection(name: string, chips: Chip[] = [], color?: SectionCol
 
 export type DocStore = ReturnType<typeof createDocStore>
 
+export const docIdOf = (doc: Doc, tabId: string) => doc.meta.docId ?? tabId
+
+export function undoIfUnchanged(store: DocStore, after: Doc, fallback?: () => void) {
+  guardUndo(store.getState().doc, after, store.temporal.getState().undo, fallback)
+}
+
 const COALESCE_MS = 900
 
 export function createDocStore(initial: Doc) {
@@ -269,13 +285,16 @@ export function createDocStore(initial: Doc) {
       immer((set, get) => {
         // Do not return fn's value from the Immer recipe: Immer interprets a returned value as replacement state.
         const mut = (fn: (doc: Doc) => void) => {
-          const prev = get().doc
-          const next = produce(prev, (d) => {
-            fn(d)
-          })
-          if (next !== prev) set({ doc: finish(prev, next) })
-          // No-op edits skip handleSet; clear their coalescing key here so the next unrelated edit keeps its own undo step.
-          nextKey = null
+          try {
+            const prev = get().doc
+            const next = produce(prev, (d) => {
+              fn(d)
+            })
+            if (next !== prev) set({ doc: finish(prev, next) })
+          } finally {
+            // Failed and no-op edits skip handleSet.
+            nextKey = null
+          }
         }
 
         const eachChip = (doc: Doc, ids: string[], fn: (c: Chip) => void) => {
@@ -314,7 +333,7 @@ export function createDocStore(initial: Doc) {
           },
 
           addSection: (box, opts = {}) => {
-            const sec = makeSection(opts.name ?? '新区块', opts.chips ?? [])
+            const sec = makeSection(opts.name ?? tr('storage.newBlock'), opts.chips ?? [])
             mut((d) => {
               const list = sectionList(d, box)
               list.splice(opts.index ?? list.length, 0, sec)
@@ -516,7 +535,7 @@ export function createDocStore(initial: Doc) {
             const want = new Set(ids)
             const first = allSections(d).find((s) => s.chips.some((c) => want.has(c.id)))
             if (!first) return null
-            const sec = makeSection('新区块', allSections(d).flatMap((s) => s.chips.filter((c) => want.has(c.id))))
+            const sec = makeSection(tr('storage.newBlock'), allSections(d).flatMap((s) => s.chips.filter((c) => want.has(c.id))))
             mut((doc) => {
               for (const s of allSections(doc)) if (s.chips.some((c) => want.has(c.id))) s.chips = s.chips.filter((c) => !want.has(c.id))
               const f = findSection(doc, first.id)
@@ -541,7 +560,7 @@ export function createDocStore(initial: Doc) {
                 gender,
                 ...(genderExtra ? { genderExtra: structuredClone(genderExtra) } : {}),
                 color,
-                prompt: [makeSection('外观', [], color)],
+                prompt: [makeSection(tr('editor.doc.appearance'), [], color)],
                 uc: [],
                 enabled: true,
                 center: { ...DEFAULT_CENTER },
