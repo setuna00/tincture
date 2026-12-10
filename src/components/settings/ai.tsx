@@ -1,7 +1,7 @@
 import { t as tr } from '@/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Add01Icon, Copy01Icon, Exchange01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowDown01Icon, Copy01Icon, Exchange01Icon } from '@hugeicons/core-free-icons'
 import { toast } from 'sonner'
 import { copyText } from '@/components/copy-button'
 import { Icon } from '@/components/icon'
@@ -15,7 +15,8 @@ import { useAgentConn, type AgentConn } from '@/store/agent'
 import { formatTime } from '@/lib/format-time'
 import { usePrefs, type ChatEntry, type ChatSendKey } from '@/store/prefs'
 import { confirmChange } from '@/store/confirm'
-import { agentCommand, agentConfig } from '@/lib/agent-setup'
+import { agentSetup, type AgentClient } from '@/lib/agent-setup'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 export function AiSettings() {
   useTranslation()
@@ -162,6 +163,19 @@ function AgentSettings() {
   const url = `${location.origin}/mcp`
   const { key, ready, rotate } = useAgentKey()
   const off = agent.on ? undefined : ''
+  const copy = (client: AgentClient, what: string) => void ready.current.then((k) => copyText(agentSetup(client, url, k), what))
+  const command = (name: string) => tr('settings.namedCommand', { v0: name })
+  const config = (name: string) => tr('settings.namedConfiguration', { v0: name })
+  // `hint` says where the copied text goes; `what` names it in the "copied" toast.
+  const targets: { id: AgentClient; name: string; hint: string; what: string }[] = [
+    { id: 'claude', name: 'Claude Code', hint: tr('settings.agentCopyTerminal'), what: command('Claude Code') },
+    { id: 'codex', name: 'Codex', hint: 'config.toml', what: config('Codex') },
+    { id: 'gemini', name: 'Gemini CLI', hint: tr('settings.agentCopyTerminal'), what: command('Gemini CLI') },
+    { id: 'vscode', name: 'VS Code', hint: 'mcp-config.json', what: config('VS Code') },
+    { id: 'cline', name: 'Cline', hint: 'JSON', what: config('Cline') },
+    { id: 'cherry', name: 'Cherry Studio', hint: 'JSON', what: config('Cherry Studio') },
+    { id: 'generic', name: tr('settings.agentCopyGeneric'), hint: tr('settings.agentCopyGenericHint'), what: tr('settings.configuration') },
+  ]
   return (
     <Section title={tr('settings.agent')} sub={tr('settings.agentHint')} testId="agent-settings">
       <Row label={tr('settings.allowAgent')} hint={agentHint(agent.on, conn)}>
@@ -176,17 +190,25 @@ function AgentSettings() {
             <span className="font-mono text-[12px] break-all text-ink-2" data-testid="agent-url">
               {url}
             </span>
-            <span className="text-[12px] text-ink-3">{tr('settings.agentSetupHint')}</span>
           </div>
           <div className="flex shrink-0 gap-2 pt-0.5">
-            <Button variant="outline" size="sm" onClick={() => void ready.current.then((k) => copyText(agentCommand(url, k), tr('settings.claudeCommand')))} data-testid="agent-copy-cmd">
-              <Icon icon={Copy01Icon} size={14} />
-              {tr('settings.copyCommand')}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void ready.current.then((k) => copyText(agentConfig(url, k), tr('settings.configuration')))} data-testid="agent-copy-json">
-              <Icon icon={Copy01Icon} size={14} />
-              {tr('settings.copyConfiguration')}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="agent-copy">
+                  <Icon icon={Copy01Icon} size={14} />
+                  {tr('settings.copyConfiguration')}
+                  <Icon icon={ArrowDown01Icon} size={14} className="text-ink-3" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {targets.map((t) => (
+                  <DropdownMenuItem key={t.id} onSelect={() => copy(t.id, t.what)} data-testid={`agent-copy-${t.id}`}>
+                    {t.name}
+                    <DropdownMenuShortcut className="pl-4 text-[12px] tracking-normal text-ink-3">{t.hint}</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {key && (
               <Button variant="outline" size="sm" onClick={() => void rotate()} data-testid="agent-rotate-key">
                 <Icon icon={Exchange01Icon} size={14} />

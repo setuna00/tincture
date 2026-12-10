@@ -3,7 +3,7 @@
   "description": "Desktop prompt editor for NovelAI image generation (V4 and later): block-based prompts, direct generation and a local image library",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",

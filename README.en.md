@@ -38,9 +38,9 @@ Generating images within the application requires a NovelAI subscription and a P
 
 ### Connecting AI agents
 
-After AI agent connections are allowed under Settings → AI, "Copy command" or "Copy configuration" adds the connection to clients such as Claude Code and Cursor. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
+After AI agent connections are allowed under Settings → AI, "Copy configuration" copies the command or configuration for the chosen client: Claude Code, Codex, Gemini CLI, VS Code, Cline, Cherry Studio, or generic JSON for Cursor and others. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
 
-After upgrading from version 0.5.0 or earlier, agents added before no longer connect. Copy the command or configuration again and add the server in the client once more (in Claude Code, run `claude mcp remove tincture` first).
+After upgrading from version 0.5.0 or earlier, agents added before no longer connect. Copy the configuration again and add the server in the client once more (in Claude Code, run `claude mcp remove tincture` first).
 
 The application's local service listens only on 127.0.0.1 and rejects requests initiated by other websites. In the desktop application, the library interface answers only the application's own window and the agent interface requires the key above, so other programs on the computer and other Windows accounts on the same computer cannot use them to read the library or generate images. These measures do not protect against malicious software running under the current Windows account, which can read the library folder and the system-encrypted token directly.
 

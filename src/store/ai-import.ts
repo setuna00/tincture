@@ -2,9 +2,10 @@
 import { t as tr } from '@/i18n'
 import { create } from 'zustand'
 import { toast } from 'sonner'
-import { aiFileName, aiPromptFile, aiPromptText, findAiJson, planReply, type AiOptions, type AiPlan } from '@/lib/ai-doc'
+import { aiFileName, aiPromptFile, aiPromptText, docFromReply, findAiJson, planReply, type AiOptions, type AiPlan } from '@/lib/ai-doc'
+import { emptyDoc } from '@/lib/empty-doc'
 import type { Doc } from '@/types'
-import { usePrefs } from './prefs'
+import { newDocSettings, usePrefs } from './prefs'
 import { getDocStore, useTabs } from './tabs'
 
 export type AgentReview = { applied: string[]; rejected?: string[] } | 'cancelled' | 'replaced' | 'timeout'
@@ -66,10 +67,23 @@ export const aiOptions = (): AiOptions => ({ nsfw: usePrefs.getState().nsfw !== 
 
 export const notAiReply = () => tr('ai.noAiResponseFoundRequiresJsonContaining')
 
+/** On the start page there is no document to change: the reply becomes a new document in that tab. */
+function openReplyAsDoc(tabId: string, raw: Record<string, unknown>) {
+  closeAiImport()
+  const made = docFromReply(emptyDoc(tr('common.untitled'), newDocSettings()), raw, aiOptions())
+  if (!made) return void toast.error(tr('ai.noDocumentContentFound'))
+  useTabs.getState().openInTab(tabId, made.doc)
+  if (made.skipped.length) toast(tr('ai.someContentNotImported'), { description: made.skipped.join('\n') })
+}
+
 export function importAiText(text: string, source: string, request = '', onApplied: OnApplied | null = null): boolean {
   const raw = findAiJson(text)
   if (!raw) return false
-  const tabId = useTabs.getState().activeId
+  const { activeId: tabId, starts } = useTabs.getState()
+  if (starts.includes(tabId)) {
+    openReplyAsDoc(tabId, raw)
+    return true
+  }
   const plan = planReply(getDocStore(tabId).getState().doc, raw, aiOptions())
   if (!plan.changes.length && !plan.skipped.length && !plan.comment) {
     toast(tr('ai.aiResponseMatchesTheCurrentDocumentNo'))

@@ -595,10 +595,12 @@
     "parameters": "参数"
   },
   "naiImport": {
+    "dropToCreateDocument": "松开以新建文档",
     "dropToImportAiResponse": "松开以导入 AI 的回答",
     "dropToImportFiles": "松开以导入文件",
     "dropToImportIntoGallery": "松开以导入图库",
     "dropToImportImage": "松开以导入图片",
+    "opensInTheCurrentTab": "在当前 tab 中打开",
     "previewChangesThenSelectWhichToApply": "先列出改动，选择后应用到当前文档",
     "vibeTransferFilesAndPreciseReferenceZips": "Vibe Transfer 文件和精准参考 ZIP 将直接加入当前文档",
     "dropMultipleNaiImagesAtOnce": "可一次拖入多张 NAI 图片",

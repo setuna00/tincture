@@ -602,10 +602,12 @@
     "parameters": "Parameters"
   },
   "naiImport": {
+    "dropToCreateDocument": "Drop to create a document",
     "dropToImportAiResponse": "Drop to import AI response",
     "dropToImportFiles": "Drop to import files",
     "dropToImportIntoGallery": "Drop to import into gallery",
     "dropToImportImage": "Drop to import image",
+    "opensInTheCurrentTab": "Opens in the current tab",
     "previewChangesThenSelectWhichToApply": "Preview changes, then select which to apply to the current document",
     "vibeTransferFilesAndPreciseReferenceZips": "Vibe Transfer files and Precise Reference ZIPs are added directly to the current document",
     "dropMultipleNaiImagesAtOnce": "Drop multiple NAI images at once",

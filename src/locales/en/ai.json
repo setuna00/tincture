@@ -128,6 +128,8 @@
   "cannotConnectToTheLocalService": "Cannot connect to the local service: {{v0}}",
   "noAiResponseFoundRequiresJsonContaining": "No AI response found (requires JSON containing \"$schema\": \"pe-doc-ai/2\")",
   "aiResponseMatchesTheCurrentDocumentNo": "AI response matches the current document; no changes needed",
+  "noDocumentContentFound": "No document content found",
+  "someContentNotImported": "Some content was not imported",
   "isNotAnAiResponse": "“{{v0}}” is not an AI response",
   "copiedContentForAi": "Copied content for AI",
   "pasteIntoAiAndAddARequest": "Paste into AI and add a request at the end; paste the response here (Ctrl+V)",

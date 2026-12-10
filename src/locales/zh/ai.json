@@ -138,6 +138,8 @@
   "cannotConnectToTheLocalService": "无法连接本地服务：{{v0}}",
   "noAiResponseFoundRequiresJsonContaining": "未找到 AI 的回答（需包含 \"$schema\": \"pe-doc-ai/2\" 的 JSON）",
   "aiResponseMatchesTheCurrentDocumentNo": "AI 的回答与当前文档相同，无需修改",
+  "noDocumentContentFound": "未读取到文档内容",
+  "someContentNotImported": "部分内容未导入",
   "isNotAnAiResponse": "「{{v0}}」不是 AI 的回答",
   "copiedContentForAi": "已复制给 AI 的内容",
   "pasteIntoAiAndAddARequest": "粘贴给 AI，并在末尾写明修改要求；将回答粘贴回此处（Ctrl+V）",

@@ -16,6 +16,7 @@ import {
   applyPlan,
   autoTagsRule,
   diagnoseReply,
+  docFromReply,
   findAiJson,
   pickedSummary,
   planReply,
@@ -28,6 +29,7 @@ import {
   toAiDoc,
   type AiChange,
 } from './ai-doc'
+import { emptyDoc } from './empty-doc'
 import { parseTagItem, toChip } from './nai'
 import { defaultModelParams } from './nai-models'
 import { defaultRule, newRandomSection } from './random-block'
@@ -722,5 +724,43 @@ describe('问 AI：发出去的内容、回答认不出时为什么', () => {
     expect(diagnoseReply('```json\n{"$schema": "pe-doc-ai/2", "prompt": [{"id": "a"')).toMatchObject({ kind: 'format', zh: 'JSON 无法解析' })
     expect(diagnoseReply('```json\n{"prompt": []}\n```')).toEqual({ kind: 'format', zh: '缺少 "$schema": "pe-doc-ai/2"', en: 'the JSON has no "$schema": "pe-doc-ai/2"' })
     expect(aiRetryAsk('the JSON is invalid (x)')).toBe('Your reply could not be used: the JSON is invalid (x). Reply again with exactly one ```json code block with "$schema": "pe-doc-ai/2", nothing outside it.')
+  })
+})
+
+describe('开始页：回答新建成一份文档（docFromReply）', () => {
+  const blank = () => emptyDoc('未命名', structuredClone(doc().settings))
+  it('完整文档：标题、区块、tag、权重、颜色、设置照回答；导回去 = 0 处改动', () => {
+    const made = docFromReply(blank(), reply({
+      complete: true,
+      title: ' 办公室 · 傍晚 ',
+      prompt: [{ name: '主体', color: 'sky', tags: ['1girl', 'solo'] }, { name: '外观', color: 'pink', tags: ['red hair', '1.2::ringed eyes::'], disabled: ['bangs'] }],
+      uc: [{ name: '水印', color: 'rose', tags: ['signature'] }],
+      characters: [],
+      settings: { steps: 28, width: 832, height: 1216 },
+    }))!
+    expect(made.doc.meta.title).toBe('办公室 · 傍晚')
+    expect(made.doc.base.prompt.map((s) => [s.name, s.color, texts(s)])).toEqual([['主体', 'sky', ['1girl', 'solo']], ['外观', 'pink', ['red hair', '1.2:ringed eyes', '!bangs']]])
+    expect(made.doc.base.uc.map((s) => [s.name, s.color, texts(s)])).toEqual([['水印', 'rose', ['signature']]])
+    expect([made.doc.settings.gen.steps, made.doc.settings.gen.width, made.doc.settings.gen.height]).toEqual([28, 832, 1216])
+    expect(made.skipped).toEqual([])
+    expect(planReply(made.doc, toAiDoc(made.doc) as never).changes).toEqual([])
+  })
+  it('只写了改动的：编的 id 当新区块，delete 的不管，没写标题用原来的；新角色照加', () => {
+    const made = docFromReply(blank(), reply({
+      prompt: [{ id: 's_aaaaaaaaaa', name: '场景', tags: ['outdoors', 'rain'] }, { id: 's_bbbbbbbbbb', delete: true }],
+      characters: [{ name: '辛美尔', gender: 'male', prompt: [{ name: '外观', tags: ['himmel'] }] }],
+    }))!
+    expect(made.doc.meta.title).toBe('未命名')
+    expect(made.doc.base.prompt.map((s) => [s.name, texts(s)])).toEqual([['场景', ['outdoors', 'rain']]])
+    expect(made.doc.base.uc).toEqual([])
+    expect(made.doc.characters.map((c) => [c.name, c.gender, c.prompt.map(texts)])).toEqual([['辛美尔', 'male', [['himmel']]]])
+  })
+  it('不在 NAI 选项里的设置不改，列进 skipped；只有 comment 的回答 = null', () => {
+    const base = blank()
+    const made = docFromReply(base, reply({ prompt: [{ name: '主体', tags: ['1girl'] }], settings: { sampler: 'k_lms', steps: 28 } }))!
+    expect(made.doc.settings.gen.sampler).toBe(base.settings.gen.sampler)
+    expect(made.doc.settings.gen.steps).toBe(28)
+    expect(made.skipped).toHaveLength(1)
+    expect(docFromReply(blank(), reply({ comment: '这张图的构图是三分法' }))).toBeNull()
   })
 })

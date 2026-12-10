@@ -1050,6 +1050,15 @@ export function applyPlan(doc: Doc, plan: AiPlan, picked: ReadonlySet<string>, r
   })
 }
 
+/** A reply opened as a document of its own (start page): every change against `base`, title from the reply. `null` when it changes nothing. */
+export function docFromReply(base: Doc, raw: Record<string, unknown>, opts: AiOptions = {}): { doc: Doc; skipped: string[] } | null {
+  const plan = planReply(base, raw, opts)
+  if (!plan.changes.length) return null
+  const doc = applyPlan(base, plan, new Set(plan.changes.map((c) => c.key)))
+  const title = typeof raw.title === 'string' ? raw.title.trim() : ''
+  return { doc: title ? { ...doc, meta: { ...doc.meta, title } } : doc, skipped: plan.skipped }
+}
+
 const charOf = (c: AiChange): string => {
   if (c.kind === 'char') return c.charId
   if (c.kind === 'newChar' || c.kind === 'deleteChar') return c.character.id

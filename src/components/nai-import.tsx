@@ -2,7 +2,7 @@ import { t as tr } from '@/i18n'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { FileImportIcon, ImageUpload01Icon } from '@hugeicons/core-free-icons'
+import { FileAddIcon, FileImportIcon, ImageUpload01Icon } from '@hugeicons/core-free-icons'
 import { PAGES } from '@/components/app-rail'
 import { ChipFace, chipAttrs } from '@/components/editor/chip-face'
 import { QUALITY_LABEL, UC_LABEL, sectionTint, sectionVars } from '@/components/editor/labels'
@@ -62,10 +62,7 @@ export function NaiImportHost() {
 function DropOverlay() {
   useTranslation()
   const [show, setShow] = useState(false)
-  const [json, setJson] = useState(false)
-  // Vibe files and ZIPs may have no MIME type during browser drag events.
-  const [other, setOther] = useState(false)
-  const [gallery, setGallery] = useState(false)
+  const [kind, setKind] = useState<DropKind>('image')
   useEffect(() => {
     let depth = 0
     let internal = false
@@ -76,10 +73,7 @@ function DropOverlay() {
     const onEnter = (e: DragEvent) => {
       if (!external(e) || owner()) return
       depth++
-      const items = [...e.dataTransfer!.items].filter((i) => i.kind === 'file')
-      setJson(items.some((i) => i.type === 'application/json'))
-      setOther(items.length > 0 && !items.some((i) => i.type === 'application/json' || i.type.startsWith('image/')))
-      setGallery(onGalleryPage())
+      setKind(dropKind([...e.dataTransfer!.items].filter((i) => i.kind === 'file')))
       setShow(true)
     }
     const onLeave = (e: DragEvent) => {
@@ -127,17 +121,34 @@ function DropOverlay() {
       for (const [t, f] of on) window.removeEventListener(t, f as EventListener)
     }
   }, [])
+  const { icon, title, note } = DROP_TEXT[kind]
   return (
     <div className="imp-drop" data-show={show ? '' : undefined} aria-hidden data-testid="drop-overlay">
       <div className="imp-drop-card">
-        <Icon icon={json || other ? FileImportIcon : ImageUpload01Icon} size={26} className="text-ink-2" />
-        <span className="text-[13px] font-semibold text-ink-1">{json ? tr('editor.naiImport.dropToImportAiResponse') : other ? tr('editor.naiImport.dropToImportFiles') : gallery ? tr('editor.naiImport.dropToImportIntoGallery') : tr('editor.naiImport.dropToImportImage')}</span>
-        <span className="text-[12px] text-ink-2">
-          {json ? tr('editor.naiImport.previewChangesThenSelectWhichToApply') : other ? tr('editor.naiImport.vibeTransferFilesAndPreciseReferenceZips') : gallery ? tr('editor.naiImport.dropMultipleNaiImagesAtOnce') : tr('editor.naiImport.chooseHowToUseThisImageAfter')}
-        </span>
+        <Icon icon={icon} size={26} className="text-ink-2" />
+        <span className="text-[13px] font-semibold text-ink-1">{tr(title)}</span>
+        <span className="text-[12px] text-ink-2">{tr(note)}</span>
       </div>
     </div>
   )
+}
+
+type DropKind = 'newDoc' | 'ai' | 'files' | 'gallery' | 'image'
+
+const DROP_TEXT = {
+  newDoc: { icon: FileAddIcon, title: 'editor.naiImport.dropToCreateDocument', note: 'editor.naiImport.opensInTheCurrentTab' },
+  ai: { icon: FileImportIcon, title: 'editor.naiImport.dropToImportAiResponse', note: 'editor.naiImport.previewChangesThenSelectWhichToApply' },
+  files: { icon: FileImportIcon, title: 'editor.naiImport.dropToImportFiles', note: 'editor.naiImport.vibeTransferFilesAndPreciseReferenceZips' },
+  gallery: { icon: ImageUpload01Icon, title: 'editor.naiImport.dropToImportIntoGallery', note: 'editor.naiImport.dropMultipleNaiImagesAtOnce' },
+  image: { icon: ImageUpload01Icon, title: 'editor.naiImport.dropToImportImage', note: 'editor.naiImport.chooseHowToUseThisImageAfter' },
+} as const
+
+function dropKind(items: DataTransferItem[]): DropKind {
+  // A document JSON while a start page is the active tab opens as a new document there.
+  if (items.some((i) => i.type === 'application/json')) return onStartTab() ? 'newDoc' : 'ai'
+  // Vibe files and ZIPs may have no MIME type during browser drag events.
+  if (items.length > 0 && !items.some((i) => i.type.startsWith('image/'))) return 'files'
+  return onGalleryPage() ? 'gallery' : 'image'
 }
 
 function openDialog(): OpenDialog {
@@ -149,6 +160,10 @@ function openDialog(): OpenDialog {
 }
 
 const onGalleryPage = () => readPage(PAGES) === 'gallery'
+const onStartTab = () => {
+  const { starts, activeId } = useTabs.getState()
+  return starts.includes(activeId)
+}
 
 /** Listen during window bubbling so React paste handlers can consume template images or prompt text first. */
 function usePasteImport() {

@@ -69,10 +69,15 @@ await page.waitForFunction(() => document.querySelector('[data-testid=agent-sett
 check((await hint()) === '等待 AI 代理连接', '打开：「等待 AI 代理连接」')
 const url = await page.getByTestId('agent-url').innerText()
 check(url === MCP.href, `地址 = ${url}`)
-await page.getByTestId('agent-copy-cmd').click()
-check((await page.evaluate(() => navigator.clipboard.readText())) === `claude mcp add --transport http tincture ${MCP.href}`, '复制命令')
-await page.getByTestId('agent-copy-json').click()
-check(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).mcpServers.tincture.url === MCP.href, '复制配置')
+const copied = async (client) => {
+  await page.getByTestId('agent-copy').click()
+  await page.getByTestId(`agent-copy-${client}`).click()
+  await page.getByRole('menu').waitFor({ state: 'detached' })
+  return (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n')
+}
+check((await copied('claude')) === `claude mcp add --transport http -s user tincture ${MCP.href}`, '复制 Claude Code 命令')
+check((await copied('codex')) === `[mcp_servers.tincture]\nurl = "${MCP.href}"\ntool_timeout_sec = 900`, '复制 Codex 配置')
+check(JSON.parse(await copied('generic')).mcpServers.tincture.url === MCP.href, '复制通用配置')
 
 const c = await connect()
 const toolDefs = (await c.listTools()).tools
