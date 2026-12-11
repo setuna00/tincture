@@ -15,6 +15,7 @@ import { useAssistantMode } from '@/store/assistant-mode'
 import { usePrefs, type ChipLang } from '@/store/prefs'
 import { RELEASE } from '@/store/seed'
 import { useTabs } from '@/store/tabs'
+import { MOD } from '@/lib/keys'
 import logo from '../../assets/logo/tincture-32.svg'
 
 export type Page = 'editor' | 'gallery' | 'discover' | 'gacha' | 'artists' | 'library' | 'playground' | 'settings'
@@ -76,7 +77,7 @@ export function AppRail({ page, onPage }: { page: Page; onPage: (p: Page) => voi
   return (
     <nav className="rail-scheme row-span-2 flex min-h-0 flex-col items-center gap-0.5 border-r border-line pb-1.5" data-testid="app-rail">
       <div className="app-drag grid h-9 shrink-0 place-items-center self-stretch">
-        <img src={logo} alt="Tincture" className="size-5" draggable={false} />
+        <img src={logo} alt="Tincture" className="rail-logo size-5" draggable={false} />
       </div>
       <ToggleGroup type="single" orientation="vertical" spacing={0.5} value={page} onValueChange={(v) => v && onPage(v as Page)} className="flex-col">
         {TOP_PAGES.map((p) => (
@@ -94,7 +95,7 @@ export function AppRail({ page, onPage }: { page: Page; onPage: (p: Page) => voi
         <RailTip
           label={isStart ? t('rail.openDocumentFirst') :
             <>
-              {t('rail.askAi')}<Kbd>Ctrl L</Kbd>
+              {t('rail.askAi')}<Kbd>{MOD} L</Kbd>
             </>
           }
         >

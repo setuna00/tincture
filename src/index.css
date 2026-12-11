@@ -124,6 +124,16 @@
 :root {
   --wco-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
   --wco-h: env(titlebar-area-height, 0px);
+  /* macOS traffic lights sit in the 36px tab row at the top left; markPlatform sets --wco-l from the main process, 0 elsewhere. */
+  --wco-l: 0px;
+  /* The part of --wco-l past the rail: rows that start at the rail's right edge pad at least this much. */
+  --wco-lx: max(0px, calc(var(--wco-l) - var(--rail-w)));
+  /* 36px while traffic lights are present, else 0: things in the 30px past the rail start below them. */
+  --wco-lh: clamp(0px, calc(var(--wco-l) * 1000), 36px);
+}
+/* The rail logo would sit under the traffic lights; the row stays as a drag area. */
+:root[data-platform="mac"] .rail-logo {
+  visibility: hidden;
 }
 .app-drag {
   -webkit-app-region: drag;

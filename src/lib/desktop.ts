@@ -1,8 +1,13 @@
+import { themeMode } from './theme'
+
 export type Platform = 'win' | 'mac' | 'linux'
 
 export interface DesktopApp {
   platform: Platform
-  setTheme(theme: { shell: string; symbol: string }): void
+  /** macOS: px from the window's left edge to the right of the traffic lights plus a margin; 0 or absent elsewhere. */
+  titleBarInsetLeft?: number
+  /** mode: the theme setting; the macOS window uses it for the traffic lights, menus and system dialogs. */
+  setTheme(theme: { shell: string; symbol: string; mode?: 'system' | 'light' | 'dark' }): void
   setLanguage(lang: 'zh' | 'en'): void
   /** Tokens must remain in OS-encrypted storage; reject writes when OS encryption is unavailable. */
   token: { get(): Promise<string>; set(token: string): Promise<void> }
@@ -33,10 +38,18 @@ export function platformOf(name: string): Platform {
   return 'linux'
 }
 
-/** Marks <html data-platform="win|mac|linux"> for platform-specific styles; it changes nothing by itself. */
-export function markPlatform(root: HTMLElement = document.documentElement) {
+export function currentPlatform(): Platform {
+  if (desktop) return desktop.platform
+  if (typeof navigator === 'undefined') return 'linux'
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
-  root.dataset.platform = desktop?.platform ?? platformOf(nav.userAgentData?.platform || nav.platform || '')
+  return platformOf(nav.userAgentData?.platform || nav.platform || '')
+}
+
+/** Marks <html data-platform="win|mac|linux"> for platform-specific styles, and sets --wco-l to the room the macOS traffic lights take (0 in browsers and elsewhere). */
+export function markPlatform(root: HTMLElement = document.documentElement) {
+  root.dataset.platform = currentPlatform()
+  const inset = desktop?.titleBarInsetLeft ?? 0
+  if (inset > 0) root.style.setProperty('--wco-l', `${inset}px`)
 }
 
 /** Electron requires hex colors; CSS tokens may use oklch. */
@@ -56,12 +69,13 @@ export function syncWindowTheme() {
   const send = () => {
     const css = getComputedStyle(document.documentElement)
     const dim = document.documentElement.hasAttribute('data-dim')
-    const theme = { shell: toHex(css.getPropertyValue('--shell'), ctx), symbol: dim ? '#e6e6e6' : toHex(css.getPropertyValue('--ink-1'), ctx) }
-    const key = `${theme.shell}${theme.symbol}`
+    const mode = themeMode(document.documentElement.dataset.themeMode ?? '', null)
+    const theme = { shell: toHex(css.getPropertyValue('--shell'), ctx), symbol: dim ? '#e6e6e6' : toHex(css.getPropertyValue('--ink-1'), ctx), mode }
+    const key = `${theme.shell}${theme.symbol}${mode}`
     if (key === last) return
     last = key
     desktop!.setTheme(theme)
   }
-  new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-dim'] })
+  new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-dim', 'data-theme-mode'] })
   send()
 }

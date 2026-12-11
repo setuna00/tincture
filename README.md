@@ -29,15 +29,16 @@ Tincture 以区块为单位组织 Prompt。每个区块包含一组相关的 tag
 
 ## 下载与使用
 
-系统要求：Windows 10 或 Windows 11（64 位）。
+安装包在 [Releases](https://github.com/setuna00/tincture/releases) 页面：
 
-请在 [Releases](https://github.com/setuna00/tincture/releases) 页面下载 `Tincture-x.y.z.zip`，解压后运行 `Tincture.exe`，无需安装。由于应用暂未进行代码签名，首次运行时 Windows SmartScreen 可能出现安全提示，选择「更多信息」后点击「仍要运行」即可。
+- **Windows**（Windows 10 或 Windows 11，64 位）：下载 `Tincture-x.y.z.zip`，解压后运行 `Tincture.exe`，无需安装。由于应用暂未进行代码签名，首次运行时 Windows SmartScreen 可能出现安全提示，选择「更多信息」后点击「仍要运行」即可。
+- **macOS**（macOS 13 或更新；**尚未在实体 Mac 上测试**，只通过了自动化测试）：Apple 芯片下载 `Tincture-x.y.z-mac-arm64.dmg`，Intel 芯片下载 `Tincture-x.y.z-mac-x64.dmg`，打开后将 Tincture 拖入「应用程序」。应用未经 Apple 公证，首次打开会被系统拦截：macOS 15 及以上在「系统设置 → 隐私与安全性」中点击「仍要打开」，macOS 13 与 14 按住 Control 点按应用后选择「打开」。
 
 在应用内生成图像需要 NovelAI 订阅及 Persistent API Token。令牌可在 NovelAI 的账户设置中生成，填入本应用的「设置 → NAI 账号」后即可使用。
 
 ### 连接 AI 代理
 
-在「设置 → AI」中允许 AI 代理连接后，点击「复制配置」并选择客户端，即可复制对应的命令或配置。菜单中有 Claude Code、Codex、Gemini CLI、VS Code、Cline、Cherry Studio，以及供 Cursor 等客户端使用的通用 JSON。复制的内容中包含连接密钥，客户端以 `Authorization` 请求头携带它，没有密钥的请求会被拒绝。密钥保存在 `%APPDATA%\Tincture` 中，重启应用后保持不变；需要作废旧密钥时，可在同一位置选择「更换密钥」，之后各客户端需要重新添加。
+在「设置 → AI」中允许 AI 代理连接后，点击「复制配置」并选择客户端，即可复制对应的命令或配置。菜单中有 Claude Code、Codex、Gemini CLI、VS Code、Cline、Cherry Studio，以及供 Cursor 等客户端使用的通用 JSON。复制的内容中包含连接密钥，客户端以 `Authorization` 请求头携带它，没有密钥的请求会被拒绝。密钥保存在 `%APPDATA%\Tincture`（macOS 为 `~/Library/Application Support/Tincture`）中，重启应用后保持不变；需要作废旧密钥时，可在同一位置选择「更换密钥」，之后各客户端需要重新添加。
 
 从 0.5.0 或更早的版本升级后，原先添加的 AI 代理将无法连接，请重新复制配置，并在客户端中重新添加（Claude Code 中可先执行 `claude mcp remove tincture`）。
 

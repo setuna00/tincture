@@ -120,7 +120,7 @@ export function Playground() {
     <div className="relative grid h-full min-h-0 grid-cols-[300px_1fr] max-md:grid-cols-1" data-testid="playground">
       <div className="wco-backdrop bg-work" />
       <aside className="flex min-h-0 flex-col border-r border-line bg-shell max-md:border-r-0 max-md:border-b">
-        <header className="app-drag flex h-9 shrink-0 items-center border-b border-line px-3">
+        <header className="app-drag flex h-9 shrink-0 items-center border-b border-line pr-3 pl-[max(0.75rem,var(--wco-lx))]">
           <span className="pane-title">设计台</span>
         </header>
         <ScrollArea className="min-h-0 flex-1">

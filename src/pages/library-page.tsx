@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils'
 import { chipZh } from '@/lib/tagdb'
 import { favCharacter, favTemplate, useLibrary, type CharacterTemplate, type SectionTemplate } from '@/store/library'
 import { usePrefs } from '@/store/prefs'
+import { DELETE_KEYS } from '@/lib/keys'
 
 const sectionItem = (t: SectionTemplate): Item => ({
   id: t.id,
@@ -97,7 +98,7 @@ export function LibraryPage() {
   }, [visibleKey])
 
   useHotkeys('mod+a', (e) => !overlayOpen() && (e.preventDefault(), set({ selected: items.map((i) => i.id) })), { enableOnFormTags: false }, [items])
-  useHotkeys('delete', () => !overlayOpen() && selected.length && void deleteTemplates(kind, selected), [kind, selected])
+  useHotkeys(DELETE_KEYS, () => !overlayOpen() && selected.length && void deleteTemplates(kind, selected), [kind, selected])
   useHotkeys('escape', () => !overlayOpen() && selected.length && set({ selected: [], anchor: null }), [selected])
   useHotkeys(
     'f2',

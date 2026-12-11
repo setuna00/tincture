@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import type { TransparencyBg } from '@/store/nai'
+import { zoomWheel } from '@/lib/keys'
 
 const ZOOM_STEP = 1.2
 export const ZOOM_MAX = 16
@@ -28,7 +29,7 @@ export function useZoomPan({
   useEffect(() => {
     const el = box.current!
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !wheel) return
+      if (!zoomWheel(e) && !wheel) return
       e.preventDefault()
       const r = fit.current!.getBoundingClientRect()
       const px = e.clientX - r.left - r.width / 2

@@ -70,3 +70,45 @@ export class DragFiles {
     return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && existsSync(p)
   }
 }
+
+type DragItem = Parameters<Electron.WebContents['startDrag']>[0]
+type InputListener = (event: unknown, input: Pick<Electron.InputEvent, 'type' | 'modifiers'>) => void
+export interface DragContents {
+  startDrag(item: DragItem): void
+  send(channel: string): void
+  isDestroyed(): boolean
+  on(event: 'input-event', listener: InputListener): unknown
+  off(event: 'input-event', listener: InputListener): unknown
+}
+
+/** Windows and Linux run the drag in a nested loop, so startDrag returns after the drop; macOS only begins the session (drag_util_mac.mm). */
+export const dragReturnsBeforeDrop = (platform: NodeJS.Platform) => platform === 'darwin'
+
+/** A native drag session swallows mouse events, so the next one the page gets without the left button held means the drop happened. */
+export function dragOver(input: Pick<Electron.InputEvent, 'type' | 'modifiers'>): boolean {
+  if (input.type === 'mouseUp' || input.type === 'mouseDown') return true
+  return ['mouseMove', 'mouseEnter', 'mouseLeave'].includes(input.type) && !input.modifiers?.includes('leftbuttondown')
+}
+
+/** Sends pe:drag-end once the drop happened, whether or not startDrag waited for it; the page blocks drops on itself until then. */
+export function runDrag(wc: DragContents, item: DragItem, platform: NodeJS.Platform) {
+  let early = false
+  try {
+    wc.startDrag(item)
+    early = dragReturnsBeforeDrop(platform)
+  } finally {
+    if (early) {
+      const onInput: InputListener = (_e, input) => {
+        if (!dragOver(input)) return
+        wc.off('input-event', onInput)
+        if (!wc.isDestroyed()) wc.send('pe:drag-end')
+      }
+      wc.on('input-event', onInput)
+    } else if (!wc.isDestroyed()) wc.send('pe:drag-end')
+  }
+}
+
+/** macOS refuses to drag with an empty image (the page could not draw one); use the app icon instead. Other platforms keep theirs. */
+export function dragIcon<T extends { isEmpty(): boolean }>(icon: T, platform: NodeJS.Platform, fallback: () => T): T {
+  return platform === 'darwin' && icon.isEmpty() ? fallback() : icon
+}

@@ -93,7 +93,7 @@
   },
   "header": {
     "thumbnailSize": "Thumbnail size",
-    "thumbnailSizeCtrlWheel": "Thumbnail size (Ctrl+Wheel)",
+    "thumbnailSizeCtrlWheel": "Thumbnail size ({{mod}}+Wheel)",
     "emptyTrash": "Empty trash",
     "view": "View",
     "stackImages": "Stack images",
@@ -203,12 +203,12 @@
     "delPermanentlyDelete": "Del Permanently delete",
     "delMoveToTrash": "Del Move to trash",
     "fFavorite": " · F Favorite",
-    "previousNextClickViewImageCtrlWheel": "← → Previous / Next · Click View image · Ctrl+Wheel Zoom · Drag when zoomed Pan · Double-click Fit{{v0}} · Esc Back",
-    "ctrlWheelZoomShiftDragPanDouble": "Ctrl+Wheel Zoom · Shift+Drag Pan · Double-click View image · Esc Back",
-    "clickSelectCtrlShiftClickMultiSelect": "Click Select · Ctrl / Shift+Click Multi-select · Double-click View image · {{v0}} · Esc Back",
-    "clickSelectCtrlShiftClickMultiSelect2": "Click Select · Ctrl / Shift+Click Multi-select · Drag blank area Box select · Space / ↵ View image · Double-click stack View all · {{v0}} · Ctrl+Wheel Zoom",
-    "clickSelectCtrlShiftClickMultiSelect3": "Click Select · Ctrl / Shift+Click Multi-select · Double-click View image · F2 Rename · F Favorite · {{v0}} · Esc Back",
-    "clickSelectCtrlShiftClickMultiSelect4": "Click Select · Ctrl / Shift+Click Multi-select · Drag blank area Box select · Space / ↵ View image · Double-click stack View all · Wheel over stack Browse · Shift+Space View side by side · F2 Rename · F Favorite · {{v0}} · Ctrl+Wheel Zoom"
+    "previousNextClickViewImageCtrlWheel": "← → Previous / Next · Click View image · {{mod}}+Wheel Zoom · Drag when zoomed Pan · Double-click Fit{{v0}} · Esc Back",
+    "ctrlWheelZoomShiftDragPanDouble": "{{mod}}+Wheel Zoom · Shift+Drag Pan · Double-click View image · Esc Back",
+    "clickSelectCtrlShiftClickMultiSelect": "Click Select · {{mod}} / Shift+Click Multi-select · Double-click View image · {{v0}} · Esc Back",
+    "clickSelectCtrlShiftClickMultiSelect2": "Click Select · {{mod}} / Shift+Click Multi-select · Drag blank area Box select · Space / ↵ View image · Double-click stack View all · {{v0}} · {{mod}}+Wheel Zoom",
+    "clickSelectCtrlShiftClickMultiSelect3": "Click Select · {{mod}} / Shift+Click Multi-select · Double-click View image · F2 Rename · F Favorite · {{v0}} · Esc Back",
+    "clickSelectCtrlShiftClickMultiSelect4": "Click Select · {{mod}} / Shift+Click Multi-select · Drag blank area Box select · Space / ↵ View image · Double-click stack View all · Wheel over stack Browse · Shift+Space View side by side · F2 Rename · F Favorite · {{v0}} · {{mod}}+Wheel Zoom"
   },
   "actions": {
     "moveThisImageToTrash": "Move this image to trash?",

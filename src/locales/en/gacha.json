@@ -156,7 +156,7 @@
     "copied": "Copied",
     "copyFailedNoClipboardPermission": "Copy failed: no clipboard permission",
     "copiedNAIImage": "Copied NAI image",
-    "pressCtrlVInNAIAndSelectImportMetadata": "Press Ctrl+V in NAI and select Import Metadata; select Settings to import positions and generation parameters",
+    "pressCtrlVInNAIAndSelectImportMetadata": "Press {{mod}}+V in NAI and select Import Metadata; select Settings to import positions and generation parameters",
     "openedInNewTabBlocks": "Opened in new tab · Blocks: {{v0}}{{v1}}",
     "characters": " · Characters: {{v0}}",
     "characterLimitReachedAdded": "Character limit reached ({{v0}}); added {{v1}}",
@@ -246,8 +246,8 @@
   },
   "gachaPage": {
     "loading": "Loading…",
-    "spaceDrawASetClickSelectTagPoolCtrl": "Space Draw a set · Click Select tag / pool · Ctrl / Shift+Click Multi-select · Right-click tag Open menu",
-    "rRerollSelectedLLockUnlockDelRemoveFrom": "R Reroll selected · L Lock / Unlock · Del Remove from this draw · Ctrl / Shift+Click Add to selection · Esc Back to pool",
-    "rRerollSelectedPoolsLLockUnlockCtrlClick": "R Reroll selected pools · L Lock / Unlock · Ctrl+Click Add pool to selection · Esc Clear selection"
+    "spaceDrawASetClickSelectTagPoolCtrl": "Space Draw a set · Click Select tag / pool · {{mod}} / Shift+Click Multi-select · Right-click tag Open menu",
+    "rRerollSelectedLLockUnlockDelRemoveFrom": "R Reroll selected · L Lock / Unlock · Del Remove from this draw · {{mod}} / Shift+Click Add to selection · Esc Back to pool",
+    "rRerollSelectedPoolsLLockUnlockCtrlClick": "R Reroll selected pools · L Lock / Unlock · {{mod}}+Click Add pool to selection · Esc Clear selection"
   }
 }

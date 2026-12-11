@@ -74,7 +74,7 @@ export function SettingsPage() {
     <div className="relative flex h-full min-h-0" data-testid="settings-page">
       <div className="wco-backdrop bg-work" />
       <aside className="flex w-[220px] shrink-0 flex-col border-r border-line bg-shell max-md:w-14" data-testid="settings-nav">
-        <PaneHeader title={<span className="max-md:hidden">{tr('settings.title')}</span>} />
+        <PaneHeader title={<span className="max-md:hidden">{tr('settings.title')}</span>} cornerLeft />
         <nav className="flex flex-col gap-0.5 p-2">
           {PAGES.map((g) => (
             <Tip key={g.id} label={narrow ? g.title : undefined} side="right" sideOffset={6}>

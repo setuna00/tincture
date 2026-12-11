@@ -7,13 +7,13 @@
   "dragCharacterTemplate": "Drag to characters: drop on the upper / lower half of a card to add before / after it · Esc Cancel",
   "dragRandomCharacter": "Drag to the editor to append a new character box · Esc Cancel",
   "dragArtist": "Drop inside a block to add at the insertion line · Drop between blocks to create an Artists block · Esc Cancel",
-  "tagHint": "Wheel ±0.05 · Shift+Wheel ±0.25 · Double-click Edit · Double-click weight Reset to 1 · Del Delete · Ctrl / Shift+Click Multi-select · Esc Back to block",
-  "multiHint": "Ctrl+Click Toggle selection · Shift+Click Range select · Wheel ±0.05 each · Drag Move group · Del Delete · Esc Clear selection",
+  "tagHint": "Wheel ±0.05 · Shift+Wheel ±0.25 · Double-click Edit · Double-click weight Reset to 1 · Del Delete · {{mod}} / Shift+Click Multi-select · Esc Back to block",
+  "multiHint": "{{mod}}+Click Toggle selection · Shift+Click Range select · Wheel ±0.05 each · Drag Move group · Del Delete · Esc Clear selection",
   "sectionHint": "Click a tag to select · Drag ⠿ Reorder · Double-click name Rename · Esc Deselect",
-  "randomHint": "R Reroll · Ctrl+↵ Generate · L Lock / unlock block · Click a tag to select · Drag ⠿ Reorder · Esc Deselect",
-  "randomTagHint": "R Reroll selection · Ctrl+↵ Generate · L Lock / unlock · Wheel ±0.05 · Del Delete · Ctrl / Shift+Click Multi-select · Esc Back to block",
+  "randomHint": "R Reroll · {{mod}}+↵ Generate · L Lock / unlock block · Click a tag to select · Drag ⠿ Reorder · Esc Deselect",
+  "randomTagHint": "R Reroll selection · {{mod}}+↵ Generate · L Lock / unlock · Wheel ±0.05 · Del Delete · {{mod}} / Shift+Click Multi-select · Esc Back to block",
   "characterHint": "Click ♀ / ♂ Change gender · Drag ⠿ Reorder · Click a block / tag to select · Esc Deselect",
-  "editorHint": "Click a block or tag to select · Ctrl+K Search templates · Ctrl+D fork · Ctrl+Z Undo",
+  "editorHint": "Click a block or tag to select · {{mod}}+K Search templates · {{mod}}+D fork · {{mod}}+Z Undo",
   "startHint": "↑↓ Select · ↵ Open · ↵ with an empty search Create a blank document",
   "libraryStartHint": "Click View details · ↑↓ Select · ↵ Expand · Esc Collapse",
   "libraryCharacterHint": "Click View details · Drag to characters Add · ↑↓ Select · ↵ Expand / Add · Esc Collapse",
@@ -30,5 +30,5 @@
   "forkedFrom": "{{v0}}\nForked from “{{v1}}”",
   "closedTab": "Closed tab",
   "tabForked": "Forked the current tab",
-  "textHint": "Comma-separated; trailing comma optional · Click outside / Ctrl+↵ / Esc Finish and split into tags"
+  "textHint": "Comma-separated; trailing comma optional · Click outside / {{mod}}+↵ / Esc Finish and split into tags"
 }

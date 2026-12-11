@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { toast } from 'sonner'
 import './index.css'
 import { desktop, markPlatform, syncWindowTheme } from './lib/desktop'
-import { isDarkTheme } from './lib/theme'
+import { isDarkTheme, themeMode } from './lib/theme'
 import { applyTokenOverrides, loadTokenOverrides } from './lib/token-overrides'
 import { BootError, loadStorage, safeStorage, settleWrites, startStorage } from './store/storage'
 
@@ -141,6 +141,7 @@ function applyStoredTheme() {
   const root = document.documentElement
   const forced = root.getAttribute('data-theme')
   root.classList.toggle('dark', isDarkTheme(theme, forced))
+  root.dataset.themeMode = themeMode(theme, forced)
 }
 
 /** Boot notices must respect language preferences without importing unhydrated stores. */

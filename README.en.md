@@ -30,15 +30,16 @@ Once a NovelAI API token is configured, images can be generated within the appli
 
 ## Download and usage
 
-Requirements: Windows 10 or Windows 11 (64-bit).
+The packages are on the [Releases](https://github.com/setuna00/tincture/releases) page:
 
-Download `Tincture-x.y.z.zip` from the [Releases](https://github.com/setuna00/tincture/releases) page, extract it and run `Tincture.exe`; no installation is required. Because the application is not yet code-signed, Windows SmartScreen may display a warning on first launch. Selecting "More info" and then "Run anyway" starts the application.
+- **Windows** (Windows 10 or Windows 11, 64-bit): download `Tincture-x.y.z.zip`, extract it and run `Tincture.exe`; no installation is required. Because the application is not yet code-signed, Windows SmartScreen may display a warning on first launch. Selecting "More info" and then "Run anyway" starts the application.
+- **macOS** (macOS 13 or later; **not yet tested on a physical Mac**, only by automated tests): download `Tincture-x.y.z-mac-arm64.dmg` for Apple silicon or `Tincture-x.y.z-mac-x64.dmg` for Intel, open it and drag Tincture into Applications. The application is not notarized by Apple, so macOS blocks the first launch: on macOS 15 and later, select "Open Anyway" under System Settings → Privacy & Security; on macOS 13 and 14, Control-click the application and choose "Open".
 
 Generating images within the application requires a NovelAI subscription and a Persistent API Token. The token can be created in NovelAI's account settings and entered in Tincture under Settings → NAI account.
 
 ### Connecting AI agents
 
-After AI agent connections are allowed under Settings → AI, "Copy configuration" copies the command or configuration for the chosen client: Claude Code, Codex, Gemini CLI, VS Code, Cline, Cherry Studio, or generic JSON for Cursor and others. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
+After AI agent connections are allowed under Settings → AI, "Copy configuration" copies the command or configuration for the chosen client: Claude Code, Codex, Gemini CLI, VS Code, Cline, Cherry Studio, or generic JSON for Cursor and others. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` (`~/Library/Application Support/Tincture` on macOS) and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
 
 After upgrading from version 0.5.0 or earlier, agents added before no longer connect. Copy the configuration again and add the server in the client once more (in Claude Code, run `claude mcp remove tincture` first).
 

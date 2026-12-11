@@ -40,6 +40,7 @@ import { ActionsMenu } from './chat-actions'
 import { ChatList } from './chat-messages'
 import { grow, isSendKey } from './compose'
 import { ProviderIcon } from './provider-icon'
+import { MOD } from '@/lib/keys'
 
 function useActiveDocId(): string | null {
   return useTabs((s) => s.starts.includes(s.activeId) ? null : docIdOf(getDocStore(s.activeId).getState().doc, s.activeId))
@@ -290,7 +291,7 @@ function MoreMenu({ disabled }: { disabled: boolean }) {
           <DropdownMenuItem onSelect={() => void pasteAiReply()} data-testid="ai-menu-paste">
             <Icon icon={ClipboardPasteIcon} size={14} />
             {tr('ai.paste')}
-            <span className="ml-auto pl-4 text-[11px] text-ink-3">Ctrl+V</span>
+            <span className="ml-auto pl-4 text-[11px] text-ink-3">{MOD}+V</span>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => file.current?.click()} data-testid="ai-menu-upload">
             <Icon icon={FileImportIcon} size={14} />

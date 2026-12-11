@@ -1,12 +1,13 @@
 # macOS packages: one arm64 and one x64 dmg (+ zip), built on an Apple Silicon runner.
-# Manual only for now (workflow_dispatch): build and smoke-test both; the files stay Actions artifacts.
-# The app has no Mac-specific window, menu or shortcut work yet, so no dmg goes to a Release.
-# To attach dmgs to Releases later, add back `release: types: [published]`; the publish job is ready for it.
+# release: published → build, smoke-test both, upload the dmgs and zips to that Release (from 0.6.3; 0.6.2 had none).
+# workflow_dispatch → the same build and smoke tests; the files stay Actions artifacts and never reach a Release.
 # Signing is ad-hoc. Setting the secrets MAC_CERT_P12 (base64 .p12) + MAC_CERT_PASSWORD switches to a Developer ID;
 # MAC_NOTARY_KEY (base64 .p8) + MAC_NOTARY_KEY_ID + MAC_NOTARY_ISSUER also notarize and staple the dmgs.
 name: Release (macOS)
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
 
 # Read-only by default: build and smoke-x64 run third-party install scripts; only publish may write the Release.
@@ -77,6 +78,8 @@ jobs:
           rm "$RUNNER_TEMP/notary.p8"
 
       - name: Smoke test (arm64)
+        # A hang (e.g. a Keychain prompt nobody answers) fails here instead of using up the job.
+        timeout-minutes: 15
         run: node scripts/mac-smoke.mjs release/Tincture-*-mac-arm64.dmg arm64
 
       - uses: actions/upload-artifact@v6
@@ -105,6 +108,8 @@ jobs:
           name: tincture-mac
           path: release
       - name: Smoke test (x64)
+        # A hang (e.g. a Keychain prompt nobody answers) fails here instead of using up the job.
+        timeout-minutes: 15
         run: node scripts/mac-smoke.mjs release/Tincture-*-mac-x64.dmg x64
 
   publish:

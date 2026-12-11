@@ -16,9 +16,16 @@ const contents = Object.assign(new EventEmitter(), {
   id: 1, send: vi.fn(), setBackgroundThrottling: vi.fn(), setWindowOpenHandler: vi.fn(),
 })
 const page = { senderFrame: { url }, sender: contents }
+let options: Record<string, unknown> = {}
 class WindowStub extends EventEmitter {
   static fromWebContents = () => win
   webContents = contents
+  constructor(o: Record<string, unknown>) {
+    super()
+    options = o
+  }
+  setBackgroundColor = vi.fn()
+  setTitleBarOverlay = vi.fn()
   close = vi.fn()
   hide = vi.fn()
   show = vi.fn()
@@ -30,9 +37,12 @@ class WindowStub extends EventEmitter {
   async loadURL() { win = this }
 }
 let win: WindowStub
+const Menu = { setApplicationMenu: vi.fn() }
+const nativeTheme = { themeSource: 'system' }
 vi.mock('electron', () => ({
   app, BrowserWindow: WindowStub, ipcMain: ipc,
-  Menu: { setApplicationMenu: vi.fn() },
+  Menu,
+  nativeTheme,
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1200, height: 900 } }) },
   session: { defaultSession: {
     webRequest: { onBeforeSendHeaders: vi.fn() }, setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(),
@@ -46,6 +56,7 @@ vi.mock('electron', () => ({
 }))
 
 let dir: string
+let menuAtStart: unknown[] | undefined
 beforeAll(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'pe-main-test-'))
   vi.stubEnv('PE_APP_DIR', dir)
@@ -54,6 +65,8 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   await import('./main.ts')
   await vi.waitFor(() => expect(win).toBeDefined())
+  // Vitest clears mock calls before each test.
+  menuAtStart = Menu.setApplicationMenu.mock.lastCall
 })
 afterAll(() => {
   vi.unstubAllGlobals()
@@ -89,4 +102,16 @@ it.each(['token', 'ai-keys'])('protects %s IPC reads and writes from foreign or 
     expect(() => set(sender, 'replacement')).toThrow('不认这个请求')
     expect(await get(page)).toBe('saved-value')
   }
+})
+
+it('Windows：窗口按钮照旧是 overlay，没有应用菜单，不听 activate，主题只改 overlay', () => {
+  expect(options.titleBarOverlay).toEqual({ color: '#00000000', symbolColor: '#e9ebf1', height: 36 })
+  expect(options).not.toHaveProperty('trafficLightPosition')
+  expect((options.webPreferences as { additionalArguments: string[] }).additionalArguments).toEqual(['--pe-dark'])
+  expect(menuAtStart).toEqual([null])
+  expect(app.listenerCount('activate')).toBe(0)
+  expect(app.listenerCount('before-quit')).toBe(0)
+  ipc.emit('pe:theme', page, { shell: '#eff0f4', symbol: '#1a1c26', mode: 'light' })
+  expect(win.setTitleBarOverlay).toHaveBeenCalledWith({ color: '#00000000', symbolColor: '#1a1c26', height: 36 })
+  expect(nativeTheme.themeSource).toBe('system')
 })

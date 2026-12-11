@@ -71,7 +71,7 @@ export function TabBar() {
 
   return (
     <div
-      className="app-drag col-span-2 col-start-1 row-start-1 flex h-9 min-w-0 items-end bg-shell pr-[max(0.375rem,var(--wco-w))] pl-1.5 shadow-[inset_0_-1px_0_var(--line)]"
+      className="app-drag col-span-2 col-start-1 row-start-1 flex h-9 min-w-0 items-end bg-shell pr-[max(0.375rem,var(--wco-w))] pl-[max(0.375rem,var(--wco-lx))] shadow-[inset_0_-1px_0_var(--line)]"
       data-testid="tab-row"
       data-compressed={width < COMPRESSED_WIDTH ? '' : undefined}
       onPointerLeave={() => setHeldWidth(null)}

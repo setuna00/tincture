@@ -25,6 +25,7 @@ import { openImage, purgeImages, removeFromDir, restoreImages, toggleFav, trashI
 import type { GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
 import { DirChoices } from './dirs'
+import { MOD } from '@/lib/keys'
 import { DIR_LABEL, enterStack, openSide, selectedStack, SORT_LABEL, useGalleryNamer } from './data'
 
 const T = 'text-[13px]'
@@ -171,7 +172,7 @@ function BlankItems({ entries }: { entries: Entry[] }) {
         disabled={!entries.length}
         onSelect={() => useGalleryUi.getState().set({ selected: entries.flatMap((e) => (e.kind === 'one' ? [e.img.id] : e.stack.items.map((x) => x.id))) })}
         data-testid="gallery-menu-all"
-      >{tr('gallery.menu.selectAll')}<ContextMenuShortcut>Ctrl+A</ContextMenuShortcut>
+      >{tr('gallery.menu.selectAll')}<ContextMenuShortcut>{MOD}+A</ContextMenuShortcut>
       </ContextMenuItem>
     </>
   )

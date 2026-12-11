@@ -42,6 +42,7 @@ import { AssistTabs } from '@/components/ai-chat/chat-panel'
 import { AssistCollapse, PaneHeader } from './panel'
 import { docUndoToast } from '@/components/undo-toast'
 import { Tip } from '@/components/tip'
+import { MOD } from '@/lib/keys'
 import { exportTemplateCard } from '@/store/template-card'
 
 export const TEMPLATE_DRAG_PREFIX = 'tpl:'
@@ -477,7 +478,7 @@ function SearchBox({ value, onChange, inputRef, children }: { value: string; onC
             <Icon icon={Cancel01Icon} size={14} />
           </button>
         ) : (
-          <Kbd className="shrink-0">Ctrl K</Kbd>
+          <Kbd className="shrink-0">{MOD} K</Kbd>
         )}
       </div>
       {children}

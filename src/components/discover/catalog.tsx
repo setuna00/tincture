@@ -34,6 +34,7 @@ import { NSFW_MAX_LEVEL, usePrefs, type DiscoverSort } from '@/store/prefs'
 import type { TagEntry } from '@/types'
 import { mergedNote, normalizeListTags, officialOf, rowTagOf, type RowTag } from './data'
 import { HoverCard, hoverClose, hoverDetached, hoverIn, hoverOut } from './hover-card'
+import { DELETE_KEYS } from '@/lib/keys'
 
 const PER_ATOM = 24
 const BREAK_KIDS = 12
@@ -196,7 +197,7 @@ export function DiscoverCatalog({ catalog, node, tree, custom, usage, onSelect }
   const allKeys = () => cards.flatMap((c) => flatten(foldItems(c.tags, catalog.parents, cmp)).map((t) => `${c.key}|${t.name}`))
   useHotkeys('mod+a', (e) => !overlayOpen() && (e.preventDefault(), useDiscover.getState().set({ selected: allKeys() })), { enableOnFormTags: false }, [cards, cmp])
   useHotkeys('escape', () => !overlayOpen() && useDiscover.getState().selected.length && useDiscover.getState().set({ selected: [], anchor: null }), [])
-  useHotkeys('delete', () => custom && !overlayOpen() && removeRows(custom.id, useDiscover.getState().selected), [custom])
+  useHotkeys(DELETE_KEYS, () => custom && !overlayOpen() && removeRows(custom.id, useDiscover.getState().selected), [custom])
 
   const crumbs = (() => {
     if (unassigned) return [UNASSIGNED]

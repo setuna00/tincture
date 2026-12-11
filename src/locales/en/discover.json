@@ -52,7 +52,7 @@
     "textViewHint": "Switch to text view (copy and paste the whole block)",
     "other": "Other",
     "used": "Used",
-    "removeHint": "Remove from list (Ctrl+Z to undo)",
+    "removeHint": "Remove from list ({{mod}}+Z to undo)",
     "removeFromList": "Remove {{v0}} from list",
     "copied": "Copied",
     "inCart": "Already in cart · Click again to remove",
@@ -201,10 +201,10 @@
     "childCount_one": " and {{v0}} child node"
   },
   "discoverPage": {
-    "selectionHint": "Ctrl+click Toggle selection · Shift+click Select range · Ctrl+A Select all · Right-click Batch actions · {{v0}}Esc Deselect",
+    "selectionHint": "{{mod}}+click Toggle selection · Shift+click Select range · {{mod}}+A Select all · Right-click Batch actions · {{v0}}Esc Deselect",
     "deleteHint": "Del Remove · ",
-    "browseHint": "Click Copy · + Add to cart · Ctrl / Shift+click Multiselect · Ctrl+A Select all{{v0}}",
-    "customHint": " · Drag to a node on the left to move · F2 Rename node · Ctrl+Z Undo",
+    "browseHint": "Click Copy · + Add to cart · {{mod}} / Shift+click Multiselect · {{mod}}+A Select all{{v0}}",
+    "customHint": " · Drag to a node on the left to move · F2 Rename node · {{mod}}+Z Undo",
     "undo": "Undo",
     "selectCategory": "Select a category on the left",
     "loading": "Loading…",

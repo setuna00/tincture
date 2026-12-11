@@ -18,6 +18,7 @@ import { imageVersion, nextVersionN, useMatchedVersion, useVersions, type DocVer
 import { HistoryThumb, MenuItems, Node, Pending } from './history'
 import { pendingOpens, segments, selectVersion, useHistoryMenu, usePendingHistory } from './history-nav'
 import { VersionTag } from './version-tag'
+import { zoomWheel } from '@/lib/keys'
 
 const GRID_MIN = 80
 const GRID_MAX = 240
@@ -69,7 +70,7 @@ function GridBody({ tabId, docId }: { tabId: string; docId: string }) {
     const el = scroll.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]')
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
+      if (!zoomWheel(e)) return
       e.preventDefault()
       const cur = usePrefs.getState().historyGridH
       const next = Math.round(Math.min(GRID_MAX, Math.max(GRID_MIN, cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1))))

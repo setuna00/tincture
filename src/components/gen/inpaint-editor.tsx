@@ -399,7 +399,7 @@ function Editor({ img, px }: { img: GenImage; px: Pixels }) {
         </svg>
       </InpaintStage>
 
-      <div className="pointer-events-none absolute top-[calc(14px+var(--wco-h,0px))] left-4 flex animate-in items-center gap-2 text-[13px] text-white duration-200 fade-in-0">
+      <div className="pointer-events-none absolute top-[calc(14px+var(--wco-h,0px))] left-[max(1rem,var(--wco-l))] flex animate-in items-center gap-2 text-[13px] text-white duration-200 fade-in-0">
         <span className="flex items-center gap-1.5 font-semibold">
           <Icon icon={INPAINT_ICON} size={16} />
 

@@ -38,3 +38,16 @@ it.each([
   })
   expect(exposeInMainWorld.mock.calls[0][1].platform).toBe(expected)
 })
+
+it.each([
+  [['--pe-title-inset-left=78'], 78],
+  [['--pe-title-inset-left=0'], 0],
+  [[], 0],
+])('passes the left title-bar inset from the main process: %j → %d', (argv, expected) => {
+  const exposeInMainWorld = vi.fn()
+  runInNewContext(readFileSync(new URL('./preload.cjs', import.meta.url), 'utf8'), {
+    require: () => ({ ipcRenderer: { send: vi.fn(), on: vi.fn() }, contextBridge: { exposeInMainWorld } }),
+    process: { argv, platform: 'darwin' },
+  })
+  expect(exposeInMainWorld.mock.calls[0][1].titleBarInsetLeft).toBe(expected)
+})

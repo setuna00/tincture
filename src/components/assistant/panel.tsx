@@ -10,10 +10,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { usePrefs } from '@/store/prefs'
 
-export function PaneHeader({ title, count, children, testId, corner }: { title: ReactNode; count?: number; children?: ReactNode; testId?: string; corner?: boolean }) {
+/** corner: the header touches the window's top right (Windows controls); cornerLeft: it starts at the rail's top right (macOS traffic lights). */
+export function PaneHeader({ title, count, children, testId, corner, cornerLeft }: { title: ReactNode; count?: number; children?: ReactNode; testId?: string; corner?: boolean; cornerLeft?: boolean }) {
   useTranslation()
   return (
-    <header className={cn('app-drag flex h-9 shrink-0 items-center gap-1.5 border-b border-line pl-3', corner ? 'pr-[max(0.375rem,var(--wco-w))]' : 'pr-1.5')} data-testid={testId}>
+    <header className={cn('app-drag flex h-9 shrink-0 items-center gap-1.5 border-b border-line', cornerLeft ? 'pl-[max(0.75rem,var(--wco-lx))]' : 'pl-3', corner ? 'pr-[max(0.375rem,var(--wco-w))]' : 'pr-1.5')} data-testid={testId}>
       <span className="pane-title">{title}</span>
       {count !== undefined && <span className="text-[11px] text-ink-2 tabular-nums">{count}</span>}
       <div className="ml-auto flex min-w-0 items-center gap-0.5">{children}</div>

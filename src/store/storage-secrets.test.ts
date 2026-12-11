@@ -16,7 +16,7 @@ const { fake, shown } = vi.hoisted(() => {
   }
   return { fake: { enabled: true, token: box(), aiKeys: box() }, shown: new Set<string>() }
 })
-vi.mock('@/lib/desktop', () => ({ get desktop() { return fake.enabled ? fake : undefined } }))
+vi.mock('@/lib/desktop', () => ({ get desktop() { return fake.enabled ? fake : undefined }, currentPlatform: () => 'win' }))
 vi.mock('sonner', () => ({
   toast: {
     error: vi.fn((_: string, o: { id: string }) => shown.add(o.id)),

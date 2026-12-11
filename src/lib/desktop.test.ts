@@ -30,4 +30,19 @@ describe('<html data-platform>', () => {
     markPlatform(el)
     expect(el.dataset.platform).toBe('linux')
   })
+
+  it('Mac 桌面程序把红绿灯占的宽度设成 --wco-l，别处不设', async () => {
+    vi.stubGlobal('window', { peApp: { platform: 'mac', titleBarInsetLeft: 78 } })
+    const { markPlatform } = await import('./desktop')
+    const props: Record<string, string> = {}
+    const el = { dataset: {}, style: { setProperty: (k: string, v: string) => (props[k] = v) } } as unknown as HTMLElement
+    markPlatform(el)
+    expect([el.dataset.platform, props['--wco-l']]).toEqual(['mac', '78px'])
+    vi.resetModules()
+    vi.stubGlobal('window', { peApp: { platform: 'win' } })
+    const again = await import('./desktop')
+    const winProps: Record<string, string> = {}
+    again.markPlatform({ dataset: {}, style: { setProperty: (k: string, v: string) => (winProps[k] = v) } } as unknown as HTMLElement)
+    expect(winProps).toEqual({})
+  })
 })

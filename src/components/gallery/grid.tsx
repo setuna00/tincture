@@ -18,6 +18,7 @@ import { pickCover } from '@/store/gallery-marks'
 import { imageBlob, type GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
 import { enterStack, overlayOpen, ROW_MAX, ROW_MIN, selectIds, useGalleryNamer } from './data'
+import { zoomWheel } from '@/lib/keys'
 
 const GAP = 8
 const PAD_X = 24
@@ -173,7 +174,7 @@ export function GalleryGrid({ label, entries, sections = null, onFold, resetKey,
   useEffect(() => {
     if (!scrollEl) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
+      if (!zoomWheel(e)) return
       e.preventDefault()
       const r = scrollEl.getBoundingClientRect()
       anchor.current = { vx: e.clientX - r.left - PAD_X, vy: e.clientY - r.top }
@@ -599,7 +600,7 @@ const StackCell = memo(function StackCell({
     const node = el.current
     if (!node || !armed) return
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || performance.now() - lastScroll < 150) return
+      if (zoomWheel(e) || performance.now() - lastScroll < 150) return
       e.preventDefault()
       acc.current += e.deltaY
       if (Math.abs(acc.current) < 40) return

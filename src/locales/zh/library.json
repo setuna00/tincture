@@ -114,10 +114,10 @@
     "doneEscCancel": "↵ 完成 · Esc 取消",
     "dragOntoAnotherFolderRootFolderMove": "拖动到其他目录 / 根目录上 = 移入 · Esc 取消",
     "dragOntoAOnTheLeftMove": "拖动到左侧{{v0}}上 = 移至 · Esc 取消",
-    "ctrlClickAddRemoveSelectionShiftClick": "Ctrl+点击 加选 / 取消 · Shift+点击 连选 · 拖动 整组移至左侧{{v0}} · Del 删除 {{v1}} 个 · Esc 取消选择",
-    "doubleClickF2EditDragOntoOn": "双击 / F2 编辑 · 拖动到左侧{{v0}}上 移至 · Ctrl / Shift+点击 多选 · Del 删除 · Esc 取消选择",
+    "ctrlClickAddRemoveSelectionShiftClick": "{{mod}}+点击 加选 / 取消 · Shift+点击 连选 · 拖动 整组移至左侧{{v0}} · Del 删除 {{v1}} 个 · Esc 取消选择",
+    "doubleClickF2EditDragOntoOn": "双击 / F2 编辑 · 拖动到左侧{{v0}}上 移至 · {{mod}} / Shift+点击 多选 · Del 删除 · Esc 取消选择",
     "f2RenameCurrent": " · F2 重命名当前",
-    "clickSelectCtrlShiftClickMultiSelect": "单击选中 · Ctrl / Shift+点击 多选 · Ctrl+A 全选 · 双击 编辑 · 拖动到左侧{{v0}}上 移至 · 双击{{v1}} 重命名{{v2}} · 右键{{v3}} 删除",
+    "clickSelectCtrlShiftClickMultiSelect": "单击选中 · {{mod}} / Shift+点击 多选 · {{mod}}+A 全选 · 双击 编辑 · 拖动到左侧{{v0}}上 移至 · 双击{{v1}} 重命名{{v2}} · 右键{{v3}} 删除",
     "items2": "等 {{v0}} 个",
     "mergeInto": "并入「{{v0}}」",
     "moveTo": "移至「{{v0}}」"

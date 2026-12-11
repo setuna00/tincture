@@ -23,7 +23,7 @@
   "noRecords": "No records · Closed tabs appear here",
   "myDocuments": "My documents",
   "noMatchingDocuments": "No documents matching “{{v0}}”",
-  "noDocuments": "No documents · Select Save in the editor or press Ctrl+S to show them here",
+  "noDocuments": "No documents · Select Save in the editor or press {{mod}}+S to show them here",
   "collapse": "Collapse",
   "expandAll": "Show all {{v0}}",
   "importImage": "Import from image",

@@ -38,7 +38,7 @@ export function GalleryNav({ all, groups, tpls, dirs }: { all: GenImage[]; group
   const live = new Set(all.filter((x) => !(x.id in trash)).map((x) => x.id))
   return (
     <aside className="flex h-full min-w-(--lib-tree-w) flex-col border-r border-line bg-shell" data-gallery-nav="" data-testid="gallery-nav">
-      <PaneHeader title={tr('gallery.nav.gallery')}>
+      <PaneHeader title={tr('gallery.nav.gallery')} cornerLeft>
         <Tip label={tr('gallery.nav.collapseLeftPanel')}>
           <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={() => usePrefs.getState().set({ galleryLeftOpen: false })} aria-label={tr('gallery.nav.collapseLeftPanel')} data-testid="gallery-left-collapse">
             <Icon icon={SidebarLeftIcon} size={16} />
@@ -282,7 +282,7 @@ export function GalleryRail({ side }: { side: 'left' | 'right' }) {
   return (
     <button
       type="button"
-      className={cn('flex h-full w-full flex-col items-center gap-2 border-line bg-shell text-ink-2 hover:bg-surface-2 hover:text-ink-1', left ? 'border-r pt-2.5' : 'border-l pt-[calc(0.625rem+var(--wco-h))]')}
+      className={cn('flex h-full w-full flex-col items-center gap-2 border-line bg-shell text-ink-2 hover:bg-surface-2 hover:text-ink-1', left ? 'border-r pt-[calc(0.625rem+var(--wco-lh))]' : 'border-l pt-[calc(0.625rem+var(--wco-h))]')}
       onClick={() => usePrefs.getState().set(left ? { galleryLeftOpen: true } : { galleryRightOpen: true })}
       aria-label={left ? tr('gallery.nav.expandLeftPanel') : tr('gallery.nav.expandRightPanel')}
       data-testid={`gallery-${side}-rail`}

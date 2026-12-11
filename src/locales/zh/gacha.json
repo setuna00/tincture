@@ -151,7 +151,7 @@
     "copied": "已复制",
     "copyFailedNoClipboardPermission": "复制失败：无剪贴板权限",
     "copiedNAIImage": "已复制 NAI 图",
-    "pressCtrlVInNAIAndSelectImportMetadata": "在 NAI 中按 Ctrl+V，选择 Import Metadata；导入位置和生成参数需勾选 Settings",
+    "pressCtrlVInNAIAndSelectImportMetadata": "在 NAI 中按 {{mod}}+V，选择 Import Metadata；导入位置和生成参数需勾选 Settings",
     "openedInNewTabBlocks": "已在新 tab 中打开 · {{v0}} 个区块{{v1}}",
     "characters": " · {{v0}} 个角色",
     "characterLimitReachedAdded": "角色数已达上限（{{v0}}），已添加 {{v1}} 个",
@@ -233,8 +233,8 @@
   },
   "gachaPage": {
     "loading": "加载中…",
-    "spaceDrawASetClickSelectTagPoolCtrl": "Space 抽一组 · 单击 tag / 池子选中 · Ctrl / Shift+点击 多选 · 右键 tag 打开菜单",
-    "rRerollSelectedLLockUnlockDelRemoveFrom": "R 重抽选中项 · L 锁定 / 解锁 · Del 本次移除 · Ctrl / Shift+点击 加选 · Esc 返回池子",
-    "rRerollSelectedPoolsLLockUnlockCtrlClick": "R 重抽选中的池子 · L 锁定 / 解锁 · Ctrl+点击 加选池子 · Esc 取消选中"
+    "spaceDrawASetClickSelectTagPoolCtrl": "Space 抽一组 · 单击 tag / 池子选中 · {{mod}} / Shift+点击 多选 · 右键 tag 打开菜单",
+    "rRerollSelectedLLockUnlockDelRemoveFrom": "R 重抽选中项 · L 锁定 / 解锁 · Del 本次移除 · {{mod}} / Shift+点击 加选 · Esc 返回池子",
+    "rRerollSelectedPoolsLLockUnlockCtrlClick": "R 重抽选中的池子 · L 锁定 / 解锁 · {{mod}}+点击 加选池子 · Esc 取消选中"
   }
 }

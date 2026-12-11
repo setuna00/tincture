@@ -5,6 +5,10 @@
 // 3. The release app starts as shipped: it serves the page and refuses /api without the window's session.
 // 4. An automation copy (inspector fuse on, re-signed ad-hoc) runs under Playwright: the page loads, /api answers
 //    the window (the backend opened SQLite) and the NAI token round-trips through safeStorage (Keychain) encrypted.
+// 5. Mac window and menu: traffic-light position, the page's left inset, the app / Edit / Window menu (no reload or
+//    developer tools); closing the window quits.
+// 6. Second automation run: in background mode × only hides, activate shows the window again, and the native Quit
+//    (terminate:, what ⌘Q and the Dock's Quit send) exits through the close flow.
 // Temporary folders only; NAI requests are answered locally so nothing costs Anlas.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -39,6 +43,71 @@ async function poll(what, fn, ms = 60_000) {
   }
 }
 
+/** Keychain calls can wait forever on an authorization prompt nobody answers on CI; fail with a reason instead. */
+function within(promise, what, ms = 60_000) {
+  let timer
+  const late = new Promise((_, no) => (timer = setTimeout(() => no(new Error(`${what}：${ms / 1000} 秒没返回（可能在等钥匙串授权框）`)), ms)))
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * CI runners have nobody to answer a Keychain prompt, and the login keychain may be locked: give safeStorage a fresh,
+ * unlocked default keychain there, and put the previous ones back afterwards. Never on a developer's Mac.
+ */
+function ciKeychain() {
+  if (process.env.CI !== 'true') return () => {}
+  const unquote = (l) => l.trim().replace(/^"|"$/g, '')
+  const before = unquote(sh('security', ['default-keychain', '-d', 'user']))
+  const list = sh('security', ['list-keychains', '-d', 'user']).split('\n').map(unquote).filter(Boolean)
+  const kc = path.join(root, 'smoke.keychain-db')
+  sh('security', ['create-keychain', '-p', 'smoke', kc])
+  sh('security', ['set-keychain-settings', kc])
+  sh('security', ['unlock-keychain', '-p', 'smoke', kc])
+  sh('security', ['list-keychains', '-d', 'user', '-s', kc, ...list])
+  sh('security', ['default-keychain', '-d', 'user', '-s', kc])
+  return () => {
+    sh('security', ['default-keychain', '-d', 'user', '-s', before])
+    sh('security', ['list-keychains', '-d', 'user', '-s', ...list])
+    sh('security', ['delete-keychain', kc])
+  }
+}
+
+/** Chromium's GPU and XPC complaints on runners without a GPU drown everything else out. */
+const NOISE = /gl_display|gl_initializer|viz_main_impl|XPC error|GPU process/
+
+/**
+ * Prints the main process's output and the page's console, so a stuck step shows where it stopped. It also keeps the
+ * pipes drained: on the Intel runner (no GPU) Chromium logs GPU errors nonstop, and the x64 app once did not exit for
+ * 30 s after its window closed until this read them; with it, it exits in under a second.
+ */
+function relay(running, name) {
+  for (const stream of [running.process().stdout, running.process().stderr])
+    stream?.on('data', (d) => {
+      for (const line of String(d).split('\n')) if (line.trim() && !NOISE.test(line)) console.log(`  [${name} 主进程] ${line}`)
+    })
+  const listen = (page) => page.on('console', (m) => console.log(`  [${name} 页面 ${m.type()}] ${m.text()}`))
+  running.windows().forEach(listen)
+  running.on('window', listen)
+}
+
+async function exits(running, act, what) {
+  const t0 = Date.now()
+  const exited = new Promise((r) => running.process().once('exit', r))
+  await act().catch(() => {})
+  try {
+    await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 30_000))])
+    console.log(`  ${what}后 ${((Date.now() - t0) / 1000).toFixed(1)} 秒退出`)
+  } catch {
+    // Which stage of the close flow it is stuck in: the window still there = the page never confirmed; gone = quitting.
+    const state = await within(
+      running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ visible: w.isVisible(), destroyed: w.isDestroyed(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))),
+      '读窗口状态',
+      10_000,
+    ).catch((err) => String(err))
+    throw new Error(`${what}后 30 秒没退出；窗口：${JSON.stringify(state)}`)
+  }
+}
+
 async function stop(child) {
   if (child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise((r) => child.once('exit', r))
@@ -48,7 +117,9 @@ async function stop(child) {
   clearTimeout(timer)
 }
 
+let restoreKeychain = () => {}
 try {
+  restoreKeychain = ciKeychain()
   step('挂载 dmg')
   mkdirSync(mount)
   sh('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, dmg])
@@ -95,8 +166,17 @@ try {
   sh('ditto', [app, auto])
   await flipFuses(auto, { version: FuseVersion.V1, [FuseV1Options.EnableNodeCliInspectArguments]: true })
   sh('codesign', ['--force', '--deep', '--sign', '-', auto])
+  // A key the shipped app made only trusts the shipped signature; the re-signed copy would wait on a prompt for it.
+  if (process.env.CI === 'true') {
+    try {
+      execFileSync('security', ['delete-generic-password', '-s', `${APP_NAME} Safe Storage`], { stdio: 'ignore' })
+    } catch {
+      // No such key yet: nothing to remove.
+    }
+  }
   const autoEnv = env('automation', PORT)
   const running = await electron.launch({ executablePath: exe(auto), args: [], env: autoEnv, timeout: 120_000 })
+  relay(running, '自动化')
   try {
     const page = await running.firstWindow()
     await page.route('https://*.novelai.net/**', (r) => r.fulfill({ status: 401, body: '{}' }))
@@ -107,21 +187,55 @@ try {
     assert.equal(await page.evaluate(async () => (await fetch('/api/images')).status), 200)
 
     const tokenFile = path.join(autoEnv.PE_APP_DIR, 'nai-token.bin')
-    await page.evaluate(() => window.peApp.token.set('pst-mac-smoke-1'))
+    await within(page.evaluate(() => window.peApp.token.set('pst-mac-smoke-1')), 'token 写入')
     await poll('token 写盘', async () => existsSync(tokenFile) || undefined, 15_000)
     assert.ok(!readFileSync(tokenFile).toString('latin1').includes('pst-mac-smoke'))
-    assert.equal(await page.evaluate(() => window.peApp.token.get()), 'pst-mac-smoke-1')
-    await page.evaluate(() => window.peApp.token.set(''))
+    assert.equal(await within(page.evaluate(() => window.peApp.token.get()), 'token 读取'), 'pst-mac-smoke-1')
+    await within(page.evaluate(() => window.peApp.token.set('')), 'token 清除')
     assert.ok(!existsSync(tokenFile))
 
+    step('红绿灯、左边让位、应用菜单')
+    assert.deepEqual(await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition()), { x: 12, y: 10 })
+    assert.equal(await page.evaluate(() => window.peApp.titleBarInsetLeft), 78)
+    // Role names are compared in lower case: Electron may normalise them.
+    const menu = await running.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((m) => m.submenu?.items.map((i) => (i.role ?? i.type).toLowerCase())))
+    assert.deepEqual(menu, [
+      ['about', 'separator', 'hide', 'hideothers', 'unhide', 'separator', 'quit'],
+      ['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectall'],
+      ['minimize', 'zoom'],
+    ])
+
     step('关窗口后退出')
-    const exited = new Promise((r) => running.process().once('exit', r))
-    await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
-    await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error('关窗口后 30 秒没退出')), 30_000))])
+    await exits(running, () => running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()), '关窗口')
   } finally {
     if (running.process().exitCode === null) await running.close().catch(() => running.process().kill('SIGKILL'))
   }
+
+  step('后台模式：× 只藏窗口，activate 显示，⌘Q（terminate:）退出')
+  const again = await electron.launch({ executablePath: exe(auto), args: [], env: env('quit', PORT + 2), timeout: 120_000 })
+  relay(again, '后台')
+  try {
+    const page = await again.firstWindow()
+    await page.route('https://*.novelai.net/**', (r) => r.fulfill({ status: 401, body: '{}' }))
+    await page.waitForSelector('[data-testid="status-bar"]', { timeout: 60_000 })
+    // What launching again with --background does to the running app.
+    await again.evaluate(({ app }) => app.emit('second-instance', {}, ['--background']))
+    await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    await new Promise((r) => setTimeout(r, 3000))
+    assert.equal(again.process().exitCode, null)
+    assert.equal(await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false)
+    await again.evaluate(({ app }) => app.emit('activate'))
+    await poll('activate 显示窗口', async () => (await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())) || undefined, 10_000)
+    await exits(again, () => again.evaluate(({ Menu }) => Menu.sendActionToFirstResponder('terminate:')), '⌘Q')
+  } finally {
+    if (again.process().exitCode === null) await again.close().catch(() => again.process().kill('SIGKILL'))
+  }
   console.log(`\n✓ ${path.basename(dmg)} 冒烟通过`)
 } finally {
+  try {
+    restoreKeychain()
+  } catch (err) {
+    console.warn(`钥匙串没还原：${err.message}`)
+  }
   await rm(root, { recursive: true, force: true, maxRetries: 3 })
 }

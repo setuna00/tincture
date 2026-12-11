@@ -21,7 +21,7 @@
   "noRecords": "暂无记录 · 已关闭的 tab 显示在此处",
   "myDocuments": "我的文档",
   "noMatchingDocuments": "未找到匹配「{{v0}}」的文档",
-  "noDocuments": "暂无文档 · 在编辑器中点击「保存」或按 Ctrl+S 后显示在此处",
+  "noDocuments": "暂无文档 · 在编辑器中点击「保存」或按 {{mod}}+S 后显示在此处",
   "collapse": "收回",
   "expandAll": "展开全部 {{v0}} 个",
   "importImage": "从图片导入",

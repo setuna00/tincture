@@ -6,7 +6,7 @@ import type { SimilarAlgo } from '@/lib/artist-similar'
 import { fillDocDefaults } from '@/lib/doc-defaults'
 import { cleanArtistWeights, DEFAULT_ARTIST_WEIGHTS, type ArtistWeights } from '@/lib/gacha'
 import type { CustomGender } from '@/lib/gender'
-import { isDarkTheme } from '@/lib/theme'
+import { isDarkTheme, themeMode } from '@/lib/theme'
 import type { DocSettings } from '@/types'
 import { SEED_EXAMPLES } from './seed'
 import { safeStorage } from './storage'
@@ -182,6 +182,8 @@ export function applyPrefsToRoot(p: Pick<PrefsState, 'theme' | 'chipLang'>) {
   const root = document.documentElement
   const forced = root.getAttribute('data-theme')
   root.classList.toggle('dark', isDarkTheme(p.theme, forced))
+  const mode = themeMode(p.theme, forced)
+  if (root.dataset.themeMode !== mode) root.dataset.themeMode = mode
   root.dataset.chipLang = effectiveChipLang(p.chipLang)
 }
 

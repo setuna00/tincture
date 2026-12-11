@@ -1,9 +1,10 @@
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
-import { DragFiles, safeName } from './drag-out.ts'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DragFiles, dragIcon, dragOver, runDrag, safeName } from './drag-out.ts'
 
 let root: string
 let files: DragFiles
@@ -67,4 +68,55 @@ it('文件名兜底：非法字符换 _、末尾点和空格去掉、空的叫 i
   expect(safeName('  ')).toBe('image')
   expect(safeName('CON')).toBe('_CON')
   expect(safeName('x'.repeat(300))).toHaveLength(180)
+})
+
+function fakeContents(startDrag: () => void = () => {}) {
+  return Object.assign(new EventEmitter(), { startDrag: vi.fn(startDrag), send: vi.fn(), isDestroyed: () => false })
+}
+const item = { file: 'a.png', icon: 'icon' as never }
+
+it('Windows / Linux：startDrag 松手才返回，返回就发 drag-end', () => {
+  for (const p of ['win32', 'linux'] as const) {
+    const wc = fakeContents()
+    runDrag(wc, item, p)
+    expect(wc.send).toHaveBeenCalledWith('pe:drag-end')
+    expect(wc.listenerCount('input-event')).toBe(0)
+  }
+})
+
+it('macOS：startDrag 马上返回，等松手后页面收到的第一下鼠标再发 drag-end', () => {
+  const wc = fakeContents()
+  runDrag(wc, item, 'darwin')
+  expect(wc.send).not.toHaveBeenCalled()
+  wc.emit('input-event', {}, { type: 'mouseMove', modifiers: ['leftbuttondown'] })
+  wc.emit('input-event', {}, { type: 'keyDown', modifiers: [] })
+  expect(wc.send).not.toHaveBeenCalled()
+  wc.emit('input-event', {}, { type: 'mouseMove', modifiers: [] })
+  expect(wc.send).toHaveBeenCalledExactlyOnceWith('pe:drag-end')
+  wc.emit('input-event', {}, { type: 'mouseUp' })
+  expect(wc.send).toHaveBeenCalledOnce()
+  expect(wc.listenerCount('input-event')).toBe(0)
+})
+
+it('startDrag 出错：哪个平台都马上发 drag-end', () => {
+  const wc = fakeContents(() => { throw new Error('no') })
+  expect(() => runDrag(wc, item, 'darwin')).toThrow('no')
+  expect(wc.send).toHaveBeenCalledWith('pe:drag-end')
+})
+
+it('松手判定：mouseUp / mouseDown 都算，按着左键移动不算', () => {
+  expect(dragOver({ type: 'mouseUp' })).toBe(true)
+  expect(dragOver({ type: 'mouseDown', modifiers: ['leftbuttondown'] })).toBe(true)
+  expect(dragOver({ type: 'mouseEnter' })).toBe(true)
+  expect(dragOver({ type: 'mouseMove', modifiers: ['leftbuttondown'] })).toBe(false)
+  expect(dragOver({ type: 'rawKeyDown' })).toBe(false)
+})
+
+it('拖出图标：macOS 空图标换成程序图标，别的平台照旧', () => {
+  const empty = { isEmpty: () => true, name: 'empty' }
+  const drawn = { isEmpty: () => false, name: 'drawn' }
+  const app = { isEmpty: () => false, name: 'app' }
+  expect(dragIcon(empty, 'darwin', () => app)).toBe(app)
+  expect(dragIcon(drawn, 'darwin', () => app)).toBe(drawn)
+  expect(dragIcon(empty, 'win32', () => app)).toBe(empty)
 })

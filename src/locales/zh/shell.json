@@ -7,13 +7,13 @@
   "dragCharacterTemplate": "拖动到角色区：放在角色卡上半 / 下半 = 添加到其前 / 后 · Esc 取消",
   "dragRandomCharacter": "拖动到编辑区：添加为新角色框（加在最后）· Esc 取消",
   "dragArtist": "放在区块里 = 添加到插入线处 · 放在区块之间 = 新建「画师」区块 · Esc 取消",
-  "tagHint": "滚轮 ±0.05 · Shift+滚轮 ±0.25 · 双击编辑 · 双击权重数字重置为 1 · Del 删除 · Ctrl / Shift+点击 多选 · Esc 返回区块",
-  "multiHint": "Ctrl+点击 加选 / 取消 · Shift+点击 连选 · 滚轮 各自 ±0.05 · 拖动 整组移动 · Del 删除 · Esc 清空选择",
+  "tagHint": "滚轮 ±0.05 · Shift+滚轮 ±0.25 · 双击编辑 · 双击权重数字重置为 1 · Del 删除 · {{mod}} / Shift+点击 多选 · Esc 返回区块",
+  "multiHint": "{{mod}}+点击 加选 / 取消 · Shift+点击 连选 · 滚轮 各自 ±0.05 · 拖动 整组移动 · Del 删除 · Esc 清空选择",
   "sectionHint": "单击 tag 选中 · 拖动 ⠿ 排序 · 双击名字重命名 · Esc 取消选中",
-  "randomHint": "R 重抽 · Ctrl+↵ 生成 · L 锁定 / 解锁整块 · 单击 tag 选中 · 拖动 ⠿ 排序 · Esc 取消选中",
-  "randomTagHint": "R 重抽选中项 · Ctrl+↵ 生成 · L 锁定 / 解锁 · 滚轮 ±0.05 · Del 删除 · Ctrl / Shift+点击 多选 · Esc 返回区块",
+  "randomHint": "R 重抽 · {{mod}}+↵ 生成 · L 锁定 / 解锁整块 · 单击 tag 选中 · 拖动 ⠿ 排序 · Esc 取消选中",
+  "randomTagHint": "R 重抽选中项 · {{mod}}+↵ 生成 · L 锁定 / 解锁 · 滚轮 ±0.05 · Del 删除 · {{mod}} / Shift+点击 多选 · Esc 返回区块",
   "characterHint": "点击 ♀ / ♂ 切换性别 · 拖动 ⠿ 排序 · 单击其中的区块 / tag 选中 · Esc 取消选中",
-  "editorHint": "单击区块或 tag 选中 · Ctrl+K 搜索模板 · Ctrl+D fork · Ctrl+Z 撤销",
+  "editorHint": "单击区块或 tag 选中 · {{mod}}+K 搜索模板 · {{mod}}+D fork · {{mod}}+Z 撤销",
   "startHint": "↑↓ 选择 · ↵ 打开 · 搜索框为空时 ↵ 新建空白文档",
   "libraryStartHint": "单击 查看详情 · ↑↓ 选择 · ↵ 展开 · Esc 收起",
   "libraryCharacterHint": "单击 查看详情 · 拖动到角色区 添加 · ↑↓ 选择 · ↵ 展开 / 添加 · Esc 收起",
@@ -30,5 +30,5 @@
   "forkedFrom": "{{v0}}\nfork 自「{{v1}}」",
   "closedTab": "已关闭的 tab",
   "tabForked": "已 fork 当前 tab",
-  "textHint": "逗号分隔，末尾逗号可有可无 · 点击外部 / Ctrl+↵ / Esc 完成并拆分为 tag"
+  "textHint": "逗号分隔，末尾逗号可有可无 · 点击外部 / {{mod}}+↵ / Esc 完成并拆分为 tag"
 }

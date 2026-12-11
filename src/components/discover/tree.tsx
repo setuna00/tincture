@@ -89,7 +89,7 @@ export function DiscoverTree({
 
   return (
     <aside className="flex w-(--lib-tree-w) shrink-0 flex-col border-r border-line bg-shell" data-testid="discover-tree">
-      <div className="app-drag flex h-9 shrink-0 items-center gap-1 border-b border-line pr-1.5 pl-3">
+      <div className="app-drag flex h-9 shrink-0 items-center gap-1 border-b border-line pr-1.5 pl-[max(0.75rem,var(--wco-lx))]">
         <span className="pane-title">{tr('discover.tree.title')}</span>
         <ListSwitch list={list} custom={custom} />
         {custom && <ListMenu custom={custom} />}

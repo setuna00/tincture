@@ -9,7 +9,7 @@ export function TemplateList({ templates, activeId }: { templates: readonly Gach
   useTranslation()
   return (
     <aside className="flex w-[220px] shrink-0 flex-col border-r border-line bg-shell" data-testid="gacha-templates">
-      <header className="app-drag flex h-9 shrink-0 items-center gap-1.5 border-b border-line px-3">
+      <header className="app-drag flex h-9 shrink-0 items-center gap-1.5 border-b border-line pr-3 pl-[max(0.75rem,var(--wco-lx))]">
         <span className="pane-title">{tr('gacha.templateList.gacha')}</span>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-2">

@@ -55,7 +55,7 @@
     "textViewHint": "切换为文本显示（整段复制、粘贴）",
     "other": "其他",
     "used": "已使用",
-    "removeHint": "从 list 中移除（Ctrl+Z 撤销）",
+    "removeHint": "从 list 中移除（{{mod}}+Z 撤销）",
     "removeFromList": "从 list 中移除 {{v0}}",
     "copied": "已复制",
     "addSelectedCart": "将选中的 {{v0}} 个加入购物车",
@@ -175,10 +175,10 @@
     "nodeCount": "{{count}} 个节点"
   },
   "discoverPage": {
-    "selectionHint": "Ctrl+点击 加选 / 取消 · Shift+点击 连选 · Ctrl+A 全选 · 右键 批量操作 · {{v0}}Esc 取消选择",
+    "selectionHint": "{{mod}}+点击 加选 / 取消 · Shift+点击 连选 · {{mod}}+A 全选 · 右键 批量操作 · {{v0}}Esc 取消选择",
     "deleteHint": "Del 移除 · ",
-    "browseHint": "单击 复制 · + 加入购物车 · Ctrl / Shift+点击 多选 · Ctrl+A 全选{{v0}}",
-    "customHint": " · 拖动到左侧节点 移至 · F2 重命名节点 · Ctrl+Z 撤销",
+    "browseHint": "单击 复制 · + 加入购物车 · {{mod}} / Shift+点击 多选 · {{mod}}+A 全选{{v0}}",
+    "customHint": " · 拖动到左侧节点 移至 · F2 重命名节点 · {{mod}}+Z 撤销",
     "moved": "已移至「{{v0}}」· {{v1}} 个",
     "undo": "撤销",
     "selectCategory": "请在左栏选择分类",

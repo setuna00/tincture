@@ -14,6 +14,7 @@ import { useGalleryUi } from '@/store/gallery'
 import { imageUrl, type GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
 import { overlayOpen, RIGHT_EDGE_PR, useGalleryNamer } from './data'
+import { zoomWheel } from '@/lib/keys'
 
 const close = () => useGalleryUi.getState().set({ side: null })
 
@@ -52,7 +53,7 @@ export function SideBySide({ imgs }: { imgs: GenImage[] }) {
     const el = stage.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
+      if (!zoomWheel(e)) return
       e.preventDefault()
       const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-side-cell]')
       setView((v) => {

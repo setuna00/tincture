@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { APP_NAME, APP_PORT, loadConfig, SESSION_COOKIE } from '../server/config.ts'
-import { DragFiles } from './drag-out.ts'
+import { DragFiles, dragIcon, runDrag } from './drag-out.ts'
 import { editMenuTemplate } from './edit-menu.ts'
 import { iconFile } from './icon.ts'
 import { languageOf, TEXT, type Lang } from './language.ts'
+import { appMenuTemplate, BAR_H, devShortcut, titleBarInsetLeft, windowChrome } from './mac.ts'
 import { rendererSource } from './renderer-source.ts'
 import { systemCipher, TokenStore } from './token.ts'
 
@@ -26,7 +27,7 @@ const WINDOW_TEXT = {
 }
 
 const SHELL = { light: '#eff0f4', dark: '#080910' }
-const BAR_H = 36
+const MAC = process.platform === 'darwin'
 
 app.setName(APP_NAME)
 app.setPath('userData', path.join(config.appDir, 'electron'))
@@ -40,6 +41,10 @@ else {
     if (argv.includes(BACKGROUND)) enterBackground(win)
     else showWindow(win)
   })
+  // macOS does not start a second instance when the app is opened again from the Dock or Finder; it emits activate instead.
+  if (MAC) app.on('activate', () => win && showWindow(win))
+  // ⌘Q, the app menu's Quit and the Dock's Quit call app.quit(); like the tray's Quit, it must close even a background-mode window.
+  if (MAC) app.on('before-quit', () => (quitting = true))
   // Electron ready waits for the ESM entry to finish; top-level await would deadlock startup.
   app
     .whenReady()
@@ -69,8 +74,8 @@ function setDanbooruUserAgent() {
 async function start() {
   dragFiles.clear()
   setDanbooruUserAgent()
-  // Electron's default menu enables Ctrl+W and Ctrl+R, bypassing the app's shortcut handling.
-  Menu.setApplicationMenu(null)
+  // Electron's default menu enables Ctrl+W and Ctrl+R, bypassing the app's shortcut handling; macOS gets a minimal menu instead.
+  setAppMenu()
   let url = devUrl
   if (!url) {
     const { buildApp } = await import('../server/app.ts')
@@ -130,6 +135,9 @@ function trayMenu() {
     { label: t.quit, click: quitFromTray },
   ])
 }
+function setAppMenu() {
+  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate(appMenuTemplate(uiLang ?? languageOf(app.getLocale()), APP_NAME)) : null)
+}
 function showTray() {
   if (tray) return
   tray = new Tray(iconFile(here, process.platform, 'tray'))
@@ -152,16 +160,21 @@ ipcMain.on('pe:language', (e, lang: unknown) => {
   if (!fromPage(e) || (lang !== 'zh' && lang !== 'en') || lang === uiLang) return
   uiLang = lang
   tray?.setContextMenu(trayMenu())
+  if (MAC) setAppMenu()
 })
 ipcMain.handle('pe:background', (e) => fromPage(e) && background)
 // The page skips its confirmations only while nobody can see them.
 ipcMain.handle('pe:unattended', (e) => fromPage(e) && background && !!win && !win.isVisible())
 
-ipcMain.on('pe:theme', (e, t: { shell?: unknown; symbol?: unknown }) => {
+const THEMES = new Set(['system', 'light', 'dark'])
+ipcMain.on('pe:theme', (e, t: { shell?: unknown; symbol?: unknown; mode?: unknown }) => {
   const w = BrowserWindow.fromWebContents(e.sender)
   if (!w || !fromPage(e) || typeof t?.shell !== 'string' || typeof t.symbol !== 'string' || !HEX.test(t.shell) || !HEX.test(t.symbol)) return
   w.setBackgroundColor(t.shell)
-  w.setTitleBarOverlay({ color: '#00000000', symbolColor: t.symbol, height: BAR_H })
+  // macOS has no overlay; the app's appearance colours the traffic lights, menus and system dialogs.
+  // Only the page's theme setting is used: forcing light / dark from its colours would freeze prefers-color-scheme for "system".
+  if (!MAC) w.setTitleBarOverlay({ color: '#00000000', symbolColor: t.symbol, height: BAR_H })
+  else if (typeof t.mode === 'string' && THEMES.has(t.mode) && nativeTheme.themeSource !== t.mode) nativeTheme.themeSource = t.mode as typeof nativeTheme.themeSource
 })
 
 // Only a fully loaded renderer can acknowledge a flush; startup error pages cannot.
@@ -245,13 +258,9 @@ ipcMain.on('pe:drag-start', (e, d: { paths?: unknown; icon?: unknown; scale?: un
   const paths = Array.isArray(d?.paths) ? d.paths.filter((p): p is string => typeof p === 'string' && dragFiles.owns(p)) : []
   if (!fromPage(e) || !paths.length) return void e.sender.send('pe:drag-end')
   const scale = typeof d.scale === 'number' && d.scale > 0 && d.scale <= 4 ? d.scale : 1
-  const icon = d.icon instanceof Uint8Array ? nativeImage.createFromBuffer(Buffer.from(d.icon), { scaleFactor: scale }) : nativeImage.createEmpty()
-  try {
-    // On Windows, startDrag returns only after release or Escape, so drag-end must be sent afterward.
-    e.sender.startDrag({ file: paths[0], files: paths, icon })
-  } finally {
-    if (!e.sender.isDestroyed()) e.sender.send('pe:drag-end')
-  }
+  const drawn = d.icon instanceof Uint8Array ? nativeImage.createFromBuffer(Buffer.from(d.icon), { scaleFactor: scale }) : nativeImage.createEmpty()
+  const icon = dragIcon(drawn, process.platform, () => nativeImage.createFromPath(path.join(here, 'icons', '64x64.png')))
+  runDrag(e.sender, { file: paths[0], files: paths, icon }, process.platform)
 })
 
 function fail(detail: string) {
@@ -301,15 +310,14 @@ async function createWindow(url: string) {
     minHeight: 600,
     show: false,
     backgroundColor: dark ? SHELL.dark : SHELL.light,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: dark ? '#e9ebf1' : '#1a1c26', height: BAR_H },
+    ...windowChrome(process.platform, dark ? '#e9ebf1' : '#1a1c26'),
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
-      additionalArguments: dark ? ['--pe-dark'] : [],
+      additionalArguments: [...(dark ? ['--pe-dark'] : []), ...(MAC ? [`--pe-title-inset-left=${titleBarInsetLeft(process.platform)}`] : [])],
       // Hidden windows run timers once a second; a background-mode window must answer agents at full speed.
       backgroundThrottling: !background,
     },
@@ -363,9 +371,9 @@ async function createWindow(url: string) {
   })
   if (!app.isPackaged)
     w.webContents.on('before-input-event', (e, input) => {
-      if (input.type !== 'keyDown') return
-      if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) w.webContents.toggleDevTools()
-      else if (input.control && input.key.toLowerCase() === 'r') w.webContents.reload()
+      const action = devShortcut(input, process.platform)
+      if (action === 'devtools') w.webContents.toggleDevTools()
+      else if (action === 'reload') w.webContents.reload()
       else return
       e.preventDefault()
     })

@@ -12,8 +12,13 @@ if (process.argv.includes('--pe-dark')) {
   }).observe(document, { childList: true })
 }
 
+// The main process passes the width of the macOS traffic lights plus margins (0 elsewhere); the page keeps its top-left row clear of it.
+const insetArg = process.argv.find((a) => a.startsWith('--pe-title-inset-left='))
+const titleBarInsetLeft = Number(insetArg?.slice('--pe-title-inset-left='.length)) || 0
+
 contextBridge.exposeInMainWorld('peApp', {
   platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux',
+  titleBarInsetLeft,
   setTheme: (theme) => ipcRenderer.send('pe:theme', theme),
   setLanguage: (lang) => ipcRenderer.send('pe:language', lang),
   token: {

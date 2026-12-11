@@ -79,7 +79,7 @@
   },
   "header": {
     "thumbnailSize": "缩略图大小",
-    "thumbnailSizeCtrlWheel": "缩略图大小（Ctrl+滚轮）",
+    "thumbnailSizeCtrlWheel": "缩略图大小（{{mod}}+滚轮）",
     "images": "{{v0}} 张",
     "emptyTrash": "清空回收站",
     "view": "视图",
@@ -183,12 +183,12 @@
     "delPermanentlyDelete": "Del 永久删除",
     "delMoveToTrash": "Del 移至回收站",
     "fFavorite": " · F 收藏",
-    "previousNextClickViewImageCtrlWheel": "← → 上一张 / 下一张 · 单击 看大图 · Ctrl+滚轮 缩放 · 放大后拖动 平移 · 双击 贴合{{v0}} · Esc 返回",
-    "ctrlWheelZoomShiftDragPanDouble": "Ctrl+滚轮 缩放 · Shift+拖动 平移 · 双击 看大图 · Esc 返回",
-    "clickSelectCtrlShiftClickMultiSelect": "单击选中 · Ctrl / Shift+点击 多选 · 双击 看大图 · {{v0}} · Esc 返回",
-    "clickSelectCtrlShiftClickMultiSelect2": "单击选中 · Ctrl / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · {{v0}} · Ctrl+滚轮 缩放",
-    "clickSelectCtrlShiftClickMultiSelect3": "单击选中 · Ctrl / Shift+点击 多选 · 双击 看大图 · F2 重命名 · F 收藏 · {{v0}} · Esc 返回",
-    "clickSelectCtrlShiftClickMultiSelect4": "单击选中 · Ctrl / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · 停在叠上滚动 换着看 · Shift+空格 并排看 · F2 重命名 · F 收藏 · {{v0}} · Ctrl+滚轮 缩放"
+    "previousNextClickViewImageCtrlWheel": "← → 上一张 / 下一张 · 单击 看大图 · {{mod}}+滚轮 缩放 · 放大后拖动 平移 · 双击 贴合{{v0}} · Esc 返回",
+    "ctrlWheelZoomShiftDragPanDouble": "{{mod}}+滚轮 缩放 · Shift+拖动 平移 · 双击 看大图 · Esc 返回",
+    "clickSelectCtrlShiftClickMultiSelect": "单击选中 · {{mod}} / Shift+点击 多选 · 双击 看大图 · {{v0}} · Esc 返回",
+    "clickSelectCtrlShiftClickMultiSelect2": "单击选中 · {{mod}} / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · {{v0}} · {{mod}}+滚轮 缩放",
+    "clickSelectCtrlShiftClickMultiSelect3": "单击选中 · {{mod}} / Shift+点击 多选 · 双击 看大图 · F2 重命名 · F 收藏 · {{v0}} · Esc 返回",
+    "clickSelectCtrlShiftClickMultiSelect4": "单击选中 · {{mod}} / Shift+点击 多选 · 拖动空白处框选 · 空格 / ↵ 看大图 · 双击叠 查看全部 · 停在叠上滚动 换着看 · Shift+空格 并排看 · F2 重命名 · F 收藏 · {{v0}} · {{mod}}+滚轮 缩放"
   },
   "actions": {
     "moveImagesToTrash": "将 {{v0}} 张图片移至回收站？",

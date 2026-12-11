@@ -32,6 +32,7 @@ import { ASSIST_W, usePrefs } from '@/store/prefs'
 import { saveTab } from '@/store/save-close'
 import { getDocStore, useTabs, useTabUnsaved } from '@/store/tabs'
 import { useUi } from '@/store/ui'
+import { MOD } from '@/lib/keys'
 import { StartPage } from './start-page'
 
 function forkActive() {
@@ -285,7 +286,7 @@ function DocHeader({ tabId }: { tabId: string }) {
             </Button>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">
-            {tr('editor.editorPage.createACopyInANewTab')}<Kbd>Ctrl D</Kbd>
+            {tr('editor.editorPage.createACopyInANewTab')}<Kbd>{MOD} D</Kbd>
           </TooltipContent>
         </Tooltip>
         {/* Disabled buttons do not receive hover events, so attach the tooltip to their wrapper. */}
@@ -298,7 +299,7 @@ function DocHeader({ tabId }: { tabId: string }) {
             </span>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">
-            {tr('editor.editorPage.saveToMyDocuments')}<Kbd>Ctrl S</Kbd>
+            {tr('editor.editorPage.saveToMyDocuments')}<Kbd>{MOD} S</Kbd>
           </TooltipContent>
         </Tooltip>
         <CleanupMenu />

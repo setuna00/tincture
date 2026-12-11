@@ -31,6 +31,7 @@ import enCommon from './locales/en/common.json'
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { desktop } from './lib/desktop'
+import { ALT, MOD } from './lib/keys'
 import zhRail from './locales/zh/rail.json'
 import zhSettings from './locales/zh/settings.json'
 import enRail from './locales/en/rail.json'
@@ -45,6 +46,7 @@ declare module 'i18next' {
     returnNull: false
     strictKeyChecks: true
     resources: { translation: typeof zh }
+    defaultVariables: { mod: string; alt: string }
   }
 }
 
@@ -60,7 +62,8 @@ void i18n.use(initReactI18next).init({
   supportedLngs: ['zh', 'en'],
   initAsync: false,
   returnNull: false,
-  interpolation: { escapeValue: false },
+  // {{mod}} / {{alt}} in locale strings read Ctrl / Alt, or ⌘ / ⌥ on macOS.
+  interpolation: { escapeValue: false, defaultVariables: { mod: MOD, alt: ALT } },
 })
 
 export { i18n }
