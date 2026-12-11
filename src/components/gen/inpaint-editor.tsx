@@ -18,14 +18,11 @@ import {
   ViewOffIcon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
-import { PricePill } from '@/components/anlas'
 import { Icon } from '@/components/icon'
 import { Stepper } from '@/components/stepper'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { PopoverAnchor } from '@/components/ui/popover'
-import { PRICE_TOO_LONG } from '@/lib/nai-api'
 import { applyPixels, brushEdgePath, bucketFill, CELL, fillPolygon, invertMask, maskEdgePath, maskEmpty, stamp, stroke, wandSelect, type Mask, type Pixels } from '@/lib/nai-inpaint'
 import { cn } from '@/lib/utils'
 import { useDim } from '@/lib/use-dim'
@@ -37,8 +34,8 @@ import {
   editMask,
   endStroke,
   markMaskChanged,
+  finishInpaint,
   redoMask,
-  runInpaint,
   SIZE_RANGE,
   TOL_RANGE,
   undoMask,
@@ -47,8 +44,6 @@ import {
 } from '@/store/inpaint'
 import { useNai } from '@/store/nai'
 import { INPAINT_ICON } from './action-meta'
-import { useInpaintPrice } from './inpaint-price'
-import { SpendConfirm, SpendPopover } from './spend-confirm'
 import { transparencyStyle } from './zoom-pan'
 
 const TOOLS: { key: InpaintTool; icon: IconSvgElement; name: string; k: string; how?: string; sel?: boolean }[] = [
@@ -65,23 +60,30 @@ const MASK_RGB = [100, 100, 200]
 const PAD = { top: 64, bottom: 72, left: 76, right: 24 }
 const PANEL = 'rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10'
 
+/** Draw the mask grid (one pixel per cell) in NovelAI's first-layer colour; callers set the layer's 50% opacity. */
+export function paintMask(c: HTMLCanvasElement, m: Mask) {
+  const g = c.getContext('2d')!
+  const im = g.createImageData(m.gw, m.gh)
+  for (let i = 0; i < m.grid.length; i++) if (m.grid[i]) im.data.set([MASK_RGB[0], MASK_RGB[1], MASK_RGB[2], 255], i * 4)
+  g.putImageData(im, 0, 0)
+}
+
 export function InpaintEditor({ tabId }: { tabId: string }) {
   const open = useInpaint((s) => s.open)
   const mine = open?.tabId === tabId ? open : null
   return (
     <Dialog open={!!mine} onOpenChange={(o) => !o && closeInpaint()}>
-      {mine && <Editor tabId={tabId} img={mine.img} px={mine.px} />}
+      {mine && <Editor img={mine.img} px={mine.px} />}
     </Dialog>
   )
 }
 
-function Editor({ tabId, img, px }: { tabId: string; img: GenImage; px: Pixels }) {
+function Editor({ img, px }: { img: GenImage; px: Pixels }) {
   useTranslation()
-  const { tool, size, tol, strength, hide, rev } = useInpaint()
+  const { tool, size, tol, hide, rev } = useInpaint()
   const s = currentSession()!
   const m = s.mask
   const nat = { w: px.width, h: px.height }
-  const { price, n } = useInpaintPrice(tabId, img)
   const bg = useNai((x) => x.transparencyBg)
   const bgColor = useNai((x) => x.transparencyColor)
 
@@ -134,10 +136,7 @@ function Editor({ tabId, img, px }: { tabId: string; img: GenImage; px: Pixels }
   useLayoutEffect(() => {
     const c = canvas.current
     if (!c) return
-    const g = c.getContext('2d')!
-    const im = g.createImageData(m.gw, m.gh)
-    for (let i = 0; i < m.grid.length; i++) if (m.grid[i]) im.data.set([MASK_RGB[0], MASK_RGB[1], MASK_RGB[2], 255], i * 4)
-    g.putImageData(im, 0, 0)
+    paintMask(c, m)
     const d = maskEdgePath(m)
     edgeOuter.current?.setAttribute('d', d)
     edgeInner.current?.setAttribute('d', d)
@@ -146,7 +145,6 @@ function Editor({ tabId, img, px }: { tabId: string; img: GenImage; px: Pixels }
   const [space, setSpace] = useState(false)
   const [alt, setAlt] = useState(false)
   const [holdHide, setHoldHide] = useState(false)
-  const [confirm, setConfirm] = useState(false)
   const [pen, setPen] = useState<{ x: number; y: number }[]>([])
   const [lasso, setLasso] = useState<{ x: number; y: number }[] | null>(null)
   const [panDown, setPanDown] = useState(false)
@@ -468,57 +466,19 @@ function Editor({ tabId, img, px }: { tabId: string; img: GenImage; px: Pixels }
         <IconAction icon={FitToScreenIcon} label={tr('gen.inpaint.fit')} side="top" onClick={fit} testId="mask-fit" />
       </div>
 
-      <div className={cn(PANEL, 'absolute right-4 bottom-4 flex animate-in items-center gap-2 p-1 pl-1 duration-200 fade-in-0')} data-testid="inpaint-actions">
-        <Stepper
-          label={tr('gen.inpaint.strength')}
-          tip={tr('gen.inpaint.strengthHint')}
-          value={strength}
-          min={0.01}
-          max={1}
-          onChange={(v) => set({ strength: v })}
-          testId="mask-strength"
-          className="h-8"
-        />
+      <div className={cn(PANEL, 'absolute right-4 bottom-4 flex animate-in items-center gap-1 p-1 duration-200 fade-in-0')} data-testid="inpaint-actions">
         <Tip label={tr('gen.inpaint.exitKey')}>
           <Button variant="outline" className="h-8 px-3 text-[13px]" onClick={closeInpaint} data-testid="mask-exit">
-
             {tr('gen.inpaint.exit')}
           </Button>
         </Tip>
-        <SpendPopover
-          open={confirm}
-          onCancel={() => setConfirm(false)}
-          anchor={
-            <PopoverAnchor asChild>
-              <span className="flex">
-                <Tip label={empty ? tr('gen.inpaint.paintFirst') : price === PRICE_TOO_LONG ? tr('gen.page.tooLong') : null}>
-                  <span className="flex">
-                    <Button
-                      className="h-8 gap-1.5 pr-1.5 pl-3 text-[13px] font-semibold"
-                      disabled={empty || price === PRICE_TOO_LONG}
-                      onClick={() => setConfirm(true)}
-                      data-testid="inpaint-button"
-                    >
-                      {n > 1 ? tr('gen.inpaint.count', { count: n, v0: n }) : tr('gen.actions.inpaint')}
-                      {price !== PRICE_TOO_LONG && <PricePill n={price} tone="on" testId="inpaint-price" />}
-                    </Button>
-                  </span>
-                </Tip>
-              </span>
-            </PopoverAnchor>
-          }
-        >
-          <SpendConfirm
-            title={tr('gen.actions.inpaint')}
-            desc={tr('gen.inpaint.description', { v0: s.prefill ? tr('gen.inpaint.preserveOpaque') : '', v1: n > 1 ? tr('gen.actions.countSuffix', { v0: n }) : '' })}
-            label={tr('gen.actions.inpaint')}
-            price={price}
-            onRun={() => void runInpaint()}
-            onCancel={() => setConfirm(false)}
-            align="end"
-            ids={{ box: 'inpaint-confirm', cancel: 'inpaint-cancel', run: 'inpaint-run' }}
-          />
-        </SpendPopover>
+        <Tip label={empty ? tr('gen.inpaint.paintFirst') : null}>
+          <span className="flex">
+            <Button className="h-8 px-3 text-[13px] font-semibold" disabled={empty} onClick={finishInpaint} data-testid="mask-done">
+              {tr('gen.inpaint.done')}
+            </Button>
+          </span>
+        </Tip>
       </div>
     </DialogContent>
   )

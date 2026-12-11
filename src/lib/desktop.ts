@@ -1,4 +1,7 @@
+export type Platform = 'win' | 'mac' | 'linux'
+
 export interface DesktopApp {
+  platform: Platform
   setTheme(theme: { shell: string; symbol: string }): void
   setLanguage(lang: 'zh' | 'en'): void
   /** Tokens must remain in OS-encrypted storage; reject writes when OS encryption is unavailable. */
@@ -22,6 +25,19 @@ export interface DesktopApp {
 }
 
 export const desktop: DesktopApp | undefined = typeof window !== 'undefined' ? (window as { peApp?: DesktopApp }).peApp : undefined
+
+/** Browsers report e.g. "macOS" / "Windows" / "Linux" (userAgentData) or "MacIntel" / "Win32" / "iPhone" (navigator.platform); Apple devices count as mac. */
+export function platformOf(name: string): Platform {
+  if (/^(mac|iphone|ipad|ipod|ios)/i.test(name)) return 'mac'
+  if (/^win/i.test(name)) return 'win'
+  return 'linux'
+}
+
+/** Marks <html data-platform="win|mac|linux"> for platform-specific styles; it changes nothing by itself. */
+export function markPlatform(root: HTMLElement = document.documentElement) {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+  root.dataset.platform = desktop?.platform ?? platformOf(nav.userAgentData?.platform || nav.platform || '')
+}
 
 /** Electron requires hex colors; CSS tokens may use oklch. */
 function toHex(color: string, ctx: CanvasRenderingContext2D): string {

@@ -129,7 +129,7 @@ export function DiscoverTree({
             href="#/settings"
             onClick={(e) => {
               e.preventDefault()
-              openSettings('content')
+              openSettings('general')
             }}
             className="whitespace-nowrap underline-offset-2 hover:text-ink-1 hover:underline"
             data-testid="discover-to-settings"

@@ -2,7 +2,7 @@
   "actions": {
     "upscaleDesc": "Upscale this image by 2× and add it to history",
     "enhanceDesc": "Upscale and redraw details using the current prompt and parameters, then add the result to history",
-    "variationsDesc": "Generate similar images from this image and add them to history",
+    "variationsDesc": "Generate similar images from this image",
     "removeBgDesc": "Remove the background, keep the characters, and add the result to history",
     "lineartDesc": "Trace this image as line art and add the result to history",
     "sketchDesc": "Turn this image into a sketch and add the result to history",
@@ -70,8 +70,8 @@
     "agentTitle": "AI agent requests generation",
     "generateCount_one": "Generate {{v0}} image",
     "generateCount_other": "Generate {{v0}} images",
-    "description_one": "Generate an image using the current prompt and parameters and add it to history",
-    "description_other": "Generate {{count}} images using the current prompt and parameters and add them to history"
+    "description_one": "Generate an image using the current prompt and parameters",
+    "description_other": "Generate {{count}} images using the current prompt and parameters"
   },
   "history": {
     "title": "History",
@@ -91,7 +91,8 @@
     "ai": "AI changes",
     "importedPrompt": "Imported prompt from v{{v0}}",
     "imageCount_one": "{{count}} image",
-    "imageCount_other": "{{count}} images"
+    "imageCount_other": "{{count}} images",
+    "importedImagePrompt": "Imported prompt from this image"
   },
   "refs": {
     "included": "Includes {{v1}}",
@@ -148,16 +149,23 @@
     "fit": "Fit to window (Ctrl+0)",
     "strength": "Inpaint strength",
     "strengthHint": "Lower strength keeps the result closer to the original; price scales with strength",
-    "exitKey": "Exit inpainting (Esc)",
+    "exitKey": "Exit without saving mask changes (Esc)",
     "exit": "Exit",
     "paintFirst": "Paint the area to redraw first",
-    "description": "Redraw the painted area using the editor’s current prompt and parameters{{v0}}, then add the result to history as a new version{{v1}}.",
+    "description": "Redraw the painted area of the original using the editor’s current prompt and parameters{{v1}}{{v0}}.",
     "preserveOpaque": ", keeping opaque areas of the original unchanged",
     "prefilled": "Mask filled from transparent areas",
     "zoomIn": "Zoom in",
     "toolKey": "{{name}} ({{key}}){{hint}}",
     "count_one": "Inpaint {{v0}} image",
-    "count_other": "Inpaint {{v0}} images"
+    "count_other": "Inpaint {{v0}} images",
+    "swap": "Swap with the large image",
+    "newImage": "New",
+    "strengthShort": "Strength",
+    "editMask": "Edit mask",
+    "end": "End inpainting",
+    "cannot": "Cannot inpaint",
+    "done": "Done"
   },
   "lightbox": {
     "title": "View image",

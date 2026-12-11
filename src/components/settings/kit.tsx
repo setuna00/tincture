@@ -32,17 +32,20 @@ export function Section({ title, sub, testId, jump, children }: { title?: string
   )
 }
 
-export function Row({ label, hint, note, indent, children }: {
+export function Row({ label, hint, note, aside, indent, children }: {
   label: string
   hint?: string
   note?: string
+  /** A second note that folds in and out with `show`. */
+  aside?: { text: string; show: boolean; testId?: string }
   indent?: boolean
   children: (ids: { labelId: string; describedBy?: string }) => ReactNode
 }) {
   const labelId = useId()
   const hintId = useId()
   const noteId = useId()
-  const describedBy = [hint && hintId, note && noteId].filter(Boolean).join(' ') || undefined
+  const asideId = useId()
+  const describedBy = [hint && hintId, note && noteId, aside?.show && asideId].filter(Boolean).join(' ') || undefined
   return (
     <div className={cn('flex items-start gap-6 px-4 py-3 max-md:flex-col max-md:gap-2', indent && 'pl-10')}>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -53,6 +56,14 @@ export function Row({ label, hint, note, indent, children }: {
           </span>
         )}
         {note && <span id={noteId} className="text-[12px] text-ink-3">{note}</span>}
+        {aside && (
+          // -mt-1 cancels the column gap while folded; the inner pt-1 restores it when open.
+          <div className="-mt-1">
+            <Collapse open={aside.show} testId={aside.testId}>
+              <span id={asideId} className="block pt-1 text-[12px] text-ink-3">{aside.text}</span>
+            </Collapse>
+          </div>
+        )}
       </div>
       <div className="shrink-0 pt-0.5">{children({ labelId, describedBy })}</div>
     </div>

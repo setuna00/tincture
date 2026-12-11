@@ -13,6 +13,7 @@ if (process.argv.includes('--pe-dark')) {
 }
 
 contextBridge.exposeInMainWorld('peApp', {
+  platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux',
   setTheme: (theme) => ipcRenderer.send('pe:theme', theme),
   setLanguage: (lang) => ipcRenderer.send('pe:language', lang),
   token: {

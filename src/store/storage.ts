@@ -503,6 +503,8 @@ function enqueue(run: Op['run'], category?: Op['category']) {
 interface Bootstrap {
   libraryId: string
   dir: string
+  /** 'server' = Docker: the library folder is fixed by the server and cannot be changed or revealed. */
+  mode?: 'local' | 'server'
   empty: boolean
   kv: Record<string, string>
   imageTabs: string[]
@@ -560,6 +562,7 @@ export async function startStorage(onMigrate?: () => (done: number, total: numbe
 }
 
 export const libraryDir = () => boot?.dir ?? ''
+export const serverMode = () => boot?.mode === 'server'
 
 export async function changeLibraryDir(dir: string): Promise<{ dir: string } | { error: string }> {
   // Recheck on resumption so a concurrent write or switch cannot slip past the drain.

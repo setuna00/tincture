@@ -4,19 +4,20 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { LightboxShell } from '@/components/lightbox-shell'
 import { Icon } from '@/components/icon'
 import { Dialog } from '@/components/ui/dialog'
-import { imageUrl, useGen, useSelectedImage, useShownHistory, type GenImage } from '@/store/gen'
+import { imageUrl, useGen, useShownHistory, type GenImage } from '@/store/gen'
 import { useNai } from '@/store/nai'
 import { useLightbox } from '@/store/right-panel'
-import { useVersions } from '@/store/versions'
+import { useImageVersion } from '@/store/versions'
 import { MissingFile } from '@/components/gallery/missing'
 import { badgeOf } from './action-meta'
 import { canDragOut, dragOutProps } from './drag-out'
 import { historyOrder } from './history-nav'
+import { useShownImage } from './inpaint-panel'
 import { transparencyStyle, useZoomPan } from './zoom-pan'
 
 export function GenLightbox({ docId, children }: { docId: string; children: ReactNode }) {
   const open = useLightbox((s) => s.open)
-  const img = useSelectedImage(docId)
+  const img = useShownImage(docId)
   useEffect(() => {
     if (open && !img) useLightbox.setState({ open: false })
   }, [open, img])
@@ -63,12 +64,11 @@ function Stage({ img, onClose, testId }: { img: GenImage; onClose: () => void; t
 
 function Body({ docId }: { docId: string }) {
   useTranslation()
-  const img = useSelectedImage(docId)!
+  const img = useShownImage(docId)!
   const list = useShownHistory(docId)
-  const versions = useVersions((s) => s.byDoc[docId])
-  const order = useMemo(() => historyOrder(list ?? [], versions), [list, versions])
+  const order = useMemo(() => historyOrder(list ?? []), [list])
   const at = order.findIndex((x) => x.id === img.id)
-  const v = img.versionId ? versions?.find((x) => x.id === img.versionId) : undefined
+  const v = useImageVersion(docId, img)
   const badge = badgeOf(img)
   return (
     <LightboxContent

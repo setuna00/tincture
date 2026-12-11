@@ -37,7 +37,7 @@
     "collectionNameEGRainyRooftop": "合集名，例：雨夜屋顶",
     "drawFromTopToBottom": "从上往下抽",
     "tagTagPoolArtistArtistPoolArtistNamesExport": "tag = 普通池；artist = 画师池（tags 写画师名，导出成 artist:名字）；char = 角色池（tags 写角色 tag，抽到一个角色导出一个角色框）",
-    "artistPoolNoneNoWeightsMainFirstArtist1": "画师池：none 都不加；main 第 1 位用「主」、其余用「其余」；rand 每位在范围内随机取（数值见设置「高级」）",
+    "artistPoolNoneNoWeightsMainFirstArtist1": "画师池：none 都不加；main 第 1 位用「主」、其余用「其余」；rand 每位在范围内随机取（数值见设置「编辑器」）",
     "characterPoolRandomlyChooseAGenderFromTheseOptions": "角色池：性别在这几个里随机；canon = 角色本来的性别；对象 = 扩展性别（导出时 girl / boy 后面再加 tags，伪娘 = { gender: male, tags: [otoko no ko] }）",
     "characterPoolChildTagPoolsDrawnOnceForEach": "角色池：挂在下面的普通池，每个抽到的角色各抽一次（例：衣服、表情）"
   },

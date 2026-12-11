@@ -78,7 +78,7 @@ const docSettings = () =>
   })
 const globalNsfw = async (on) => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   const g = page.getByTestId('set-nsfw')
   await g.waitFor()
   if (((await g.getAttribute('aria-checked')) === 'true') !== on) await g.click()

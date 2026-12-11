@@ -40,7 +40,7 @@ export interface RandomRule {
   count: Count
   popularity: number
   weight?: ArtistWeight
-  /** Missing = follow Settings → Advanced (prefs.artistWeights); range 0.1–2, step 0.05. */
+  /** Missing = follow Settings → Editor (prefs.artistWeights); range 0.1–2, step 0.05. */
   weightMain?: number
   /** Main mode's weight for every artist after the first; missing = follow settings. */
   weightRest?: number

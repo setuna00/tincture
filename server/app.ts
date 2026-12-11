@@ -2,6 +2,7 @@
 // Bind writes to the database ID and canonical directory so copied libraries reject stale pages.
 // Reject test cookies outside test mode so misdirected tests cannot modify the real library.
 // The desktop shell sets a per-launch session cookie; with it configured, /api answers only Tincture's own window.
+// Server mode (Docker) fixes the library folder and turns off features that act on the host machine.
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -145,7 +146,8 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     void appendFile(logFile, `${new Date().toISOString()} ${msg}\n`).catch(() => {})
   }
 
-  const settings = config.test ? {} : readSettings(config.appDir)
+  const settings = config.test || config.server ? {} : readSettings(config.appDir)
+  const hosts = new Set([...LOCAL_HOSTS, ...(config.allowedHosts ?? [])])
   const main: Scope = { dir: settings.libraryDir ?? config.defaultLibraryDir, lib: null, opening: null }
   const tests = new Map<string, Scope>()
 
@@ -184,8 +186,8 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     reply.header('x-content-type-options', 'nosniff')
     const site = req.headers['sec-fetch-site']
     if (site && site !== 'same-origin' && site !== 'none') return reply.code(403).send()
-    const host = (req.headers.host ?? '').replace(/:\d+$/, '')
-    if (!LOCAL_HOSTS.has(host)) return reply.code(403).send()
+    const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
+    if (!hosts.has(host)) return reply.code(403).send()
     if (!config.test && cookie(req, TEST_COOKIE) !== undefined) return reply.code(403).send({ message: '不是测试模式' })
     // Other local processes and Windows accounts can reach 127.0.0.1; only the desktop window holds this HttpOnly cookie.
     if (config.sessionKey && /^\/api(\/|\?|$)/.test(req.url) && !sameSecret(cookie(req, SESSION_COOKIE), config.sessionKey)) return reply.code(401).send({ message: 'Unauthorized' })
@@ -221,7 +223,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       return reply.code(503).send({ message: err.message, dir: scopeOf(req).dir, code: err.code })
     }
     reply.header('cache-control', 'no-store')
-    return { libraryId: lib.writeId, dir: lib.dir, empty: lib.isEmpty(), kv: lib.kvAll(), imageTabs: lib.imageTabs() }
+    return { libraryId: lib.writeId, dir: lib.dir, mode: config.server ? 'server' : 'local', empty: lib.isEmpty(), kv: lib.kvAll(), imageTabs: lib.imageTabs() }
   })
 
   app.get<{ Params: { key: string } }>('/api/kv/:key', async (req, reply) => {
@@ -247,7 +249,10 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   app.get<{ Params: { id: string } }>('/api/images/:id', async (req, reply) => sendFile(reply, (await libOf(req)).imageFile(req.params.id)))
 
-  app.get<{ Querystring: { path?: string } }>('/api/agent/file', async (req, reply) => {
+  if (config.server) {
+    // Paths would name files inside the server, so agents must reference library images by image_id.
+    app.get('/api/agent/file', async (_req, reply) => reply.code(404).send({ message: 'Local file paths are not available in server mode; use image_id.' }))
+  } else app.get<{ Querystring: { path?: string } }>('/api/agent/file', async (req, reply) => {
     const file = req.query.path
     if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0') ||
         (process.platform === 'win32' && !/^[a-z]:[/\\][^:]*$/i.test(file)) || /^[/\\]{2}/.test(file))
@@ -377,38 +382,47 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   app.get('/api/library', async (req) => ({ dir: scopeOf(req).dir, defaultDir: defaultDirOf(req) }))
 
-  app.post<{ Body: { dir?: string } }>('/api/library', async (req) => {
-    const current = await writable(req)
-    const s = scopeOf(req)
-    const dir = await checkLibraryDir(req.body?.dir ?? '', config.test ? config.testRoot ?? config.defaultLibraryDir : undefined)
-    if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
-    if (path.resolve(dir) === path.resolve(s.dir)) return { dir: s.dir }
-    const next = openLibrary(dir, 400)
-    try {
-      await next.tidy()
-      if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
-      if (!config.test) writeSettings(config.appDir, { ...readSettings(config.appDir), libraryDir: dir === config.defaultLibraryDir ? undefined : dir })
-    } catch (error) {
-      next.close()
-      throw error
-    }
-    s.lib = next
-    s.dir = dir
-    current.close()
-    return { dir }
-  })
+  // The library folder is fixed by the server's PE_LIBRARY_DIR (a mounted volume) and cannot be revealed on the viewer's machine.
+  if (config.server) {
+    const off = async (_req: FastifyRequest, reply: FastifyReply) => reply.code(404).send({ message: '服务器模式下不可用', code: 'SERVER_MODE' })
+    app.post('/api/library', off)
+    app.post('/api/library/reveal', off)
+  } else registerLibraryRoutes()
 
-  app.post('/api/library/reveal', async (req) => {
-    await writable(req)
-    const dir = scopeOf(req).dir
-    if (config.test) return { dir }
-    if (hooks.reveal) await hooks.reveal(dir)
-    else {
-      const cmd = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
-      spawn(cmd, [dir], { detached: true, stdio: 'ignore' }).unref()
-    }
-    return { dir }
-  })
+  function registerLibraryRoutes() {
+    app.post<{ Body: { dir?: string } }>('/api/library', async (req) => {
+      const current = await writable(req)
+      const s = scopeOf(req)
+      const dir = await checkLibraryDir(req.body?.dir ?? '', config.test ? config.testRoot ?? config.defaultLibraryDir : undefined)
+      if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
+      if (path.resolve(dir) === path.resolve(s.dir)) return { dir: s.dir }
+      const next = openLibrary(dir, 400)
+      try {
+        await next.tidy()
+        if (s.lib !== current) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
+        if (!config.test) writeSettings(config.appDir, { ...readSettings(config.appDir), libraryDir: dir === config.defaultLibraryDir ? undefined : dir })
+      } catch (error) {
+        next.close()
+        throw error
+      }
+      s.lib = next
+      s.dir = dir
+      current.close()
+      return { dir }
+    })
+
+    app.post('/api/library/reveal', async (req) => {
+      await writable(req)
+      const dir = scopeOf(req).dir
+      if (config.test) return { dir }
+      if (hooks.reveal) await hooks.reveal(dir)
+      else {
+        const cmd = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+        spawn(cmd, [dir], { detached: true, stdio: 'ignore' }).unref()
+      }
+      return { dir }
+    })
+  }
 
   app.post('/api/migrate/begin', async (req) => ({ token: await (await writable(req)).beginMigration() }))
 

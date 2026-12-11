@@ -94,6 +94,37 @@ export function revertToVersion(store: DocStore, v: DocVersion) {
   toast(tr('gen.history.importedPrompt', { v0: v.n }), { id: `revert-${v.docId}`, action: { label: tr('common.undo'), onClick: undo } })
 }
 
+/** The version an image shows as its own: an inpaint roll by the prompt it was sent with (null when that prompt is no version), anything
+ * else by its stored versionId. The info bar, thumbnails and the strip's segments all read it from here; the stored versionId stays. */
+export function imageVersion(img: Pick<GenImage, 'label' | 'doc' | 'versionId'>, list: readonly DocVersion[] | undefined): DocVersion | null {
+  if (!list) return null
+  if (img.label === 'inpaint') return findVersion(list, img.doc) ?? null
+  return (img.versionId && list.find((v) => v.id === img.versionId)) || null
+}
+
+export function useImageVersion(docId: string, img: GenImage | null): DocVersion | null {
+  const list = useVersions((s) => s.byDoc[docId])
+  return useMemo(() => (img ? imageVersion(img, list) : null), [img, list])
+}
+
+/** What "Import prompt" brings back for an image: an inpaint result keeps its own prompt (it made no version), otherwise the version. */
+export type PromptSource = { v: DocVersion } | { img: GenImage }
+export function promptSource(img: GenImage | null, v: DocVersion | null): PromptSource | null {
+  if (img?.label === 'inpaint' && (!v || versionKey(img.doc) !== versionKey(v.snapshot))) return { img }
+  return v ? { v } : null
+}
+export const isCurrentPrompt = (doc: Doc, p: PromptSource) => versionKey(doc) === versionKey('v' in p ? p.v.snapshot : p.img.doc)
+
+export function importPrompt(store: DocStore, p: PromptSource) {
+  if ('v' in p) return revertToVersion(store, p.v)
+  const before = store.getState().doc
+  if (isCurrentPrompt(before, p)) return
+  store.getState().replaceDoc({ ...structuredClone(p.img.doc), meta: before.meta })
+  const after = store.getState().doc
+  const undo = () => undoIfUnchanged(store, after, () => store.getState().replaceDoc(before))
+  toast(tr('gen.history.importedImagePrompt'), { id: `revert-${p.img.tabId}`, action: { label: tr('common.undo'), onClick: undo } })
+}
+
 export async function adoptLegacyImages(docId: string, images: GenImage[]): Promise<GenImage[]> {
   if (!BROWSER_ONLY) return images
   const orphans = images.filter((x) => !x.versionId && !x.label)

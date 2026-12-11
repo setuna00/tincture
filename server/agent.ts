@@ -86,7 +86,7 @@ const randomRuleProps = {
     description: 'How many to draw: a number, or [min, max]. Character kind always draws 1.',
   },
   popularity: { type: 'number', minimum: -1, maximum: 1, description: 'Draw method: 0 = every candidate equally likely; 1 = the 1st ranked is 100× as likely as the 100th; below 0 favors the less known.' },
-  weight: { enum: ['none', 'main', 'rand'], description: "Artist kind: none = no weights; main = the first artist gets weight_main, the others weight_rest; rand = each artist gets a random weight in weight_range. Omitted values follow the user's settings (Settings → Advanced; defaults main 0.45, rest 0.35, range [0.25, 0.45], tuned for V5); set them only when the user asks for specific numbers." },
+  weight: { enum: ['none', 'main', 'rand'], description: "Artist kind: none = no weights; main = the first artist gets weight_main, the others weight_rest; rand = each artist gets a random weight in weight_range. Omitted values follow the user's settings (Settings → Editor; defaults main 0.45, rest 0.35, range [0.25, 0.45], tuned for V5); set them only when the user asks for specific numbers." },
   weight_main: { ...weightValue, description: "Artist kind, weight main: the first artist's weight (step 0.05; omit = user's setting)." },
   weight_rest: { ...weightValue, description: "Artist kind, weight main: every other artist's weight (step 0.05; omit = user's setting)." },
   weight_range: { type: 'array', items: weightValue, minItems: 2, maxItems: 2, description: "Artist kind, weight rand: [low, high] (step 0.05; omit = user's setting)." },

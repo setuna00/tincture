@@ -38,9 +38,10 @@ vi.mock('electron', () => ({
     webRequest: { onBeforeSendHeaders: vi.fn() }, setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(),
   } },
   safeStorage: {
-    isEncryptionAvailable: () => true,
-    encryptString: (s: string) => Buffer.from(s.split('').reverse().join('')),
-    decryptString: (b: Buffer) => b.toString().split('').reverse().join(''),
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (s: string) => Buffer.from(s.split('').reverse().join('')),
+    decryptStringAsync: async (b: Buffer) => ({ result: b.toString().split('').reverse().join(''), shouldReEncrypt: false }),
+    getSelectedStorageBackend: () => 'unknown',
   },
 }))
 
@@ -78,14 +79,14 @@ it('ignores a late acknowledgement after reopening and closing again', () => {
   expect(win.close).toHaveBeenCalledTimes(1)
 })
 
-it.each(['token', 'ai-keys'])('protects %s IPC reads and writes from foreign or missing frames', (key) => {
+it.each(['token', 'ai-keys'])('protects %s IPC reads and writes from foreign or missing frames', async (key) => {
   const get = handlers.get(`pe:${key}-get`)!
   const set = handlers.get(`pe:${key}-set`)!
-  set(page, 'saved-value')
-  expect(get(page)).toBe('saved-value')
+  await set(page, 'saved-value')
+  expect(await get(page)).toBe('saved-value')
   for (const sender of [{ senderFrame: { url: 'https://app.test/' } }, {}]) {
-    expect(get(sender)).toBe('')
+    expect(await get(sender)).toBe('')
     expect(() => set(sender, 'replacement')).toThrow('不认这个请求')
-    expect(get(page)).toBe('saved-value')
+    expect(await get(page)).toBe('saved-value')
   }
 })

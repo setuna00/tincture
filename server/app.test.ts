@@ -795,3 +795,46 @@ describe('问 AI 的对话', () => {
     expect((await app.inject({ method: 'GET', url: '/api/chats', headers: H })).statusCode).toBe(400)
   })
 })
+
+describe('server mode (Docker)', () => {
+  it('without the new settings: local mode, loopback hosts only, settings.json still chooses the library', async () => {
+    expect(await boot()).toMatchObject({ mode: 'local' })
+    expect((await app.inject({ method: 'GET', url: '/api/library', headers: { host: 'nas.local:4520' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: '/api/library/reveal', headers: H })).statusCode).toBe(409)
+  })
+
+  it('PE_ALLOWED_HOSTS adds host names; others are still refused', async () => {
+    await app.close()
+    app = await buildApp({ ...config, allowedHosts: ['nas.local', '192.168.1.5'] })
+    const get = (host: string) => app.inject({ method: 'GET', url: '/api/library', headers: { host } })
+    expect((await get('nas.local:4520')).statusCode).toBe(200)
+    expect((await get('NAS.local')).statusCode).toBe(200)
+    expect((await get('192.168.1.5:4520')).statusCode).toBe(200)
+    expect((await get('127.0.0.1:4520')).statusCode).toBe(200)
+    expect((await get('evil.example:4520')).statusCode).toBe(403)
+  })
+
+  it('fixes the library folder, turns off switching, reveal and local file reads, and reports mode', async () => {
+    const other = path.join(root, 'other')
+    mkdirSync(path.join(root, 'app'), { recursive: true })
+    writeFileSync(path.join(root, 'app', 'settings.json'), JSON.stringify({ libraryDir: other }))
+    await app.close()
+    app = await buildApp({ ...config, server: true })
+    const b = await boot()
+    expect(b).toMatchObject({ mode: 'server', dir: config.defaultLibraryDir })
+    const lib = b.libraryId as string
+    const post = (url: string, payload?: object) => app.inject({ method: 'POST', url, headers: { ...H, 'x-pe-library': lib }, ...(payload ? { payload } : {}) })
+    for (const r of [await post('/api/library', { dir: other }), await post('/api/library/reveal')]) {
+      expect(r.statusCode).toBe(404)
+      expect(r.json()).toMatchObject({ code: 'SERVER_MODE' })
+    }
+    expect(existsSync(other)).toBe(false)
+    const file = path.join(root, 'ref.png')
+    writeFileSync(file, png(8))
+    const read = await app.inject({ url: '/api/agent/file', query: { path: file }, headers: H })
+    expect(read.statusCode).toBe(404)
+    expect(read.json().message).toContain('image_id')
+    expect((await postImage(lib, 'img_srv')).statusCode).toBe(201)
+    expect((await app.inject({ url: '/api/images/img_srv', headers: H })).statusCode).toBe(200)
+  })
+})

@@ -1,5 +1,5 @@
 import { t as tr } from '@/i18n'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Add01Icon, ArrowDown01Icon, Copy01Icon, Exchange01Icon } from '@hugeicons/core-free-icons'
 import { toast } from 'sonner'
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { newRuleId, newServiceId, presetOf, serviceKey, useAi, type AgentGen, type AgentMode, type AiPresetId, type AiRule, type AiServiceConf } from '@/store/ai'
 import { useAgentConn, type AgentConn } from '@/store/agent'
+import { useNai } from '@/store/nai'
 import { formatTime } from '@/lib/format-time'
 import { usePrefs, type ChatEntry, type ChatSendKey } from '@/store/prefs'
 import { confirmChange } from '@/store/confirm'
@@ -24,6 +25,7 @@ export function AiSettings() {
   const rules = useAi((s) => s.rules)
   const [openId, setOpenId] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
+  const naiNoneId = useId()
   useEffect(() => {
     const st = useAi.getState()
     for (const s of st.services) if (!st.conn[s.id] && serviceKey(s)) void st.check(s.id)
@@ -39,6 +41,9 @@ export function AiSettings() {
   }
   const nai = services.filter((s) => s.preset === 'novelai')
   const others = services.filter((s) => s.preset !== 'novelai')
+  const tokenUsable = useNai((s) => s.token !== '' && !(s.account.status === 'error' && s.account.error === 'unauthorized'))
+  // A jump from "Ask AI" lands on NovelAI when the saved NAI token can serve it.
+  const jumpNai = tokenUsable && !nai.length
   const addRule = () => {
     const r: AiRule = { id: newRuleId(), name: '', body: '', on: true }
     useAi.getState().saveRule(r)
@@ -47,14 +52,14 @@ export function AiSettings() {
   }
   return (
     <Page title="AI" sub={tr('settings.aiHint')} testId="ai-settings">
-      <Section title="NovelAI" sub={tr('settings.naiServiceHint')} testId="ai-services-nai">
+      <Section title="NovelAI" sub={tr('settings.naiServiceHint')} testId="ai-services-nai" jump={jumpNai ? 'true' : undefined}>
         {nai.map((s) => (
           <ServiceRow key={s.id} s={s} open={openId === s.id} onToggle={() => toggle(s.id)} autoFocus={focusId === s.id} onFocused={() => setFocusId(null)} />
         ))}
         {!nai.length && (
           <div className="flex items-center gap-2.5 py-1 pr-3 pl-4" data-testid="ai-nai-none">
-            <span className="text-[13px] text-ink-2">{tr('settings.notAdded')}</span>
-            <Button variant="outline" size="xs" className="ml-auto" onClick={() => addService('novelai')} data-testid="ai-add-nai">
+            <span id={naiNoneId} className="text-[13px] text-ink-2">{tr(tokenUsable ? 'settings.naiTokenUsable' : 'settings.notAdded')}</span>
+            <Button variant="outline" size="xs" className="ml-auto" onClick={() => addService('novelai')} aria-describedby={naiNoneId} data-testid="ai-add-nai">
               <Icon icon={Add01Icon} size={14} />
               {tr('settings.addNovelAi')}
             </Button>
@@ -65,7 +70,7 @@ export function AiSettings() {
         {others.map((s) => (
           <ServiceRow key={s.id} s={s} open={openId === s.id} onToggle={() => toggle(s.id)} autoFocus={focusId === s.id} onFocused={() => setFocusId(null)} />
         ))}
-        <div className="flex px-3 py-1" data-jump-target>
+        <div className="flex px-3 py-1" data-jump-target={jumpNai ? undefined : true}>
           <Button variant="ghost" size="xs" className="text-ink-2" onClick={() => addService()} data-testid="ai-add-service">
             <Icon icon={Add01Icon} size={14} />
             {tr('settings.addService')}
@@ -218,14 +223,14 @@ function AgentSettings() {
           </div>
         </div>
         <div className="border-t border-line">
-          <Row label={tr('settings.onDocumentEdit')} hint={AGENT_MODE_HINT[agent.mode]} note={tr('settings.listApplyHint')} indent>
+          <Row label={tr('settings.onDocumentEdit')} hint={AGENT_MODE_HINT[agent.mode]} note={tr('settings.listApplyHint')} aside={{ text: tr('settings.hiddenApplyHint'), show: agent.mode === 'preview', testId: 'agent-mode-hidden' }} indent>
             {({ labelId, describedBy }) => (
               <Seg aria-labelledby={labelId} aria-describedby={describedBy} value={agent.mode} onChange={(mode) => setAgent({ mode })} options={{ preview: tr('settings.previewFirst'), direct: tr('settings.applyDirectly') }} testId="agent-mode" />
             )}
           </Row>
         </div>
         <div className="border-t border-line">
-          <Row label={tr('settings.onGenerate')} hint={AGENT_GEN_HINT[agent.gen]} indent>
+          <Row label={tr('settings.onGenerate')} hint={AGENT_GEN_HINT[agent.gen]} aside={{ text: tr('settings.hiddenGenerateHint'), show: agent.gen === 'confirm', testId: 'agent-gen-hidden' }} indent>
             {({ labelId, describedBy }) => (
               <Seg aria-labelledby={labelId} aria-describedby={describedBy} value={agent.gen} onChange={(gen) => setAgent({ gen })} options={{ confirm: tr('settings.confirmEveryTime'), direct: tr('settings.generateDirectly') }} testId="agent-gen" />
             )}

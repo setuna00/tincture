@@ -28,10 +28,14 @@ export type AccountState =
   | { status: 'ok'; account: NaiAccount }
   | { status: 'error'; error: 'unauthorized' | 'network' | 'server'; account?: NaiAccount }
 
+export type TokenRejection = 'unauthorized' | 'network' | 'server'
+
 interface NaiState extends NaiSettings {
   account: AccountState
   set(patch: Partial<Omit<NaiSettings, 'token'>>): void
   setToken(token: string): void
+  /** Check a token with NAI first; the stored token changes only when NAI accepts it and `wanted()` still holds ('stale' otherwise). */
+  replaceToken(token: string, wanted?: () => boolean): Promise<'ok' | 'stale' | TokenRejection>
   refresh(): Promise<void>
 }
 
@@ -63,6 +67,19 @@ export const useNai = create<NaiState>()(
         const next = token.trim()
         if (next !== get().token) set({ token: next, account: { status: 'none' } })
         void get().refresh()
+      },
+      replaceToken: async (token, wanted = () => true) => {
+        const next = token.trim()
+        try {
+          const account = await fetchSubscription(next)
+          if (!wanted()) return 'stale'
+          ++seq // A refresh of the old token still in flight must not overwrite the new account.
+          set({ token: next, account: { status: 'ok', account } })
+          return 'ok'
+        } catch (e) {
+          const kind = e instanceof NaiError ? e.kind : 'network'
+          return kind === 'unauthorized' || kind === 'network' ? kind : 'server'
+        }
       },
       refresh: async () => {
         const token = get().token

@@ -1,6 +1,6 @@
 // Keep the network abort even with a fake fetch: a mock miss must never reach paid NovelAI endpoints.
 import { chromium } from '@playwright/test'
-import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { E2E_URL, isolate, resetStore, unfoldHistory } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const browser = await chromium.launch()
@@ -50,6 +50,7 @@ async function open(prefs = {}) {
   await resetStore(page, { theme, prefs: { historyOpen: true, ...prefs }, nai: { state: { token: 'pst-test' }, version: 1 } })
   await page.reload()
   await page.waitForSelector('[data-testid=export-panel]', { timeout: 60000 })
+  await unfoldHistory(page)
   await page.waitForSelector('[data-testid=account-status][data-state=ok]')
   await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
 }
@@ -69,7 +70,7 @@ const price = (await tid('gen-price').innerText()).trim()
 check(Number(price) > 0, `4 张：价格 ${price}`)
 await tid('gen-button').click()
 await page.waitForSelector('[data-testid=gen-confirm]')
-check((await tid('gen-confirm').innerText()).includes('将按当前 prompt 和参数生成 4 张图片，结果加入历史'), '确认框：一句说明带张数')
+check((await tid('gen-confirm').innerText()).includes('将按当前 prompt 和参数生成 4 张图片'), '确认框：一句说明带张数')
 check((await tid('gen-confirm-price').innerText()).trim() === price, `确认框按钮上的价格 = 底栏的 ${price}`)
 check(await tid('gen-confirm-run').evaluate((el) => el === document.activeElement), '确认框：焦点在「生成」上')
 check((await sent()) === 1, '弹确认框时还没发请求')
@@ -165,19 +166,24 @@ check((await tid('gen-confirm').count()) === 0, '生成确认框同样：出完�
 await tid('tool-inpaint').click()
 await tid('inpaint-editor').waitFor()
 await page.evaluate(async () => (await window.__peImport('/src/store/inpaint.ts')).editMask((m) => m.grid.fill(1)))
+await tid('mask-done').click()
+await tid('inpaint-panel').waitFor()
 await page.waitForTimeout(1000)
 const before2 = await sent()
-await tid('inpaint-button').click()
-await tid('inpaint-confirm').waitFor()
+check(Number(await tid('gen-price').innerText()) > 0, `重绘：4 张价格 ${await tid('gen-price').innerText()}`)
+await tid('gen-button').click()
+await page.waitForSelector('[data-testid=gen-confirm][data-inpaint]')
 await page.keyboard.press('Enter')
 await page.waitForTimeout(150)
 await page.keyboard.press('Enter')
 await page.waitForTimeout(200)
-check((await tid('inpaint-confirm').count()) === 1 && (await sent()) === before2, '重绘：编辑界面开了 1 秒后点「重绘」，马上 ↵↵ 不跑，确认框还在')
+check((await tid('gen-confirm').count()) === 1 && (await sent()) === before2, '重绘：底栏点「重绘」后马上 ↵↵ 不跑，确认框还在')
 await page.waitForTimeout(300)
 await page.keyboard.press('Enter')
 await idle()
-check((await sent()) === before2 + 1 && (await tid('inpaint-editor').count()) === 0, '重绘：过一会儿 ↵ 才跑')
+check((await sent()) === before2 + 1 && (await tid('inpaint-panel').count()) === 1, '重绘：过一会儿 ↵ 才跑，还在重绘状态')
+await tid('inpaint-panel-end').click()
+await tid('inpaint-panel').waitFor({ state: 'detached' })
 
 await page.evaluate(async () => (await window.__peImport('/src/lib/settings-nav.ts')).openSettings('gen'))
 await page.waitForSelector('[data-testid=set-confirm-spend]')

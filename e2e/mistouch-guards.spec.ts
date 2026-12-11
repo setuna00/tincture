@@ -37,8 +37,12 @@ async function seedHistory(page: Page) {
   })
   await seed(page, 3, { tab })
   await page.reload()
-  await expect(page.getByTestId('history-item')).toHaveCount(3)
+  await expect.poll(() => storedCount(page)).toBe(3)
 }
+
+// Older segments close to a cover, so count what each segment holds.
+const storedCount = async (page: Page) =>
+  (await page.getByTestId('history-segment').evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.count)))).reduce((a, b) => a + b, 0)
 
 for (const [node, count] of [['s:光照', 2], ['c:孤独摇滚！', 1]] as const) {
   test(`移到：${node} 需要先选目的地`, async ({ page }) => {
@@ -142,7 +146,7 @@ test('历史按住 Delete 只删一张，图库按住 F 只收藏一次', async 
   await items.first().click()
   await page.getByTestId('history-list').focus()
   await holdKey(page, 'Delete')
-  await expect(items).toHaveCount(2)
+  await expect.poll(() => storedCount(page)).toBe(2)
   await page.getByTestId('page-gallery').click()
   const cell = page.locator('[data-gid]').first()
   await cell.click()

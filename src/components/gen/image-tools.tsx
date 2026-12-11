@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { t as tr } from '@/i18n'
+import { currentLang, t as tr } from '@/i18n'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
@@ -233,9 +233,10 @@ function ToolButton({
       {...rest}
     >
       {icon && <Icon icon={icon} size={16} className="text-ink-2" />}
-      <span className={cn(more ? '@max-[430px]:hidden' : '@max-[300px]:hidden')}>{name}</span>
+      {/* Narrow: names go first (hover still names them), prices stay; then the More name; below 300 only icons. */}
+      <span className={cn(more ? '@max-[430px]:hidden' : '@max-[530px]:hidden')}>{name}</span>
       {more && <Icon icon={ArrowDown01Icon} size={14} className="text-ink-2" />}
-      {price != null && <PricePill n={price} className="ml-0.5 @max-[530px]:hidden" testId={`${testId}-price`} />}
+      {price != null && <PricePill n={price} className="ml-0.5 @max-[300px]:hidden" testId={`${testId}-price`} />}
     </Button>
   )
 }
@@ -318,6 +319,13 @@ function MoreMenu({
   )
 }
 
+function glueStart(text: string) {
+  const words = [...new Intl.Segmenter(currentLang(), { granularity: 'word' }).segment(text)]
+  let i = words.length - 1
+  while (i > 0 && text.length - words[i].index < 2) i--
+  return words[i]?.index ?? 0
+}
+
 function ToolConfirm({
   action,
   o,
@@ -354,10 +362,24 @@ function ToolConfirm({
   const refs = action === 'enhance' ? refsLine(doc) : action === 'variations' ? refsLine(img.doc) : null
   const name = ACTION_NAME[action]
   const count = action === 'variations' ? variationsCount(img.width, img.height) : 1
+  const desc = ACTION_DESC[action]
+  // Keep the count with the last word (at least two characters, so a one-character Chinese word takes the one before it),
+  // so it never wraps onto a line of its own and never splits a word.
+  const cut = count > 1 ? glueStart(desc) : desc.length
   return (
     <SpendConfirm
       title={name}
-      desc={`${ACTION_DESC[action]}${count > 1 ? tr('gen.actions.countSuffix', { v0: count }) : ''}`}
+      desc={
+        <>
+          {desc.slice(0, cut)}
+          {count > 1 && (
+            <span className="whitespace-nowrap">
+              {desc.slice(cut)}
+              {tr('gen.actions.countSuffix', { v0: count })}
+            </span>
+          )}
+        </>
+      }
       notes={
         <>
           {refs && (

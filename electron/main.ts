@@ -5,9 +5,10 @@ import path from 'node:path'
 import { APP_NAME, APP_PORT, loadConfig, SESSION_COOKIE } from '../server/config.ts'
 import { DragFiles } from './drag-out.ts'
 import { editMenuTemplate } from './edit-menu.ts'
+import { iconFile } from './icon.ts'
 import { languageOf, TEXT, type Lang } from './language.ts'
 import { rendererSource } from './renderer-source.ts'
-import { TokenStore } from './token.ts'
+import { systemCipher, TokenStore } from './token.ts'
 
 const config = loadConfig()
 const port = process.env.PE_PORT ? config.port : APP_PORT
@@ -131,7 +132,7 @@ function trayMenu() {
 }
 function showTray() {
   if (tray) return
-  tray = new Tray(path.join(here, 'icon.ico'))
+  tray = new Tray(iconFile(here, process.platform, 'tray'))
   tray.setToolTip(APP_NAME)
   tray.setContextMenu(trayMenu())
   tray.on('click', () => win && showWindow(win))
@@ -206,22 +207,18 @@ ipcMain.on('pe:close-ready', (e, id: unknown) => {
 })
 
 // OS-backed encryption protects NAI tokens and AI keys; AI keys are serialized as { serviceId: key }.
-const cipher = {
-  available: () => safeStorage.isEncryptionAvailable(),
-  encrypt: (s: string) => safeStorage.encryptString(s),
-  decrypt: (b: Buffer) => safeStorage.decryptString(b),
-}
+const cipher = systemCipher(safeStorage, process.platform)
 const tokens = new TokenStore(path.join(config.appDir, 'nai-token.bin'), cipher)
 const aiKeys = new TokenStore(path.join(config.appDir, 'ai-keys.bin'), cipher)
 ipcMain.handle('pe:token-get', (e) => (fromPage(e) ? tokens.get() : ''))
 ipcMain.handle('pe:token-set', (e, token: unknown) => {
   if (!fromPage(e) || typeof token !== 'string') throw new Error('不认这个请求')
-  tokens.set(token.trim())
+  return tokens.set(token.trim())
 })
 ipcMain.handle('pe:ai-keys-get', (e) => (fromPage(e) ? aiKeys.get() : ''))
 ipcMain.handle('pe:ai-keys-set', (e, keys: unknown) => {
   if (!fromPage(e) || typeof keys !== 'string') throw new Error('不认这个请求')
-  aiKeys.set(keys)
+  return aiKeys.set(keys)
 })
 
 ipcMain.handle('pe:pick-folder', async (e, current: unknown) => {
@@ -298,7 +295,7 @@ async function createWindow(url: string) {
   const work = screen.getPrimaryDisplay().workAreaSize
   const w = new BrowserWindow({
     title: APP_NAME,
-    icon: path.join(here, 'icon.ico'),
+    icon: iconFile(here, process.platform, 'window'),
     ...(state.bounds ?? { width: Math.min(1600, work.width), height: Math.min(1000, work.height) }),
     minWidth: 960,
     minHeight: 600,

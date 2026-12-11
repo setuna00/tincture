@@ -274,7 +274,7 @@ check((await allOf('princess cut').count()) === 1 && (await allOf('smiling').cou
 await page.getByTestId('rail-settings').click()
 await page.getByTestId('app-settings').waitFor()
 check((await page.getByTestId('rail-settings').getAttribute('aria-checked')) === 'true', '竖条上「设置」是选中状态')
-await page.getByTestId('settings-nav-content').click()
+await page.getByTestId('settings-nav-general').click()
 await shot('settings')
 await page.getByTestId('set-nsfw').click()
 await page.waitForTimeout(250)

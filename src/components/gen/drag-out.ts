@@ -119,8 +119,9 @@ async function fileFor(img: GenImage, taken: Set<string>): Promise<string> {
   return api!.write({ key, name, ext: f.ext, bytes: new Uint8Array(await f.blob.arrayBuffer()) })
 }
 
-function sourceImage(el: HTMLElement): HTMLImageElement | undefined {
-  if (el instanceof HTMLImageElement) return el
+/** The element to draw the drag icon from; one marked as another image (the big image while the inpaint source is swapped in) is not used. */
+function sourceImage(el: HTMLElement, img: GenImage | undefined): HTMLImageElement | undefined {
+  if (el instanceof HTMLImageElement) return !el.dataset.id || el.dataset.id === img?.id ? el : undefined
   const imgs = [...el.querySelectorAll('img')].filter((i) => i.complete && i.naturalWidth)
   return imgs[imgs.length - 1]
 }
@@ -136,7 +137,7 @@ async function start(e: ReactDragEvent<HTMLElement>, imgs: GenImage[]) {
   let released = false
   const up = () => (released = true)
   window.addEventListener('pointerup', up, { once: true })
-  const src = sourceImage(e.currentTarget)
+  const src = sourceImage(e.currentTarget, imgs[0])
   try {
     const taken = new Set<string>()
     const paths: string[] = []

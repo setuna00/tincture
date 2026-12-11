@@ -1,5 +1,5 @@
 import { readImageMeta } from './nai-image'
-import { blendInpaint, CELL, featherAlpha, keepCells, resampleMask, type Mask, type Pixels } from './nai-inpaint'
+import { blendInpaint, CELL, featherAlpha, keepCells, maskPixels, resampleMask, type Mask, type Pixels } from './nai-inpaint'
 import { stealthPayload } from './nai-write'
 
 export async function readPixels(blob: Blob, size?: { width: number; height: number }): Promise<Pixels> {
@@ -26,16 +26,9 @@ export async function sourcePng(blob: Blob, size: { width: number; height: numbe
   return c.convertToBlob({ type: 'image/png' })
 }
 
-/** NovelAI masks use output dimensions / 8; painted cells are opaque white and untouched cells transparent. */
 export async function maskPng(m: Mask, size: { width: number; height: number }): Promise<Blob> {
-  const cw = size.width / CELL
-  const ch = size.height / CELL
-  const cells = resampleMask(m, cw, ch)
-  const c = new OffscreenCanvas(cw, ch)
-  const g = c.getContext('2d')!
-  const im = g.createImageData(cw, ch)
-  for (let i = 0; i < cells.length; i++) if (cells[i]) im.data.set([255, 255, 255, 255], i * 4)
-  g.putImageData(im, 0, 0)
+  const c = new OffscreenCanvas(size.width, size.height)
+  c.getContext('2d')!.putImageData(new ImageData(maskPixels(m, size), size.width, size.height), 0, 0)
   return c.convertToBlob({ type: 'image/png' })
 }
 

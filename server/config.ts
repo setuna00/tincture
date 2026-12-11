@@ -36,6 +36,19 @@ export interface Config {
   agentAuth?: boolean
   /** Per-launch secret the desktop shell puts in an HttpOnly cookie; when set, every /api request must carry it. */
   sessionKey?: string
+  /** Server mode (Docker): the library folder is fixed by PE_LIBRARY_DIR and host-only features (folder switch, reveal, local file reads) are off. */
+  server?: boolean
+  /** Listen address; loopback unless PE_HOST says otherwise. */
+  host?: string
+  /** Host names accepted besides the loopback names (lower case, no port). */
+  allowedHosts?: string[]
+}
+
+export const DEFAULT_HOST = '127.0.0.1'
+
+/** PE_ALLOWED_HOSTS: comma or space separated host names or IP literals, without ports; IPv6 in brackets. */
+export function parseAllowedHosts(raw: string | undefined): string[] {
+  return [...new Set((raw ?? '').split(/[\s,]+/).map((h) => h.trim().toLowerCase()).filter(Boolean))]
 }
 
 export const SESSION_COOKIE = 'pe-session'
@@ -71,16 +84,64 @@ function writeAtomic(file: string, text: string) {
   }
 }
 
-/** Windows may redirect Documents to OneDrive; resolve its system location instead of assuming ~/Documents. */
-function documentsDir(): string {
-  if (process.platform === 'win32') {
+/** How default folders are looked up; tests pass a fake. */
+export interface DirProbe {
+  /** Trimmed output of a command, or null when it is missing or fails. */
+  run(cmd: string, args: string[]): string | null
+  /** File contents, or null when it cannot be read. */
+  read(file: string): string | null
+}
+
+const systemProbe: DirProbe = {
+  run: (cmd, args) => {
     try {
-      const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('MyDocuments')"], { encoding: 'utf8', timeout: 10_000, windowsHide: true }).trim()
-      if (out) return out
+      return execFileSync(cmd, args, { encoding: 'utf8', timeout: 10_000, windowsHide: true }).trim()
     } catch {
+      return null
     }
-  }
-  return path.join(os.homedir(), 'Documents')
+  },
+  read: (file) => {
+    try {
+      return readFileSync(file, 'utf8')
+    } catch {
+      return null
+    }
+  },
+}
+
+/** XDG base directory: relative values are invalid per the spec and ignored. */
+function xdgConfigHome(env: NodeJS.ProcessEnv, home: string): string {
+  const dir = env.XDG_CONFIG_HOME
+  return dir && path.posix.isAbsolute(dir) ? dir : path.posix.join(home, '.config')
+}
+
+/** The folder that holds the app folder (settings, agent key, encrypted tokens). Paths use the target platform's rules so tests can simulate any platform. */
+export function appDataRoot(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string {
+  if (platform === 'darwin') return path.posix.join(home, 'Library', 'Application Support')
+  if (platform === 'win32') return env.APPDATA ?? path.win32.join(home, '.config')
+  return xdgConfigHome(env, home)
+}
+
+/** Reads XDG_DOCUMENTS_DIR from user-dirs.dirs; values are "$HOME/…" or absolute. */
+export function parseUserDirs(text: string | null, home: string): string | undefined {
+  const m = text && /^\s*XDG_DOCUMENTS_DIR\s*=\s*"([^"]*)"/m.exec(text)
+  if (!m) return undefined
+  const v = m[1]
+  if (v === '$HOME' || v.startsWith('$HOME/')) return path.posix.join(home, v.slice('$HOME'.length))
+  return path.posix.isAbsolute(v) ? v : undefined
+}
+
+/**
+ * The folder the default library goes into.
+ * Windows may redirect Documents to OneDrive, so ask the system instead of assuming ~/Documents.
+ * macOS: the home folder, because Documents may be synced by iCloud and needs a privacy prompt.
+ * Linux: the localized Documents folder (xdg-user-dirs, e.g. ~/文档), else the home folder.
+ */
+export function libraryParent(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string, probe: DirProbe = systemProbe): string {
+  if (platform === 'win32') return probe.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('MyDocuments')"]) || path.win32.join(home, 'Documents')
+  if (platform === 'darwin') return home
+  const docs = probe.run('xdg-user-dir', ['DOCUMENTS']) || parseUserDirs(probe.read(path.posix.join(xdgConfigHome(env, home), 'user-dirs.dirs')), home)
+  return docs && path.posix.isAbsolute(docs) ? docs : home
 }
 
 /** Cloud synchronization can corrupt SQLite databases and WAL files, so keep the library outside synced folders. */
@@ -99,11 +160,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const test = env.PE_TEST === '1'
   // Tests must override both directories to avoid writing into the real library or app settings.
   if (test && (!env.PE_APP_DIR || !env.PE_LIBRARY_DIR)) throw new Error('PE_TEST=1 时必须设置 PE_APP_DIR 和 PE_LIBRARY_DIR')
-  const appData = env.APPDATA ?? path.join(os.homedir(), '.config')
+  const home = os.homedir()
+  const appData = appDataRoot(process.platform, env, home)
   const appDir = env.PE_APP_DIR ?? adoptLegacyDir(path.join(appData, APP_NAME), LEGACY_NAMES.map((n) => path.join(appData, n)))
   let libraryDir = env.PE_LIBRARY_DIR
   if (!libraryDir) {
-    const [documents, home] = [documentsDir(), os.homedir()]
+    const documents = libraryParent(process.platform, env, home)
     libraryDir = adoptLegacyDir(defaultLibraryDir(documents, home, env), LEGACY_NAMES.map((n) => defaultLibraryDir(documents, home, env, n)))
   }
   return {
@@ -113,6 +175,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     test,
     testRoot: test && env.PE_TEST_ROOT ? path.resolve(env.PE_TEST_ROOT) : undefined,
     agentAuth: !test || env.PE_AGENT_AUTH === '1',
+    ...(env.PE_SERVER === '1' ? { server: true } : {}),
+    ...(env.PE_HOST ? { host: env.PE_HOST } : {}),
+    ...(env.PE_STATIC_DIR ? { staticDir: path.resolve(env.PE_STATIC_DIR) } : {}),
+    ...(parseAllowedHosts(env.PE_ALLOWED_HOSTS).length ? { allowedHosts: parseAllowedHosts(env.PE_ALLOWED_HOSTS) } : {}),
   }
 }
 

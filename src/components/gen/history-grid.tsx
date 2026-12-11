@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { t as tr } from '@/i18n'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useStore } from 'zustand'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { ArrowDown01Icon, Clock01Icon, ImageAdd01Icon } from '@hugeicons/core-free-icons'
@@ -14,9 +14,9 @@ import { NEXT_VERSION, useFollowing, useGen, useShownHistory, useShownSelectedId
 import { usePrefs } from '@/store/prefs'
 import { useHistoryGrid } from '@/store/right-panel'
 import { getDocStore } from '@/store/tabs'
-import { nextVersionN, useMatchedVersion, useVersions } from '@/store/versions'
+import { imageVersion, nextVersionN, useMatchedVersion, useVersions, type DocVersion } from '@/store/versions'
 import { HistoryThumb, MenuItems, Node, Pending } from './history'
-import { importKey, selectVersion, useHistoryGroups, useHistoryMenu, usePendingHistory } from './history-nav'
+import { pendingOpens, segments, selectVersion, useHistoryMenu, usePendingHistory } from './history-nav'
 import { VersionTag } from './version-tag'
 
 const GRID_MIN = 80
@@ -56,12 +56,12 @@ function GridBody({ tabId, docId }: { tabId: string; docId: string }) {
   const following = useFollowing(docId)
   const doc = useStore(getDocStore(tabId), (s) => s.doc)
   const matched = useMatchedVersion(docId, doc)
-  const { group, nextCount, runNew, showNext } = usePendingHistory(docId, matched)
+  const { group, nextCount, label: pendingLabel } = usePendingHistory(docId, matched)
   const gridH = usePrefs((s) => s.historyGridH)
   const scroll = useRef<HTMLDivElement>(null)
   const { target, setTarget, onContextMenu } = useHistoryMenu(list, versions)
 
-  const groups = useHistoryGroups(list, versions, matched, group?.versionId, 'newest')
+  const segs = useMemo(() => segments(list ?? [], versions), [list, versions])
 
   const ready = matched !== undefined && !!versions
   useEffect(() => {
@@ -90,8 +90,8 @@ function GridBody({ tabId, docId }: { tabId: string; docId: string }) {
   }
 
   if (!ready) return null
-  const row = (key: string, node: React.ReactNode, body: React.ReactNode, testId: string, n?: number) => (
-    <section key={key} className="grid grid-cols-[52px_minmax(0,1fr)] gap-3" data-testid={testId} data-version={n}>
+  const row = (key: string, node: React.ReactNode, body: React.ReactNode, testId: string, n?: number, seg?: string) => (
+    <section key={key} className="grid grid-cols-[60px_minmax(0,1fr)] gap-3" data-testid={testId} data-version={n} data-key={seg}>
       <div className="flex items-center" style={{ height: gridH }}>
         {node}
       </div>
@@ -123,48 +123,59 @@ function GridBody({ tabId, docId }: { tabId: string; docId: string }) {
           <div ref={scroll} className="min-h-0 flex-1">
             <ScrollArea className="h-full">
               <div className="flex flex-col gap-3 p-3">
-                {showNext &&
+                {group && pendingOpens(segs, pendingLabel) &&
                   row(
-                    'next',
-                    <Node on={pickedNext} picked={pickedNext} onClick={() => pick(() => (runNew ? useGen.getState().follow(docId) : useGen.getState().select(docId, NEXT_VERSION)))} count={nextCount} testId="history-node-next">
-                      <VersionTag n={nextVersionN(versions)} next current={matched === null} />
-                    </Node>,
-                    runNew ? <Pending docId={docId} thumbH={gridH} current={following} onPick={close} /> : null,
-                    'history-grid-next',
-                  )}
-                {groups.map((g) => {
-                  const v = g.v
-                  return row(
-                    g.key,
-                    v ? (
-                      <Node on={v.id === viewing?.id} picked={!selected && v.id === viewing?.id} onClick={() => pick(() => selectVersion(docId, v))} vid={v.id} count={g.images.length}>
-                        <VersionTag n={v.n} current={v.id === matched?.id} ai={v.kind === 'ai'} />
+                    'pending',
+                    pendingLabel === 'next' ? (
+                      <Node on={pickedNext} picked={false} onClick={() => pick(() => useGen.getState().follow(docId))} count={nextCount} testId="history-node-next">
+                        <VersionTag n={nextVersionN(versions)} next current={matched === null} />
                       </Node>
                     ) : (
-                      g.imported && (
-                        <Node on={g.images.some((x) => x.id === selected)} picked={false} onClick={() => pick(() => useGen.getState().select(docId, g.imported!.id))} count={1} testId="history-node-import">
-                          <span className="flex items-center gap-1">
-                            <Icon icon={ImageAdd01Icon} size={14} />
-
-                            {tr('editor.naiImport.import2')}
-                          </span>
-                        </Node>
-                      )
+                      <SegLabel v={versions.find((v) => v.id === pendingLabel) ?? null} matched={matched} />
+                    ),
+                    <Pending docId={docId} thumbH={gridH} current={following} onPick={close} />,
+                    'history-grid-next',
+                  )}
+                {!group && (matched === null || (matched && !segs.some((s) => s.label === matched.id))) &&
+                  row(
+                    'tail',
+                    matched ? (
+                      <Node on={matched.id === viewing?.id} picked={!selected && matched.id === viewing?.id} onClick={() => pick(() => selectVersion(docId, matched))} vid={matched.id} count={0}>
+                        <VersionTag n={matched.n} current ai={matched.kind === 'ai'} />
+                      </Node>
+                    ) : (
+                      <Node on={pickedNext} picked={pickedNext} onClick={() => pick(() => useGen.getState().select(docId, NEXT_VERSION))} count={0} testId="history-node-next">
+                        <VersionTag n={nextVersionN(versions)} next current />
+                      </Node>
+                    ),
+                    null,
+                    matched ? 'history-grid-tail' : 'history-grid-next',
+                    matched?.n,
+                  )}
+                {[...segs].reverse().map((seg, i) =>
+                  row(
+                    seg.key,
+                    seg.imported ? (
+                      <span className="flex h-7 items-center gap-1 px-1.5 text-[12px] font-semibold whitespace-nowrap text-ink-2" data-testid="history-node-import">
+                        <Icon icon={ImageAdd01Icon} size={14} />
+                        {tr('editor.naiImport.import2')}
+                      </span>
+                    ) : (
+                      <SegLabel v={seg.v} matched={matched} />
                     ),
                     <>
-                      {g.images.map((img) => (
-                        <HistoryThumb key={img.id} img={img} version={v?.n} height={gridH} current={!following && img.id === selected} testId="history-grid-item"
+                      {seg.images.map((img) => (
+                        <HistoryThumb key={img.id} img={img} version={imageVersion(img, versions)?.n} height={gridH} current={!following && img.id === selected} testId="history-grid-item"
                           onClick={() => pick(() => useGen.getState().select(docId, img.id))}
                         />
                       ))}
-                      {group && ((v && group.versionId === v.id) || (group.importId && g.key === importKey(group.importId))) && (
-                        <Pending docId={docId} thumbH={gridH} current={following} onPick={close} />
-                      )}
+                      {group && i === 0 && !pendingOpens(segs, pendingLabel) && <Pending docId={docId} thumbH={gridH} current={following} onPick={close} />}
                     </>,
                     'history-grid-group',
-                    v?.n,
-                  )
-                })}
+                    seg.v?.n,
+                    seg.key,
+                  ),
+                )}
               </div>
             </ScrollArea>
           </div>
@@ -174,5 +185,15 @@ function GridBody({ tabId, docId }: { tabId: string; docId: string }) {
         </ContextMenuContent>
       </ContextMenu>
     </>
+  )
+}
+
+/** A segment's version in the grid: every row is open there, so the label is only a label. */
+function SegLabel({ v, matched }: { v: DocVersion | null; matched: DocVersion | null }) {
+  if (!v) return null
+  return (
+    <span className="flex h-7 items-center px-1.5 text-[12px] font-semibold text-ink-2 tabular-nums" data-testid="history-node" data-vid={v.id}>
+      <VersionTag n={v.n} current={v.id === matched?.id} ai={v.kind === 'ai'} />
+    </span>
   )
 }

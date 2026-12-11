@@ -170,8 +170,12 @@ const changes = async () => {
   await page.waitForTimeout(250)
   return t
 }
-const groups = () => page.getByTestId('history-group').evaluateAll((els) => els.map((e) => ({ v: e.dataset.version, n: e.querySelectorAll('[data-testid=history-item]').length })))
-const node = (n) => page.locator(`[data-testid=history-group][data-version="${n}"] [data-testid=history-node]`)
+// The strip is in time order with a segment per prompt version in a row (older segments closed): count what each segment holds.
+const groups = () => runs()
+const runs = () => page.locator('[data-testid=history-segment], [data-testid=history-group-tail]').evaluateAll((els) =>
+  els.map((e) => ({ v: e.dataset.version, n: Number(e.dataset.count ?? 0) })),
+)
+const node = (n) => page.locator(`:is([data-testid=history-segment], [data-testid=history-group-tail])[data-version="${n}"] :is([data-testid=history-seg-head], [data-testid=history-node])`).first()
 const scrollTop = () => page.getByTestId('gen-scroll').locator('[data-slot=scroll-area-viewport]').evaluate((el) => el.scrollTop)
 const dotOn = () =>
   page.evaluate(() => {
@@ -370,7 +374,7 @@ if (!only || only.includes('flow')) {
   check(g[2].v === '3' && g[2].n === 1 && g.length === 3, `AI 改完接着出图：图挂在 v3 下（${JSON.stringify(g)}）`)
   await clip(page.getByTestId('gen-history'), 'history-groups')
 
-  await page.locator('[data-testid=history-group][data-version="1"] [data-testid=history-item]').first().click()
+  await page.locator('[data-testid=history-segment][data-version="1"] [data-testid=history-item]').first().click()
   await page.waitForTimeout(200)
   check((await page.getByTestId('version-bar-n').innerText()) === 'v1', '点 v1 的图：信息条 v1（只是看，编辑器不变）')
   check((await chip('snow').count()) === 1 && (await dotOn()) === '3', '点图不改编辑器：● 还在 v3')
@@ -385,7 +389,7 @@ if (!only || only.includes('flow')) {
   check((await chip('snow').count()) === 1 && (await dotOn()) === '3', 'Ctrl+Z 一步撤回（● 回到 v3）')
   await page.getByTestId('version-revert').click()
   await page.waitForTimeout(150)
-  const v1Before = (await groups()).find((x) => x.v === '1').n
+  const runsBefore = (await groups()).length
   await generate(1)
   g = await groups()
   const nVersions = await page.evaluate(async () => {
@@ -393,15 +397,15 @@ if (!only || only.includes('flow')) {
     const v = await window.__peImport('/src/store/versions.ts')
     return v.useVersions.getState().byDoc[t.getDocStore(t.useTabs.getState().activeId).getState().doc.meta.docId].length
   })
-  check(nVersions === 3 && g.find((x) => x.v === '1').n === v1Before + 1, `导入 v1 再出图：图归 v1，还是 3 版（${JSON.stringify(g)}）`)
+  check(nVersions === 3 && g.length === runsBefore + 1 && g.at(-1).v === '1' && g.at(-1).n === 1, `导入 v1 再出图：最右新的一组、标签 v1，还是 3 版（${JSON.stringify(g)}）`)
   check((await page.getByTestId('version-bar-n').innerText()) === 'v1', '新图选中、信息条 v1')
-  check((await page.locator('[data-testid=history-group][data-version="1"] [data-testid=history-item][data-current]').count()) === 1, '新图在 v1 那一组里描边')
+  check((await page.locator('[data-testid=history-segment][data-version="1"] [data-testid=history-item][data-current]').count()) === 1, '新图在 v1 那一组里描边')
   check(await page.locator('[data-testid=history-item][data-current]').evaluate((e) => {
     const r = e.getBoundingClientRect()
     const box = e.closest('[data-slot=scroll-area-viewport]')?.getBoundingClientRect() ?? document.body.getBoundingClientRect()
     return r.left >= box.left - 1 && r.right <= box.right + 1
   }), '新图滚进视野')
-  check(g[0].v === '1' && g[g.length - 1].v === '3', '版本照版本号排（旧的在左）')
+  check(g[0].v === '1' && g[g.length - 1].v === '1' && g.findIndex((x) => x.v === '3') < g.length - 1, '只按时间排：改回 v1 的那组在最右（旧的在左）')
 
   const order = await items().evaluateAll((els) => els.map((e) => e.dataset.id))
   const cur = () => page.locator('[data-testid=history-item][data-current]').getAttribute('data-id')
@@ -527,9 +531,10 @@ if (!only || only.includes('flow')) {
   const gb = await page.getByTestId('history-grid').boundingBox()
   const sb2 = await page.getByTestId('gen-scroll').boundingBox()
   check(Math.abs(gb.y - sb2.y) < 2 && gb.height > sb2.height, '展开全部：盖住图区和历史')
-  check((await page.getByTestId('history-grid-count').innerText()).includes(`${await items().count()} 张`), `头一行写张数（${await page.getByTestId('history-grid-count').innerText()}）`)
-  const gv = await page.getByTestId('history-grid-group').evaluateAll((els) => els.map((e) => e.dataset.version))
-  check(gv[0] === String(Math.max(...gv.map(Number))), `新的版本在上（${gv.join(',')}）`)
+  check((await page.getByTestId('history-grid-count').innerText()).includes(`${(await runs()).reduce((a, x) => a + x.n, 0)} 张`), `头一行写张数（${await page.getByTestId('history-grid-count').innerText()}）`)
+  const gv = await page.getByTestId('history-grid-group').evaluateAll((els) => els.map((e) => e.dataset.key))
+  const segKeys = await page.getByTestId('history-segment').evaluateAll((els) => els.map((e) => e.dataset.key))
+  check(gv.length > 1 && JSON.stringify(gv) === JSON.stringify(segKeys.reverse()), `一段一行，新的在上（${gv.length} 行）`)
   const gh0 = await page.getByTestId('history-grid-item').first().evaluate((e) => Math.round(e.getBoundingClientRect().height))
   await page.getByTestId('history-grid-item').first().hover()
   await page.keyboard.down('Control')
@@ -551,6 +556,7 @@ if (!only || only.includes('flow')) {
   await page.evaluate(async () => (await window.__peImport('/src/store/prefs.ts')).usePrefs.getState().set({ historyGridH: 112 }))
 
   const last = order[order.length - 1]
+  const total0 = await shownCount()
   await generate(1, { delay: 60, wait: false, steps: 30 })
   await page.waitForSelector('[data-testid=gen-running]')
   await page.waitForTimeout(400)
@@ -565,9 +571,11 @@ if (!only || only.includes('flow')) {
   await page.waitForSelector('[data-testid=gen-button]:not([disabled])', { timeout: 20000 })
   await page.waitForTimeout(300)
   check((await page.locator('[data-testid=history-item][data-current]').getAttribute('data-id')) === last, '出完不跳：还是点的那张')
-  check((await items().count()) === order.length + 1, '新图照样进了历史')
+  check((await shownCount()) === total0 + 1, '新图照样进了历史')
   const vp = page.getByTestId('history-list').locator('[data-slot=scroll-area-viewport]')
-  const idsBefore = await items().evaluateAll((els) => els.map((e) => e.dataset.id))
+  // Folded versions hide thumbnails, so compare the stored images, not the visible ones.
+  const allIds = () => page.evaluate(async () => Object.values((await window.__peImport('/src/store/gen.ts')).useGen.getState().history).flat().map((x) => x.id))
+  const idsBefore = await allIds()
   await generate(1, { delay: 120, wait: false })
   await page.waitForSelector('[data-testid=history-pending]')
   await page.waitForTimeout(500)
@@ -579,7 +587,7 @@ if (!only || only.includes('flow')) {
   await page.waitForSelector('[data-testid=gen-button]:not([disabled])', { timeout: 20000 })
   await page.waitForTimeout(500)
   const after = await vp.evaluate((e) => Math.round(e.scrollLeft))
-  const newest = (await items().evaluateAll((els) => els.map((e) => e.dataset.id))).find((id) => !idsBefore.includes(id))
+  const newest = (await allIds()).find((id) => !idsBefore.includes(id))
   check(atStart[1] > 0 && atStart[0] > 0 && scrolled === 0 && after === 0, `出图开始滚到占位格（${atStart[0]} / ${atStart[1]}），自己往回滚了以后出完不再拉回去（${after}）`)
   check(!!newest && (await page.locator('[data-testid=history-item][data-current]').getAttribute('data-id')) === newest && (await page.getByTestId('gen-image').count()) === 1, '…出完环落在新图上，图区显示新图')
   await vp.evaluate((e) => (e.scrollLeft = e.scrollLeft > 0 ? 0 : e.scrollWidth))
@@ -785,7 +793,7 @@ if (!only || only.includes('legacy')) {
   await page.waitForSelector('[data-testid=history-item]')
   await page.waitForTimeout(300)
   const g = await groups()
-  check(JSON.stringify(g.map((x) => [x.v, x.n])) === JSON.stringify([['1', 3], ['2', 1]]), `老图：内容一样的并成一版（改回来的也归 v1）（${JSON.stringify(g)}）`)
+  check(JSON.stringify(g.map((x) => [x.v, x.n])) === JSON.stringify([['1', 2], ['2', 1], ['1', 1]]), `老图：内容一样的并成一版（改回来的也记 v1，横条照时间排在最右）（${JSON.stringify(g)}）`)
   await settled(page)
 }
 

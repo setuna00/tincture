@@ -16,7 +16,7 @@ const regions = [
   { name: 'general-nav', testId: 'settings-nav-general' },
   { name: 'general', testId: 'general-settings', exclude: '[data-testid="set-ui-lang-zh"]' },
   { name: 'settings-nav', testId: 'settings-nav', batch: 1 },
-  ...['account', 'gen', 'defaults', 'content', 'ai', 'library', 'advanced', 'about'].map((page) => ({ name: page, testId: 'app-settings', page, batch: 1 })),
+  ...['account', 'gen', 'defaults', 'editor', 'ai', 'about'].map((page) => ({ name: page, testId: 'app-settings', page, batch: 1 })),
   { name: 'start', testId: 'start-page', batch: 1 },
   { name: 'parameters', testId: 'settings-page', batch: 1 },
   // Existing document titles are user data and are not translated when switching languages.
@@ -121,7 +121,7 @@ try {
       await page.getByTestId(testId).screenshot({ path: file })
     }
 
-    await page.getByTestId('settings-nav-content').click()
+    await page.getByTestId('settings-nav-editor').click()
     await page.getByTestId('set-more-genders').click()
     await expect(page.getByTestId('gender-list')).not.toContainText(/\p{Script=Han}/u)
     await page.getByTestId('add-custom-gender').click()
@@ -145,7 +145,7 @@ try {
     await expect(page.getByTestId('ai-rule-name')).toHaveAttribute('placeholder', 'e.g. Keep artists')
     checked(`${theme}: AI service menu and rule editor are translated`)
 
-    await page.getByTestId('settings-nav-library').click()
+    await page.getByTestId('settings-nav-general').click()
     await page.getByTestId('library-change').click()
     await page.getByTestId('library-input').fill('relative-path')
     const badFolder = page.waitForResponse((r) => r.url().endsWith('/api/library') && r.request().method() === 'POST')

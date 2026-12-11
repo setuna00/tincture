@@ -1,4 +1,4 @@
-// Artist weight defaults live in Settings → Advanced; random blocks follow them unless the block was edited.
+// Artist weight defaults live in Settings → Editor; random blocks follow them unless the block was edited.
 // Usage: node e2e/artist-weights.mjs [light|dark] [prefix]   (prefix set = also write clip shots to e2e/shots)
 import { chromium } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
@@ -35,8 +35,8 @@ const clip = async (loc, name, pad = 12) => {
   await page.screenshot({ path: file, clip: { x: b.x - pad, y: b.y - pad, width: b.width + pad * 2, height: b.height + pad * 2 } })
   console.log('clip', file)
 }
-const advanced = () => page.getByTestId('settings-nav-advanced')
-const hasAdvanced = async () => (await advanced().count()) > 0
+const editorPage = () => page.getByTestId('settings-nav-editor')
+const hasEditorPage = async () => (await editorPage().count()) > 0
 
 const openSettings = async () => {
   await page.getByTestId('rail-settings').click()
@@ -50,16 +50,16 @@ const backToEditor = async () => {
 console.log('设置侧栏')
 await openSettings()
 await clip(page.getByTestId('settings-nav').locator('nav'), 'settings-nav', 4)
-if (await hasAdvanced()) {
+if (await hasEditorPage()) {
   const ids = await page.locator('[data-testid^=settings-nav-]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('settings-nav-', '')))
-  check(ids.join() === 'general,account,gen,defaults,content,ai,library,advanced,about', `「高级」在「关于」前面（${ids.join()}）`)
-  await advanced().click()
+  check(ids.join() === 'general,account,gen,defaults,editor,ai,about', `「编辑器」在「AI」前面（${ids.join()}）`)
+  await editorPage().click()
   await page.waitForTimeout(400)
   const sec = page.getByTestId('set-artist-weights')
   check((await page.getByTestId('set-weight-main').inputValue()) === '0.45', '主 默认 0.45')
   check((await page.getByTestId('set-weight-rest').inputValue()) === '0.35', '其余 默认 0.35')
   check((await page.getByTestId('set-weight-min').inputValue()) === '0.25' && (await page.getByTestId('set-weight-max').inputValue()) === '0.45', '随机 默认 0.25 至 0.45')
-  await clip(sec, 'settings-advanced')
+  await clip(sec, 'settings-editor')
   const main = page.getByTestId('set-weight-main')
   await main.fill('0.05')
   await main.press('Enter')

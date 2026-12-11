@@ -24,7 +24,9 @@ import {
 } from '@/lib/nai-tools'
 import { effectiveSettings } from '@/lib/nai-write'
 import { newId } from '@/lib/nai'
-import { byNewest, genBusy, genErrorToast, imageBlob, mimeOf, seedOf, useGen, withDoc, withStoredRefs, type GenImage, type Running } from './gen'
+import { byNewest, genBusy, genErrorToast, imageBlob, importRootOf, mimeOf, seedOf, useGen, withDoc, withStoredRefs, type GenImage, type Running } from './gen'
+
+export { importRootOf }
 import { useNai } from './nai'
 import { useParamsPanel } from './right-panel'
 import { imageStore } from './storage'
@@ -47,17 +49,6 @@ export const ACTION_NAME: Record<ImageAction, string> = {
   get colorize() { return tr('gen.actions.colorize') },
   get emotion() { return tr('gen.actions.emotion') },
   get declutter() { return tr('gen.actions.declutter') },
-}
-
-export function importRootOf(list: readonly GenImage[], img: GenImage): GenImage | null {
-  let cur: GenImage | undefined = img
-  for (let i = 0; cur && i < 64; i++) {
-    if (cur.label === 'import') return cur
-    if (cur.versionId || !cur.sourceId) return null
-    const id: string = cur.sourceId
-    cur = list.find((x) => x.id === id)
-  }
-  return null
 }
 
 function placeholder(src: GenImage, action: ImageAction, o: ActionOptions) {

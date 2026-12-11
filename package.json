@@ -3,7 +3,7 @@
   "description": "Desktop prompt editor for NovelAI image generation (V4 and later): block-based prompts, direct generation and a local image library",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -75,6 +75,7 @@
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
     "electron": "45.1.0",
+    "electron-builder": "26.18.1",
     "hyparquet": "^1.31.4",
     "hyparquet-compressors": "^1.1.2",
     "oxlint": "^1.81.0",

@@ -999,12 +999,15 @@ textarea.chip-edit {
   background: var(--surface-2);
   outline: 2px solid transparent;
   outline-offset: 1px;
-  transition: border-color 150ms var(--ease-out), outline-color 150ms var(--ease-out);
+  transition: border-color 150ms var(--ease-out), outline-color 150ms var(--ease-out), opacity 150ms var(--ease-out);
 }
 .history-item { scroll-margin-inline: 12px; }
 .history-item:hover { border-color: var(--line-strong); }
 .history-item[data-current] { outline-color: var(--accent); }
 .history-item:focus-visible { outline-color: var(--accent-text); }
+.history-item[data-related=source], .history-item[data-related=run] { outline-style: dashed; outline-color: var(--accent); }
+.history-item[data-related=dim] { opacity: .35; }
+.history-item[data-related=dim]:hover { opacity: .7; }
 .history-item > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .history-group + .history-group { border-top: 1px solid var(--line); padding-top: 8px; }
 

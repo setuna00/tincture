@@ -86,7 +86,7 @@ const genReq = (reqs) => reqs.find((r) => r.url === 'ai/generate-image-stream')?
 const pickVersion = async (v) => {
   if ((await tid('history-head').getAttribute('aria-expanded')) === 'false') await tid('history-head').click()
   await page.waitForTimeout(300)
-  await page.locator(`[data-testid=gen-history] [data-testid=history-group][data-version="${v}"] [data-testid=history-item]`).first().click()
+  await page.locator(`[data-testid=gen-history] [data-testid=history-segment][data-version="${v}"] [data-testid=history-item]`).first().click()
   await page.waitForTimeout(300)
 }
 

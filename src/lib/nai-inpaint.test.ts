@@ -19,6 +19,7 @@ import {
   invertMask,
   maskEdgePath,
   maskEmpty,
+  maskPixels,
   newMask,
   prefillTransparent,
   resampleMask,
@@ -131,6 +132,23 @@ describe('发出去的蒙版 / 合成', () => {
     m.grid.set([1, 0, 0, 1])
     expect([...resampleMask(m, 4, 4)]).toEqual([1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1])
   })
+  it('发出去的蒙版：出图全尺寸、全不透明，黑底，涂了的格子是 8×8 的白块', () => {
+    const m = newMask(32, 16)
+    m.grid[1] = 1
+    const px = maskPixels(m, { width: 32, height: 16 })
+    expect(px.length).toBe(32 * 16 * 4)
+    const at = (x: number, y: number) => [...px.subarray((y * 32 + x) * 4, (y * 32 + x) * 4 + 4)]
+    for (let y = 0; y < 16; y++)
+      for (let x = 0; x < 32; x++) expect(at(x, y)).toEqual(y < 8 && x >= 8 && x < 16 ? [255, 255, 255, 255] : [0, 0, 0, 255])
+  })
+  it('发出去的蒙版：原图被缩小时按出图尺寸的格子重采样', () => {
+    const m = newMask(64, 64)
+    for (const i of [0, 1, m.gw, m.gw + 1]) m.grid[i] = 1
+    const px = maskPixels(m, { width: 32, height: 32 })
+    expect(px.length).toBe(32 * 32 * 4)
+    const white = (x: number, y: number) => px[(y * 32 + x) * 4] === 255
+    expect([white(0, 0), white(7, 7), white(8, 0), white(0, 8)]).toEqual([true, true, false, false])
+  })
   it('外扩：圆形', () => {
     const g = new Uint8Array(81)
     g[40] = 1
@@ -162,6 +180,16 @@ describe('尺寸 / 模型 / 价格 / 请求', () => {
     expect(inpaintPrice(s, size, 1, 0.5, null)).toBe(Math.ceil(full / 2))
     expect(inpaintPrice(s, size, 1, 1, opus())).toBe(0)
     expect(inpaintPrice(s, size, 2, 1, opus())).toBe(full)
+  })
+  it('照 NAI 不带 Vibe：价格不算 Vibe；精准参考（V4.5）照算', () => {
+    const size = { width: 832, height: 1216 }
+    const vibe = { image: 'v', width: 64, height: 64, strength: 0.6, informationExtracted: 0.7, enabled: true }
+    const char = { image: 'c', width: 64, height: 64, description: 'character' as const, strength: 1, fidelity: 1, enabled: true }
+    const plain = settings({ model: 'v45-full' }, { steps: 28 })
+    const withVibe = settings({ model: 'v45-full', vibes: [vibe, { ...vibe, image: 'w' }] }, { steps: 28 })
+    expect(inpaintPrice(withVibe, size, 1, 1, opus())).toBe(0)
+    expect(inpaintPrice(withVibe, size, 1, 1, null)).toBe(inpaintPrice(plain, size, 1, 1, null))
+    expect(inpaintPrice(settings({ model: 'v45-full', characterRefs: [char] }, { steps: 28 }), size, 1, 1, opus())).toBeGreaterThan(0)
   })
   it('请求：infill、重绘模型、image / mask 段名、add_original_image false、强度 ≠ 1 才带 img2img；底图不发', () => {
     const doc = blankDoc()

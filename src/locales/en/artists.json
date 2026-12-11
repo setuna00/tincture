@@ -19,6 +19,7 @@
     "artistLibrary": "Artist library",
     "findingArtistsWhoOftenDraw": "Finding artists who often draw “{{v0}}”…",
     "searchNamesAliasesSubjects": "Search names / aliases / subjects",
+    "showNsfw": "Show NSFW",
     "loading": "Loading…",
     "artist": "Artist",
     "collapseRightPanel": "Collapse right panel",

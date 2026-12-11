@@ -21,6 +21,7 @@
     "artistsCannotSearchBySubject": "{{v0}} 位 · 无法按题材查找「{{v1}}」",
     "artistsImagesAndSubjectsFromDanbooru": "{{v0}} 位 · 图片和题材来自 Danbooru",
     "searchNamesAliasesSubjects": "搜索名字 / 中文名 / 题材",
+    "showNsfw": "显示 NSFW",
     "loading": "加载中…",
     "artist": "画师",
     "collapseRightPanel": "收起右栏",

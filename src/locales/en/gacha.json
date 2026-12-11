@@ -35,7 +35,7 @@
     "collectionNameEGRainyRooftop": "Collection name, e.g. Rainy rooftop",
     "drawFromTopToBottom": "Draw from top to bottom",
     "tagTagPoolArtistArtistPoolArtistNamesExport": "tag = tag pool; artist = artist pool (artist names export as artist:name); char = character pool (each drawn character tag exports as a character box)",
-    "artistPoolNoneNoWeightsMainFirstArtist1": "Artist pool: none = no weights; main = first artist uses Primary, the others use Others; rand = each artist random within the range (values in Settings → Advanced)",
+    "artistPoolNoneNoWeightsMainFirstArtist1": "Artist pool: none = no weights; main = first artist uses Primary, the others use Others; rand = each artist random within the range (values in Settings → Editor)",
     "characterPoolRandomlyChooseAGenderFromTheseOptions": "Character pool: randomly choose a gender from these options; canon = original gender; object = extended gender (append tags after girl / boy, e.g. { gender: male, tags: [otoko no ko] })",
     "characterPoolChildTagPoolsDrawnOnceForEach": "Character pool: child tag pools drawn once for each drawn character, e.g. Clothing, Expression",
     "theArtistCollectionForIsUnavailableLocallyAddedIts_one": "The artist collection for “{{v0}}” is unavailable locally; added its {{v1}} artist to individual selections",

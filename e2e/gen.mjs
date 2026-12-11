@@ -2,7 +2,7 @@
 import { chromium } from '@playwright/test'
 import { Packr } from 'msgpackr'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { E2E_URL, isolate, resetStore, unfoldHistory } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const prefix = process.argv[3] ?? 'gen'
@@ -86,6 +86,7 @@ async function open({ token = '' } = {}) {
   await resetStore(page, { theme, prefs: { historyOpen: true }, nai: token ? { state: { token }, version: 1 } : undefined })
   await page.reload()
   await page.waitForSelector('[data-testid=export-panel]', { timeout: 60000 })
+  await unfoldHistory(page)
   await page.waitForTimeout(600)
   await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
 }
@@ -184,6 +185,7 @@ if (!only || only.includes('layout')) {
   check((await page.locator('[data-jump-target]').evaluate((el) => el.getAnimations().length)) === 1, '「前往设置」：令牌那一行闪一下')
   await page.goto(url)
   await page.waitForSelector('[data-testid=export-panel]')
+  await unfoldHistory(page)
   check((await page.getByTestId('export-panel').getAttribute('data-tab')) === 'gen', '选过的 tab 记住（刷新还是图片生成）')
 
   await open({ token: 'pst-test' })
@@ -286,6 +288,12 @@ if (!only || only.includes('layout')) {
   await page.getByTestId('settings-nav-account').click()
   subStatus = 401
   await page.getByTestId('set-token').fill('pst-bad')
+  await page.waitForSelector('[data-testid=token-status][data-state=rejected]', { timeout: 5000 })
+  check((await page.getByTestId('token-status').innerText()) === '未替换原令牌：令牌无效' && (await page.evaluate(() => JSON.parse(localStorage.getItem('pe:nai')).state.token)) !== 'pst-bad', '设置页：在可用的令牌上输错，不替换')
+  // Clear the working token first; a wrong token typed into an empty field is saved and then shows as invalid.
+  await page.getByTestId('set-token').fill('')
+  await page.getByTestId('set-token').blur()
+  await page.getByTestId('set-token').fill('pst-bad')
   await page.waitForSelector('[data-testid=token-status][data-state=error]', { timeout: 5000 })
   check((await page.getByTestId('token-status').innerText()) === '无法连接：令牌无效', '设置页：令牌无效')
   check((await page.getByTestId('account-status').innerText()) === 'NAI 令牌无效', '状态栏：令牌无效')
@@ -296,6 +304,7 @@ if (!only || only.includes('layout')) {
   check((await page.evaluate(() => JSON.parse(localStorage.getItem('pe:nai')).state.token)) === '', '清空 token')
   await page.goto(url)
   await page.waitForSelector('[data-testid=export-panel]')
+  await unfoldHistory(page)
   check((await page.getByTestId('gen-no-token').count()) === 1, '清空 token：图片生成回到「未设置 NAI 令牌」')
 }
 

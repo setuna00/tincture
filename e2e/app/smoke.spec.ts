@@ -2,7 +2,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { flipFuses, FuseVersion, FuseV1Options, FuseState, getCurrentFuseWire } from '@electron/fuses'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -233,7 +233,14 @@ test('打开 → 无边框 + 窗口按钮 + 拖动区 → 主题跟着换 → to
   expect(dark.glyph).toBeGreaterThan(dark.bg + 0.3)
 
   const tokenFile = path.join(env.PE_APP_DIR, 'nai-token.bin')
-  const decrypt = () => app.evaluate(({ safeStorage }, b64) => safeStorage.decryptString(Buffer.from(b64, 'base64')), readFileSync(tokenFile).toString('base64'))
+  const decrypt = () => app.evaluate(async ({ safeStorage }, b64) => (await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'))).result, readFileSync(tokenFile).toString('base64'))
+  // Builds up to 0.6.1 wrote tokens with the sync safeStorage API (real DPAPI here); the async API must still read them.
+  type Bridge = { peApp: { token: { get(): Promise<string>; set(t: string): Promise<void> } } }
+  writeFileSync(tokenFile, Buffer.from(await app.evaluate(({ safeStorage }) => safeStorage.encryptString('pst-legacy-1').toString('base64')), 'base64'))
+  expect(await page.evaluate(() => (window as unknown as Bridge).peApp.token.get())).toBe('pst-legacy-1')
+  expect(await decrypt()).toBe('pst-legacy-1')
+  await page.evaluate(() => (window as unknown as Bridge).peApp.token.set(''))
+  expect(existsSync(tokenFile)).toBe(false)
   await page.evaluate(() => (location.hash = '/settings'))
   await page.getByTestId('set-token').fill('pst-smoke-123456')
   await page.getByTestId('set-token').press('Enter')
@@ -253,7 +260,7 @@ test('打开 → 无边框 + 窗口按钮 + 拖动区 → 主题跟着换 → to
 
   // An unused loopback endpoint keeps model discovery from contacting external services.
   const aiKeyFile = path.join(env.PE_APP_DIR, 'ai-keys.bin')
-  const decryptAi = () => app.evaluate(({ safeStorage }, b64) => safeStorage.decryptString(Buffer.from(b64, 'base64')), readFileSync(aiKeyFile).toString('base64'))
+  const decryptAi = () => app.evaluate(async ({ safeStorage }, b64) => (await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'))).result, readFileSync(aiKeyFile).toString('base64'))
   await page.evaluate(() => (location.hash = '/settings'))
   await page.getByTestId('settings-nav-ai').click()
   await page.getByTestId('ai-add-service').click()
@@ -280,7 +287,7 @@ test('打开 → 无边框 + 窗口按钮 + 拖动区 → 主题跟着换 → to
   await app.evaluate(({ dialog }, p) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog
   }, picked)
-  await page.getByTestId('settings-nav-library').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('library-change').click()
   await expect(page.getByTestId('library-input')).toHaveValue(picked)
   await page.getByTestId('library-cancel').click()

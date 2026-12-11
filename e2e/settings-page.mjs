@@ -34,8 +34,8 @@ await page.mouse.move(2, 2)
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${out}/${prefix}-page-${suffix}.png` })
 const navIds = await page.locator('[data-testid^=settings-nav-]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('settings-nav-', '')))
-check(navIds.join(' ') === 'general account gen defaults content ai library advanced about', `侧栏 9 类、顺序固定（${navIds.join(' ')}）`)
-check((await page.locator('[data-testid^=settings-nav-] svg').count()) === 9, '每一类带图标')
+check(navIds.join(' ') === 'general account gen defaults editor ai about', `侧栏 7 类、顺序固定（${navIds.join(' ')}）`)
+check((await page.locator('[data-testid^=settings-nav-] svg').count()) === 7, '每一类带图标')
 check((await page.getByTestId('app-settings').getAttribute('data-page')) === 'account', '从竖条进 =「NAI 账号」页')
 check((await page.getByTestId('settings-nav-account').getAttribute('data-active')) === '', '侧栏亮「NAI 账号」')
 const navW = (await page.getByTestId('settings-nav').boundingBox()).width
@@ -48,7 +48,7 @@ if (width < 768) {
   await page.mouse.move(2, 2)
   await page.waitForTimeout(300)
 } else check(Math.round(navW) === 220, `侧栏 220 宽（${navW}px）`)
-const pageNames = { general: '通用', account: 'NAI 账号', gen: '出图', defaults: '新文档的默认设置', content: '内容', ai: 'AI', library: '图库', advanced: '高级', about: '关于' }
+const pageNames = { general: '通用', account: 'NAI 账号', gen: '出图', defaults: '新文档', editor: '编辑器', ai: 'AI', about: '关于' }
 for (const id of navIds) {
   await page.getByTestId(`settings-nav-${id}`).click()
   await page.waitForTimeout(250)
@@ -65,10 +65,19 @@ for (const id of navIds) {
   const overflow = await body.evaluate((el) => el.scrollWidth - el.clientWidth)
   check(overflow <= 0, `「${id}」没有横向溢出（${overflow}px）`)
 }
+const sectionTitles = async (id) => {
+  await page.getByTestId(`settings-nav-${id}`).click()
+  await page.waitForTimeout(250)
+  return page.getByTestId('app-settings').locator('section').evaluateAll((els) => els.map((el) => el.querySelector('h2')?.textContent ?? '—'))
+}
+const general = await sectionTitles('general')
+check(general.join(' ') === '— NSFW 图库' && (await page.getByTestId('set-ui-lang').count()) === 1 && (await page.getByTestId('set-nsfw').count()) === 1 && (await page.getByTestId('library-dir').count()) === 1, `「通用」= 界面语言 · NSFW · 图库（${general.join(' ')}）`)
+const editorTitles = await sectionTitles('editor')
+check(editorTitles.join(' ') === '角色 画师随机的权重' && (await page.getByTestId('set-more-genders').count()) === 1 && (await page.getByTestId('set-weight-main').count()) === 1, `「编辑器」= 角色 · 画师随机的权重（${editorTitles.join(' ')}）`)
 const vp = () => page.locator('[data-testid=settings-page] [data-slot=scroll-area-viewport]')
 await page.getByTestId('settings-nav-about').click()
 await vp().evaluate((el) => (el.scrollTop = el.scrollHeight))
-await page.getByTestId('settings-nav-content').click()
+await page.getByTestId('settings-nav-general').click()
 await page.waitForTimeout(250)
 check((await vp().evaluate((el) => el.scrollTop)) === 0, '换页以后从顶上开始')
 
@@ -96,9 +105,11 @@ if (await card.count()) {
 await page.getByTestId('page-discover').click()
 await page.getByTestId('discover-to-settings').click()
 await page.getByTestId('app-settings').waitFor()
-check((await page.getByTestId('app-settings').getAttribute('data-page')) === 'content', '发现页「在设置中修改」→「内容」页')
+check((await page.getByTestId('app-settings').getAttribute('data-page')) === 'general', '发现页「在设置中修改」→「通用」页')
 const jt = page.locator('[data-jump-target]')
 check((await jt.getByTestId('set-nsfw').count()) === 1 && (await jt.evaluate((el) => el.getAnimations().length)) === 1, 'NSFW 那一行闪一下')
+const jumpFocus = await page.evaluate(() => ({ id: document.activeElement.dataset.testid, name: document.activeElement.getAttribute('aria-label') }))
+check(jumpFocus.id === 'set-nsfw' && jumpFocus.name === '显示 NSFW 内容', `…焦点在那一行的开关上（${JSON.stringify(jumpFocus)}）`)
 await page.waitForTimeout(300)
 await jt.screenshot({ path: `${out}/${prefix}-zoom-flash-${suffix}.png` })
 const bg = await jt.evaluate((el) => getComputedStyle(el).backgroundColor)

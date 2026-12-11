@@ -1,4 +1,4 @@
-import type { Doc, DocSettings, VibeRef } from '@/types'
+import type { Doc, DocSettings } from '@/types'
 import { GEN_LIMITS } from './nai'
 import { buildGenerateRequest, imagePrice, PRICE_TOO_LONG, type GenerateBody, type NaiAccount } from './nai-api'
 import { isV5FullMedium, isModelId, modelInfo, MODELS } from './nai-models'
@@ -182,6 +182,21 @@ export function resampleMask(m: Mask, tw: number, th: number): Uint8Array {
   return out
 }
 
+/** NovelAI web client: the 1/8 cell mask is scaled back to the full output size (nearest neighbour) on black,
+ * painted = opaque white. Sending the 1/8-size mask makes the server return a semi-transparent outline along the mask edge. */
+export function maskPixels(m: Mask, size: { width: number; height: number }): Uint8ClampedArray<ArrayBuffer> {
+  const { width: W, height: H } = size
+  const cw = W / CELL
+  const cells = resampleMask(m, cw, H / CELL)
+  const out = new Uint8ClampedArray(W * H * 4)
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const v = cells[Math.floor(y / CELL) * cw + Math.floor(x / CELL)] ? 255 : 0
+      out.set([v, v, v, 255], (y * W + x) * 4)
+    }
+  return out
+}
+
 export function dilate(grid: Uint8Array, w: number, h: number, r: number): Uint8Array {
   const out = new Uint8Array(grid.length)
   for (let y = 0; y < h; y++)
@@ -215,9 +230,11 @@ export function inpaintModelId(s: DocSettings): string | null {
   return MODELS[s.model].inpaintApi
 }
 
-/** NovelAI checkStableDiffusionPrice scales masked generation cost by inpaintImg2ImgStrength. */
-export function inpaintPrice(s: DocSettings, size: { width: number; height: number }, nSamples: number, strength: number, account: NaiAccount | null, encoded: (v: VibeRef) => boolean = () => false): number {
-  const eff = noBase(effectiveSettings(s))
+/** NovelAI checkStableDiffusionPrice scales masked generation cost by inpaintImg2ImgStrength.
+ * Reference costs come from the settings the request is built from, so the quote matches what is sent. */
+export function inpaintPrice(s: DocSettings, size: { width: number; height: number }, nSamples: number, strength: number, account: NaiAccount | null): number {
+  const eff = effectiveSettings(s)
+  const refs = inpaintRefs(inpaintSettings(eff))
   const gen = imagePrice({
     ...size,
     steps: eff.gen.steps,
@@ -225,19 +242,21 @@ export function inpaintPrice(s: DocSettings, size: { width: number; height: numb
     v5: modelInfo(eff.model).group === 'new',
     medium: isV5FullMedium(eff),
     strength,
-    noOpusFree: activeRefs(eff).characters.length > 0,
+    noOpusFree: activeRefs(refs).characters.length > 0,
     account,
   })
-  return gen === PRICE_TOO_LONG ? PRICE_TOO_LONG : gen + refCostTotal(refCost(eff, nSamples, encoded))
+  return gen === PRICE_TOO_LONG ? PRICE_TOO_LONG : gen + refCostTotal(refCost(refs, nSamples, () => false))
 }
 
-/** NovelAI accepts one base image; inpainting must replace the document's img2img base. */
-export const noBase = (s: DocSettings): DocSettings => (s.baseImage ? { ...s, baseImage: undefined } : s)
+/** NovelAI web client: an inpaint sends no img2img base (it has its own image) and no Vibe Transfer
+ * ("Vibe Transfer is not currently supported for inpainting"). Precise references are sent only by models that allow them
+ * while inpainting (charRefInpainting: V4.5), which are also the only models here with precise references. */
+export const inpaintRefs = (s: DocSettings): DocSettings => (s.baseImage || s.vibes?.length ? { ...s, baseImage: undefined, vibes: undefined } : s)
 
 /** NovelAI infill uses image/mask part names and add_original_image=false because the client composites the result.
  * Nondefault inpaint strength adds img2img; strength/noise remain present with an image. */
 export function buildInpaintRequest(doc: Doc, o: { seed: number; nSamples: number; straightAlpha: boolean; size: { width: number; height: number }; strength: number }): GenerateBody {
-  const s = noBase(inpaintSettings(doc.settings))
+  const s = inpaintRefs(inpaintSettings(doc.settings))
   const d: Doc = { ...doc, settings: { ...s, gen: { ...s.gen, width: o.size.width, height: o.size.height } } }
   const body = buildGenerateRequest(d, o)
   const p: Record<string, unknown> = {

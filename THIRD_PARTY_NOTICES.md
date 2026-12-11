@@ -27,6 +27,7 @@
 | [IBM Plex Sans、IBM Plex Mono](https://github.com/IBM/plex)（`@fontsource-variable/ibm-plex-sans`、`@fontsource/ibm-plex-mono`） | OFL-1.1 | 界面字体、等宽字体 | 打进前端（`src/index.css`） |
 | [Hugeicons](https://hugeicons.com)（`@hugeicons/core-free-icons`、`@hugeicons/react`） | MIT | 界面图标 | 整个界面 |
 | [LobeHub Icons](https://github.com/lobehub/lobe-icons)（`@lobehub/icons-static-svg` 1.70.0） | MIT | 各家 AI 服务的图标：svg 原样放进代码，只去掉宽高和 style | `src/components/ai-chat/provider-icons.ts` |
+| [AppImage type2-runtime](https://github.com/AppImage/type2-runtime)（20251108，经 electron-builder） | MIT；里面静态链接的 musl（MIT）、libfuse 3（LGPL-2.1）、squashfuse（BSD-2-Clause）、zstd（BSD-3-Clause）、zlib（zlib）各按其许可证，许可证链接和源码地址在 `<AppImage> --appimage-help` 里 | AppImage 开头的启动程序：挂载、解开 AppImage 后启动 Tincture | Linux 版的 AppImage（`scripts/lib/release-linux.mjs`） |
 
 字体的版权声明：Geist — Copyright 2024 The Geist Project Authors；IBM Plex — Copyright 2017, 2019 IBM Corp.。SIL Open Font License 1.1 全文在各字体包的 `LICENSE` 里，发布包的 `LICENSES.npm.txt` 里也有。
 
@@ -40,6 +41,7 @@
 - Physton/sd-webui-prompt-all-in-one — Copyright (c) 2023 Physton
 - Hugeicons — Copyright (c) 2025 Hugeicons
 - LobeHub Icons — Copyright (c) 2023 LobeHub
+- AppImage type2-runtime — Copyright (c) 2004-23 probonopd
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

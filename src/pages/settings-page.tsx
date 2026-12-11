@@ -4,19 +4,17 @@ import { useTranslation } from 'react-i18next'
 import { t } from '@/i18n'
 import { PaneHeader } from '@/components/assistant/panel'
 import { toast } from 'sonner'
-import { AiChat02Icon, AiImageIcon, Configuration01Icon, FileAddIcon, Folder01Icon, InformationCircleIcon, Key01Icon, Settings02Icon, ViewIcon } from '@hugeicons/core-free-icons'
+import { AiChat02Icon, AiImageIcon, FileAddIcon, InformationCircleIcon, Key01Icon, PencilEdit02Icon, Settings02Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/icon'
 import type { IconSvgElement } from '@hugeicons/react'
 import { DefaultSettingsCards } from '@/components/settings-panel'
 import { AboutSettings } from '@/components/settings/about'
-import { AdvancedSettings } from '@/components/settings/advanced'
 import { AccountSettings } from '@/components/settings/account'
 import { AiSettings } from '@/components/settings/ai'
-import { ContentSettings } from '@/components/settings/content'
+import { EditorSettings } from '@/components/settings/editor'
 import { GenSettings } from '@/components/settings/gen'
 import { GeneralSettings } from '@/components/settings/general'
 import { Page } from '@/components/settings/kit'
-import { LibrarySettings } from '@/components/settings/library'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tip } from '@/components/tip'
@@ -30,13 +28,11 @@ const ALL_PAGES: readonly { id: SettingsPageId; title: string; icon: IconSvgElem
   { id: 'account', get title() { return tr('settings.account') }, icon: Key01Icon },
   { id: 'gen', get title() { return tr('settings.generation') }, icon: AiImageIcon },
   { id: 'defaults', get title() { return tr('settings.newDocument') }, icon: FileAddIcon },
-  { id: 'content', get title() { return tr('settings.content') }, icon: ViewIcon },
+  { id: 'editor', get title() { return tr('settings.editor') }, icon: PencilEdit02Icon },
   { id: 'ai', title: 'AI', icon: AiChat02Icon },
-  { id: 'library', get title() { return tr('settings.gallery') }, icon: Folder01Icon },
-  { id: 'advanced', get title() { return tr('settings.advanced') }, icon: Configuration01Icon },
   { id: 'about', get title() { return tr('settings.about') }, icon: InformationCircleIcon },
 ]
-const PAGES = ALL_PAGES.filter((g) => !BROWSER_ONLY || (g.id !== 'library' && g.id !== 'ai'))
+const PAGES = ALL_PAGES.filter((g) => !BROWSER_ONLY || g.id !== 'ai')
 
 const NARROW = '(max-width: 767.98px)'
 const subscribeNarrow = (cb: () => void) => {
@@ -45,6 +41,9 @@ const subscribeNarrow = (cb: () => void) => {
   return () => mq.removeEventListener('change', cb)
 }
 const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => matchMedia(NARROW).matches)
+
+// Radix renders an aria-hidden input next to each switch; it is not a control to land on.
+const FOCUSABLE = ':is(input, button, select, textarea):not([disabled], [aria-hidden="true"], [tabindex="-1"]), a[href], [tabindex]:not([tabindex="-1"])'
 
 function flash(el: HTMLElement) {
   const on = `color-mix(in oklab, ${getComputedStyle(el).getPropertyValue('--accent')} 24%, transparent)`
@@ -64,7 +63,10 @@ export function SettingsPage() {
     const el = body.current?.querySelector<HTMLElement>(`[data-jump-target="${target || 'true'}"]`)
     if (!el) return
     el.scrollIntoView({ block: 'nearest' })
-    if (!target) el.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+    // Focus the row's input (the token field), else its first control, so keyboard and screen-reader users land where the highlight is.
+    const controls = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    const control = (!target && controls.find((c) => c.tagName === 'INPUT')) || controls[0]
+    control?.focus({ preventScroll: true })
     const a = flash(el)
     return () => a.cancel() // React StrictMode reruns effects; cancel the first animation so highlights do not stack.
   }, [jumpTo, target])
@@ -104,14 +106,12 @@ export function SettingsPage() {
           {active === 'account' && <AccountSettings />}
           {active === 'gen' && <GenSettings />}
           {active === 'defaults' && (
-            <Page title={tr('settings.documentDefaults')} sub={tr('settings.newDocumentsOnly')} action={<ResetDefaults />} testId="doc-defaults">
+            <Page title={tr('settings.newDocument')} sub={tr('settings.newDocumentsOnly')} action={<ResetDefaults />} testId="doc-defaults">
               <DefaultSettingsCards />
             </Page>
           )}
-          {active === 'content' && <ContentSettings />}
+          {active === 'editor' && <EditorSettings />}
           {active === 'ai' && <AiSettings />}
-          {active === 'library' && <LibrarySettings />}
-          {active === 'advanced' && <AdvancedSettings />}
           {active === 'about' && <AboutSettings />}
         </div>
       </ScrollArea>

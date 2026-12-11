@@ -1,0 +1,17 @@
+# Local use: http://localhost:4520 on this machine only.
+# The library (library.db, images/, assets/) and the app folder (agent key, logs) live in the named volume at /data.
+services:
+  tincture:
+    build: .
+    image: tincture:local
+    ports:
+      - "127.0.0.1:4520:4520"
+    volumes:
+      - tincture-data:/data
+    environment:
+      # Monthly image folders follow this time zone, e.g. Asia/Shanghai.
+      TZ: ${TZ:-Etc/UTC}
+    restart: unless-stopped
+
+volumes:
+  tincture-data:

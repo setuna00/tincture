@@ -1,7 +1,7 @@
 // Keep the network abort even with a fake fetch: a mock miss must never reach paid NovelAI endpoints.
 import { chromium, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { E2E_URL, isolate, resetStore, unfoldHistory } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const prefix = process.argv[3] ?? 'tools'
@@ -65,6 +65,7 @@ await page.goto(url)
 await resetStore(page, { theme, prefs: { historyOpen: true }, nai: { state: { token: 'pst-test' }, version: 1 } })
 await page.reload()
 await page.waitForSelector('[data-testid=export-panel]', { timeout: 60000 })
+await unfoldHistory(page)
 await page.waitForSelector('[data-testid=account-status][data-state=ok]')
 await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' })
 
@@ -118,10 +119,10 @@ if (only === 'base') {
 if (only === 'batch3') {
   const container = tid('version-bar').locator('..')
   const saved = await container.getAttribute('style')
-  for (const [w, priceVisible, moreVisible, nameVisible] of [[600, true, true, true], [500, false, true, true], [400, false, false, true], [280, false, false, false]]) {
+  for (const [w, priceVisible, moreVisible, nameVisible] of [[600, true, true, true], [500, true, true, false], [400, true, false, false], [280, false, false, false]]) {
     await container.evaluate((e, w) => { e.style.width = `${w}px`; e.style.maxWidth = 'none' }, w)
     await page.waitForTimeout(100)
-    check((await tid('tool-upscale-price').isVisible()) === priceVisible && (await tid('tool-more').locator('span').first().isVisible()) === moreVisible && (await tid('tool-upscale').locator('span').first().isVisible()) === nameVisible, `动作容器 ${w}px：价格、更多、名字依次隐藏`)
+    check((await tid('tool-upscale-price').isVisible()) === priceVisible && (await tid('tool-more').locator('span').first().isVisible()) === moreVisible && (await tid('tool-upscale').locator('span').first().isVisible()) === nameVisible, `动作容器 ${w}px：名字、「更多」、价格依次隐藏`)
   }
   await container.evaluate((e, s) => s === null ? e.removeAttribute('style') : e.setAttribute('style', s), saved)
   await page.evaluate(async () => {
@@ -419,8 +420,9 @@ await page.waitForTimeout(300)
 const grp = await page
   .locator('[data-testid=gen-history] [data-testid=history-group]')
   .last()
-  .evaluate((g) => ({ node: !!g.querySelector('[data-testid=history-node-import]'), n: g.querySelectorAll('[data-testid=history-item]').length }))
-check(grp.node && grp.n === 2, `加工导入的图：结果跟在「导入」节点后面（${JSON.stringify(grp)}）`)
+  .evaluate((g) => ({ label: g.dataset.label, n: g.querySelectorAll('[data-testid=history-item]').length, node: !!document.querySelector(`[data-testid=gen-history] [data-label="${g.dataset.label}"] [data-testid=history-node-import]`) }))
+// Time order: the result is its own run on the right, labelled like the imported picture (the 「导入」 label is not repeated).
+check(grp.label?.startsWith('import:') && grp.n === 1 && grp.node, `加工导入的图：最右一组，标签跟「导入」那组（${JSON.stringify(grp)}）`)
 await clip(tid('gen-history'), '10-strip-import', 0)
 
 await page.waitForTimeout(800)

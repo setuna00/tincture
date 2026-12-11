@@ -1,0 +1,25 @@
+# Only the sources the server build needs; dependencies are installed inside the image.
+.git
+node_modules
+**/node_modules
+dist
+dist-server
+dist-preview
+release
+e2e
+docs
+test-results
+playwright-report
+data/raw
+scripts/ai-eval/runs
+.claude
+.agents
+.impeccable
+.design-log
+.vscode
+.idea
+*.local
+*.log
+Dockerfile
+.dockerignore
+compose.yaml

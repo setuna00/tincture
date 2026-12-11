@@ -65,3 +65,24 @@ export async function resetStore(page, { theme, prefs, nai, kv = {}, seed = 'exa
 export const stored = (page, key) => page.evaluate(async (key) => (await window.__peImport('/src/store/storage.ts')).safeStorage.getItem(key), key)
 
 export const settled = (page) => page.evaluate(async () => (await window.__peImport('/src/store/storage.ts')).settleWrites())
+
+/** Keep every segment of the history strip open (none closed to a cover) for scripts that look up older thumbnails. Applies now and after every later load of the page. */
+export async function unfoldHistory(page) {
+  const apply = () => {
+    const run = async () => {
+      if (!window.__peImport) return setTimeout(run, 30)
+      const { useHistoryFold } = await window.__peImport('/src/components/gen/history-nav.ts')
+      // Every segment of every document reads as opened by hand.
+      // One shared object, so a selector reading byDoc[docId] stays stable between renders.
+      const open = new Proxy({}, { get: () => true })
+      useHistoryFold.setState({ byDoc: new Proxy({}, { get: () => open }) })
+    }
+    void run()
+  }
+  if (!page.__unfold) {
+    page.__unfold = true
+    await page.addInitScript(apply)
+  }
+  await page.evaluate(apply)
+  await page.waitForFunction(async () => !!window.__peImport && (await window.__peImport('/src/components/gen/history-nav.ts')).useHistoryFold.getState().byDoc.x?.y === true)
+}

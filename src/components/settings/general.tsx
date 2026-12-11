@@ -1,9 +1,13 @@
 import { useTranslation } from 'react-i18next'
 import { resolveLang } from '@/i18n'
 import { Seg } from '@/components/seg'
+import { NsfwSection } from '@/components/settings/content'
 import { Page, Section, Row } from '@/components/settings/kit'
+import { LibrarySection } from '@/components/settings/library'
+import { BROWSER_ONLY } from '@/store/storage'
 import { usePrefs } from '@/store/prefs'
 
+/** App-wide settings: interface language, the NSFW filter and the library folder. */
 export function GeneralSettings() {
   const { t } = useTranslation()
   const uiLang = usePrefs((s) => s.uiLang)
@@ -17,6 +21,8 @@ export function GeneralSettings() {
           )}
         </Row>
       </Section>
+      <NsfwSection />
+      {!BROWSER_ONLY && <LibrarySection />}
     </Page>
   )
 }

@@ -1,7 +1,7 @@
 // Keep the network abort even with a fake fetch: a mock miss must never reach paid NovelAI endpoints.
 import { chromium } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import { E2E_URL, isolate, resetStore } from './store.mjs'
+import { E2E_URL, isolate, resetStore, unfoldHistory } from './store.mjs'
 
 const theme = process.argv[2] ?? 'light'
 const prefix = process.argv[3] ?? 'refs'
@@ -95,6 +95,7 @@ check((await tid('box-refs').count()) === 0, '没填令牌：没有参考图框'
 await resetStore(page, { theme, nai: { state: { token: 'pst-test' }, version: 1 } })
 await page.reload()
 await page.waitForSelector('[data-testid=export-panel]', { timeout: 60000 })
+await unfoldHistory(page)
 await page.waitForSelector('[data-testid=account-status][data-state=ok]')
 check((await tid('box-refs').count()) === 1, '填了令牌：有参考图框')
 const firstBox = await page.locator('[data-testid=board] > *').first().getAttribute('data-testid')
@@ -302,7 +303,7 @@ await page.mouse.move(2, height - 40)
 
 await tid('history-head').click()
 await page.waitForTimeout(400)
-await page.locator('[data-testid=gen-history] [data-testid=history-group][data-version="1"] [data-testid=history-item]').first().click()
+await page.locator('[data-testid=gen-history] [data-testid=history-segment][data-version="1"] [data-testid=history-item]').first().click()
 await page.waitForTimeout(300)
 await tid('version-revert').click()
 await page.waitForTimeout(300)

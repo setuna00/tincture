@@ -53,6 +53,8 @@ interface PrefsState {
   customGenders: CustomGender[]
   docDefaults: DocSettings | null
   artistSort: ArtistSort
+  /** The artists page's own NSFW switch; only applies while the global setting is on */
+  artistNsfw: boolean
   libraryTab: LibraryTab
   libraryView: 'list' | 'grid'
   discoverList: DiscoverListId
@@ -107,6 +109,7 @@ export const usePrefs = create<PrefsState>()(
       customGenders: [],
       docDefaults: null,
       artistSort: { by: 'rep', desc: true },
+      artistNsfw: true,
       libraryTab: 'sections',
       libraryView: 'list',
       discoverList: 'b',
@@ -139,7 +142,7 @@ export const usePrefs = create<PrefsState>()(
       version: 12,
       storage: createJSONStorage(() => safeStorage),
       migrate: (s, v) => migratePrefs(s, v),
-      partialize: (s): PersistedPrefs => ({ theme: s.theme, uiLang: s.uiLang, chipLang: s.chipLang, assistOpen: s.assistOpen, exportOpen: s.exportOpen, rightTab: s.rightTab, rightW: s.rightW, historyOpen: s.historyOpen, historyH: s.historyH, historyGridH: s.historyGridH, collapsed: s.collapsed, openFolders: s.openFolders, nsfw: s.nsfw, r18gOn: s.r18gOn, moreGenders: s.moreGenders, genderPresetsOff: s.genderPresetsOff, customGenders: s.customGenders, docDefaults: s.docDefaults, artistSort: s.artistSort, libraryTab: s.libraryTab, libraryView: s.libraryView, discoverList: s.discoverList, discoverNode: s.discoverNode, discoverOpen: s.discoverOpen, discoverSort: s.discoverSort, discoverUnused: s.discoverUnused, galleryLeftOpen: s.galleryLeftOpen, galleryRightOpen: s.galleryRightOpen, galleryRowH: s.galleryRowH, gallerySortBy: s.gallerySortBy, gallerySortDir: s.gallerySortDir, galleryNames: s.galleryNames, galleryStack: s.galleryStack, galleryNear: s.galleryNear, galleryByDoc: s.galleryByDoc, assistW: s.assistW, chatEntry: s.chatEntry, chatSendKey: s.chatSendKey, chatPinned: s.chatPinned, chatEdit: s.chatEdit, similarAlgo: s.similarAlgo, artistWeights: s.artistWeights }),
+      partialize: (s): PersistedPrefs => ({ theme: s.theme, uiLang: s.uiLang, chipLang: s.chipLang, assistOpen: s.assistOpen, exportOpen: s.exportOpen, rightTab: s.rightTab, rightW: s.rightW, historyOpen: s.historyOpen, historyH: s.historyH, historyGridH: s.historyGridH, collapsed: s.collapsed, openFolders: s.openFolders, nsfw: s.nsfw, r18gOn: s.r18gOn, moreGenders: s.moreGenders, genderPresetsOff: s.genderPresetsOff, customGenders: s.customGenders, docDefaults: s.docDefaults, artistSort: s.artistSort, artistNsfw: s.artistNsfw, libraryTab: s.libraryTab, libraryView: s.libraryView, discoverList: s.discoverList, discoverNode: s.discoverNode, discoverOpen: s.discoverOpen, discoverSort: s.discoverSort, discoverUnused: s.discoverUnused, galleryLeftOpen: s.galleryLeftOpen, galleryRightOpen: s.galleryRightOpen, galleryRowH: s.galleryRowH, gallerySortBy: s.gallerySortBy, gallerySortDir: s.gallerySortDir, galleryNames: s.galleryNames, galleryStack: s.galleryStack, galleryNear: s.galleryNear, galleryByDoc: s.galleryByDoc, assistW: s.assistW, chatEntry: s.chatEntry, chatSendKey: s.chatSendKey, chatPinned: s.chatPinned, chatEdit: s.chatEdit, similarAlgo: s.similarAlgo, artistWeights: s.artistWeights }),
     },
   ),
 )

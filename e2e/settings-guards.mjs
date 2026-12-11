@@ -7,7 +7,10 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 900 
 await isolate(context)
 await context.route(/novelai\.net|deepseek\.com|openai\.com|anthropic\.com/, (r) => r.abort())
 await context.route('**/api/ai/models', (r) => r.fulfill({ json: { models: [] } }))
-await context.route('https://image.novelai.net/user/subscription', (r) => r.fulfill({ json: { active: true, tier: 3 } }))
+// 'ok' accepts every token; 401 rejects it; 'offline' drops the request.
+let naiSub = 'ok'
+await context.route('https://image.novelai.net/user/subscription', (r) =>
+  naiSub === 'offline' ? r.abort() : naiSub === 401 ? r.fulfill({ status: 401, json: { statusCode: 401, message: 'Unauthorized' } }) : r.fulfill({ json: { active: true, tier: 3 } }))
 const page = await context.newPage()
 const errors = []
 page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|deepseek|openai|novelai/.test(m.text()) && errors.push(m.text()))
@@ -24,7 +27,7 @@ await page.evaluate(() => (location.hash = '#/settings'))
 await page.waitForSelector('[data-testid=settings-page]')
 const setRunning = (on) => page.evaluate(async (on) => (await window.__peImport('/src/store/gen.ts')).useGen.setState({ running: on ? { tabId: 'x', docId: 'x', progress: 0.3 } : null }), on)
 
-await tid('settings-nav-library').click()
+await tid('settings-nav-general').click()
 await tid('library-change').click()
 await page.waitForTimeout(300)
 check(await tid('library-apply').isDisabled(), '路径没改：「使用此文件夹」不能点')
@@ -99,6 +102,42 @@ await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
 check(true, '首次填写 NAI 令牌：自动保存，无撤销提示')
 await checkCredential(token, 'pst-test-original', '', '已清空 NAI 令牌', savedToken)
 await checkCredential(token, 'pst-test-original', 'pst-test-replacement', '已更新 NAI 令牌', savedToken)
+
+// Over a working token: the new one is checked first, and only an accepted one replaces it.
+const tokenStatus = tid('token-status')
+const updated = page.locator('[data-sonner-toast]').filter({ hasText: '已更新 NAI 令牌' })
+await expect(tokenStatus).toHaveAttribute('data-state', 'ok')
+for (const [sub, value, text] of [[401, 'pst-test-wrong', '未替换原令牌：令牌无效'], ['offline', 'pst-test-offline', '未替换原令牌：网络错误']]) {
+  naiSub = sub
+  await token.fill(value)
+  await expect(tokenStatus).toHaveAttribute('data-state', 'rejected')
+  await page.waitForTimeout(700)
+  check((await tokenStatus.innerText()) === text && (await savedToken()) === 'pst-test-original' && (await token.inputValue()) === value && (await updated.count()) === 0, `${sub === 401 ? '输错' : '断网'}：不替换原令牌，状态写「${text}」（${await tokenStatus.innerText()}）`)
+  check(await tokenStatus.evaluate((el) => el.classList.contains('text-danger')), `${sub === 401 ? '输错' : '断网'}：状态红字`)
+  await token.blur()
+  await page.waitForTimeout(300)
+  check((await savedToken()) === 'pst-test-original', `${sub === 401 ? '输错' : '断网'}：离开输入框也不替换`)
+}
+check((await page.evaluate(async () => (await window.__peImport('/src/store/nai.ts')).useNai.getState().account.status)) === 'ok', '输错 / 断网后原令牌照旧可用')
+naiSub = 'ok'
+await token.fill('pst-test-correct')
+await expect(updated).toBeVisible()
+await expect.poll(savedToken).toBe('pst-test-correct')
+await expect(tokenStatus).toHaveAttribute('data-state', 'ok')
+check(true, '输对：验证通过后替换，toast「已更新 NAI 令牌」')
+check((await tid('token-retry').count()) === 0, '连上了：没有「重试」')
+
+// Network error on the saved token: "Retry" after the status asks NAI again.
+naiSub = 'offline'
+await page.evaluate(async () => (await window.__peImport('/src/store/nai.ts')).useNai.getState().refresh())
+await expect(tokenStatus).toHaveText('无法连接：网络错误')
+await expect(tid('token-retry')).toBeVisible()
+check((await tid('token-retry').innerText()) === '重试', '网络错误：状态行后面有「重试」')
+naiSub = 'ok'
+await tid('token-retry').click()
+await expect(tokenStatus).toHaveAttribute('data-state', 'ok')
+await expect(tid('token-retry')).toHaveCount(0)
+check(true, '点「重试」：重新取订阅，连上后「重试」消失')
 
 console.log(fails.length ? `\n${fails.length} FAIL` : '\nall ok', 'errors', errors.length ? errors : 'none')
 await browser.close()

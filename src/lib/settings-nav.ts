@@ -1,6 +1,6 @@
 import { goToPage } from '@/lib/route'
 
-export type SettingsPageId = 'general' | 'account' | 'gen' | 'defaults' | 'content' | 'ai' | 'library' | 'advanced' | 'about'
+export type SettingsPageId = 'general' | 'account' | 'gen' | 'defaults' | 'editor' | 'ai' | 'about'
 
 let pending: { page: SettingsPageId; target: string } | null = null
 

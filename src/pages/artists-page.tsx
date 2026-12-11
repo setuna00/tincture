@@ -15,6 +15,7 @@ import { Icon } from '@/components/icon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Switch } from '@/components/ui/switch'
 import { Tip } from '@/components/tip'
 import { loadAliases, popOrder, popScore, resolveRenamed, useArtistData, useArtistList, useArtistPopularity, type ArtistList } from '@/lib/artist-db'
 import { isPopAlgo } from '@/lib/artist-rank'
@@ -110,7 +111,10 @@ export function ArtistsPage() {
   const [selected, setSelected] = useState<string | null>(nav.open)
   const [fresh, setFresh] = useState<string | null>(nav.collection)
   const [missing, setMissing] = useState<Set<string>>(() => new Set())
-  const nsfw = usePrefs((s) => s.nsfw !== 'off')
+  const nsfwAllowed = usePrefs((s) => s.nsfw !== 'off')
+  const artistNsfw = usePrefs((s) => s.artistNsfw)
+  // The switch flips at once and the cards follow in an interruptible render, so a page of them never freezes the window.
+  const nsfw = useDeferredValue(nsfwAllowed && artistNsfw)
   const sort = usePrefs((s) => s.artistSort)
   const collections = useLibrary((s) => s.artistCollections)
   const mode: RatingMode = nsfw ? 'all' : 'sfw'
@@ -203,6 +207,10 @@ export function ArtistsPage() {
     setFresh(c.id)
   }, [])
   const onSelect = useCallback((name: string) => setSelected((s) => (s === name ? null : name)), [])
+  const toggleNsfw = (on: boolean) => {
+    usePrefs.getState().set({ artistNsfw: on })
+    if (!on && selected && list?.nsfwOnly.has(list.index.get(selected) ?? -1)) setSelected(null)
+  }
   const removeCollection = async (id: string) => {
     const c = useLibrary.getState().artistCollections.find((x) => x.id === id)
     if (!c) return
@@ -251,6 +259,10 @@ export function ArtistsPage() {
   const scrollRoot = useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => setScrollEl(scrollRoot.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null), [])
+  // The header stays put, so the collection, sort and search can change mid-list: new results start at the top.
+  useLayoutEffect(() => {
+    scrollEl?.scrollTo({ top: 0 })
+  }, [scrollEl, pageKey])
   const goPage = (p: number) => {
     setPageAt({ key: pageKey, page: p })
     scrollEl?.scrollTo({ top: 0 })
@@ -267,56 +279,63 @@ export function ArtistsPage() {
           : { title: tr('artists.artistsPage.noArtists'), sub: null }
 
   return (
-    <div className="relative flex h-full min-h-0" data-testid="artists-page">
-      {!current && <div className="wco-backdrop bg-work" />}
-      <ScrollArea ref={scrollRoot} className={`h-full min-w-0 flex-1 bg-work ${!ready || !rows.length ? '[&_[data-slot=scroll-area-viewport]>div]:h-full' : ''}`}>
-        <div className="flex min-h-full flex-col gap-5 px-8 py-7 max-md:px-4">
-          <header className="flex flex-col gap-3">
-            <div className="flex items-baseline gap-3">
-              <h1 className="text-[17px] font-semibold">{tr('artists.artistsPage.artistLibrary')}</h1>
-              <span className="text-[12px] text-ink-2 tabular-nums" data-testid="artist-count">
-                {!ready
-                  ? ''
-                  : searchingTopic
-                    ? tr('artists.artistsPage.findingArtistsWhoOftenDraw', { v0: dq.trim() })
-                    : topic.failed && dq.trim()
-                      ? tr('artists.artistsPage.artistsCannotSearchBySubject', { v0: rows.length.toLocaleString(), v1: dq.trim(), count: rows.length })
-                      : tr('artists.artistsPage.artistsImagesAndSubjectsFromDanbooru', { v0: rows.length.toLocaleString(), count: rows.length })}
-              </span>
+    <div className="flex h-full min-h-0" data-testid="artists-page">
+      <div className="flex min-w-0 flex-1 flex-col bg-work">
+        <header className="app-drag flex shrink-0 flex-col gap-3 px-8 pt-7 pb-3 max-md:px-4">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-[17px] font-semibold">{tr('artists.artistsPage.artistLibrary')}</h1>
+            <span className="text-[12px] text-ink-2 tabular-nums" data-testid="artist-count">
+              {!ready
+                ? ''
+                : searchingTopic
+                  ? tr('artists.artistsPage.findingArtistsWhoOftenDraw', { v0: dq.trim() })
+                  : topic.failed && dq.trim()
+                    ? tr('artists.artistsPage.artistsCannotSearchBySubject', { v0: rows.length.toLocaleString(), v1: dq.trim(), count: rows.length })
+                    : tr('artists.artistsPage.artistsImagesAndSubjectsFromDanbooru', { v0: rows.length.toLocaleString(), count: rows.length })}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <CollectionTabs view={viewId} onView={setView} collections={collections} hidden={hidden} onNew={() => newCollection()} />
+            <div className="ml-auto flex shrink-0 items-center gap-3 max-md:w-full">
+              {nsfwAllowed && (
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] text-ink-2">
+                  <Switch size="sm" checked={artistNsfw} onCheckedChange={toggleNsfw} data-testid="artist-nsfw" />
+                  {tr('artists.artistsPage.showNsfw')}
+                </label>
+              )}
+              <ArtistSort by={sortBy} desc={desc} withAdded={!!coll} />
+              <div className="relative w-60 max-md:flex-1">
+                <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
+                <Input className="pl-8" placeholder={tr('artists.artistsPage.searchNamesAliasesSubjects')} value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => void loadAliases().catch(() => {})} data-testid="artist-search" />
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              <CollectionTabs view={viewId} onView={setView} collections={collections} hidden={hidden} onNew={() => newCollection()} />
-              <div className="ml-auto flex shrink-0 items-center gap-3 max-md:w-full">
-                <ArtistSort by={sortBy} desc={desc} withAdded={!!coll} />
-                <div className="relative w-60 max-md:flex-1">
-                  <Icon icon={Search01Icon} size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-                  <Input className="pl-8" placeholder={tr('artists.artistsPage.searchNamesAliasesSubjects')} value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => void loadAliases().catch(() => {})} data-testid="artist-search" />
+          </div>
+        </header>
+        <ScrollArea ref={scrollRoot} className={`min-h-0 flex-1 ${!ready || !rows.length ? '[&_[data-slot=scroll-area-viewport]>div]:h-full' : ''}`}>
+          <div className="flex min-h-full flex-col gap-5 px-8 pt-2 pb-7 max-md:px-4">
+            {coll && coll.id !== FAV_COLLECTION && (
+              <CollectionHeader key={coll.id} c={coll} editTitle={fresh === coll.id} onEdited={() => setFresh(null)} onRemove={() => void removeCollection(coll.id)} />
+            )}
+            {!ready ? (
+              <p className="m-auto text-center text-[13px] text-ink-3" data-testid="artist-list-loading">
+                {tr('artists.artistsPage.loading')}
+              </p>
+            ) : rows.length > 0 ? (
+              <>
+                <ArtistGrid key={page} rows={pageRows} mode={mode} selected={selected} scrollEl={scrollEl} onSelect={onSelect} onPick={setSelected} onNewCollection={newCollection} />
+                <ArtistPager page={page} count={pageCount} onPage={goPage} />
+              </>
+            ) : (
+              !searchingTopic && (
+                <div className="page-in m-auto flex flex-col items-center gap-2 pb-16 text-center" data-testid="artist-empty">
+                  <p className="text-[13px] text-ink-2">{empty.title}</p>
+                  {empty.sub && <p className="text-[12px] text-ink-2">{empty.sub}</p>}
                 </div>
-              </div>
-            </div>
-          </header>
-          {coll && coll.id !== FAV_COLLECTION && (
-            <CollectionHeader key={coll.id} c={coll} editTitle={fresh === coll.id} onEdited={() => setFresh(null)} onRemove={() => void removeCollection(coll.id)} />
-          )}
-          {!ready ? (
-            <p className="m-auto text-center text-[13px] text-ink-3" data-testid="artist-list-loading">
-              {tr('artists.artistsPage.loading')}
-            </p>
-          ) : rows.length > 0 ? (
-            <>
-              <ArtistGrid key={page} rows={pageRows} mode={mode} selected={selected} scrollEl={scrollEl} onSelect={onSelect} onPick={setSelected} onNewCollection={newCollection} />
-              <ArtistPager page={page} count={pageCount} onPage={goPage} />
-            </>
-          ) : (
-            !searchingTopic && (
-              <div className="page-in m-auto flex flex-col items-center gap-2 pb-16 text-center" data-testid="artist-empty">
-                <p className="text-[13px] text-ink-2">{empty.title}</p>
-                {empty.sub && <p className="text-[12px] text-ink-2">{empty.sub}</p>}
-              </div>
-            )
-          )}
-        </div>
-      </ScrollArea>
+              )
+            )}
+          </div>
+        </ScrollArea>
+      </div>
       <AnimatePresence>
         {current && (
           <motion.aside

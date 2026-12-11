@@ -9,19 +9,23 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { versionChanges, type ChangeGroup } from '@/lib/versions'
 import { cn } from '@/lib/utils'
-import { useFollowing, useGen, useSelectedImage, useSelectedVersion, useShownHistory, type GenImage } from '@/store/gen'
+import { useFollowing, useGen, useSelectedVersion, useShownHistory, type GenImage } from '@/store/gen'
 import { getDocStore } from '@/store/tabs'
-import { isCurrentVersion, loadVersions, revertToVersion, useVersions, type DocVersion } from '@/store/versions'
+import { imageVersion, importPrompt, isCurrentPrompt, loadVersions, promptSource, useImageVersion, useVersions, type DocVersion } from '@/store/versions'
 import { byOldest, importLabel } from './history-nav'
 import { copyImage, downloadImage, saveLabel } from './image-io'
 import { badgeOf } from './action-meta'
 import { ImageTools } from './image-tools'
+import { useShownImage } from './inpaint-panel'
 import { AiMark } from './version-tag'
 
 export function VersionBar({ tabId, docId, barRef, stuck }: { tabId: string; docId: string; barRef?: Ref<HTMLDivElement>; stuck: boolean }) {
-  const img = useSelectedImage(docId)
-  const v = useSelectedVersion(docId)
   const following = useFollowing(docId)
+  // While the inpaint state shows the source in place of the selection, the bar and its actions are about the source.
+  const img = useShownImage(docId)
+  const own = useImageVersion(docId, img)
+  const picked = useSelectedVersion(docId)
+  const v = img ? own : picked
   const show = !following && (!!v || !!img)
   return (
     <div
@@ -34,7 +38,7 @@ export function VersionBar({ tabId, docId, barRef, stuck }: { tabId: string; doc
       aria-hidden={!show}
       inert={!show}
     >
-      <div className="@container min-h-0 overflow-hidden">{(v || img) && <Bar tabId={tabId} docId={docId} v={v} img={!v || img?.versionId === v.id ? img : null} />}</div>
+      <div className="@container min-h-0 overflow-hidden">{(v || img) && <Bar tabId={tabId} docId={docId} v={v} img={img} />}</div>
     </div>
   )
 }
@@ -42,14 +46,20 @@ export function VersionBar({ tabId, docId, barRef, stuck }: { tabId: string; doc
 function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVersion | null; img: GenImage | null }) {
   useTranslation()
   const list = useShownHistory(docId)
-  const mine = useMemo(() => (v ? (list?.filter((x) => x.versionId === v.id && (!x.label || x.label === 'inpaint')).sort(byOldest) ?? []) : []), [list, v])
+  const versions = useVersions((s) => s.byDoc[docId])
+  // n / m counts the images whose own version is this one; an inpaint roll that matches no version has neither.
+  const mine = useMemo(
+    () => (v ? (list?.filter((x) => (!x.label || x.label === 'inpaint') && imageVersion(x, versions)?.id === v.id).sort(byOldest) ?? []) : []),
+    [list, v, versions],
+  )
   const at = img ? mine.findIndex((x) => x.id === img.id) : -1
   const store = getDocStore(tabId)
   const doc = useStore(store, (s) => s.doc)
-  const same = useMemo(() => !v || isCurrentVersion(doc, v), [doc, v])
   const badge = img && img.label !== 'inpaint' ? badgeOf(img) : null
+  const prompt = useMemo(() => promptSource(img, v), [img, v])
+  const same = useMemo(() => !prompt || isCurrentPrompt(doc, prompt), [doc, prompt])
   return (
-    <div className="flex flex-col border-t border-line px-3 pt-1.5 pb-2 @max-[380px]:px-2" data-testid="version-bar" data-version={v?.n}>
+    <div className="flex flex-col border-t border-line px-3 pt-1.5 pb-2 @max-[380px]:px-2" data-testid="version-bar" data-version={v?.n} data-image={img?.id}>
       <div className="flex h-8 min-w-0 items-center gap-2 text-[12px] text-ink-2 tabular-nums @max-[380px]:gap-1.5">
         <span className="flex min-w-0 items-center gap-2 @max-[380px]:gap-1.5">
           {v && <VersionNumber docId={docId} v={v} changes={!badge} />}
@@ -70,8 +80,8 @@ function Bar({ tabId, docId, v, img }: { tabId: string; docId: string; v: DocVer
           )}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-0.5" data-testid="version-bar-actions">
-          {v && !same && !badge && (
-            <Button variant="outline" size="sm" className="mr-0.5 h-7 animate-in px-2.5 text-[12px] duration-150 fade-in-0" onClick={() => revertToVersion(store, v)} data-testid="version-revert">
+          {prompt && !same && !badge && (
+            <Button variant="outline" size="sm" className="mr-0.5 h-7 animate-in px-2.5 text-[12px] duration-150 fade-in-0" onClick={() => importPrompt(store, prompt)} data-testid="version-revert">
               {importLabel()}
             </Button>
           )}

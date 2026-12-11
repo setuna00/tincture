@@ -1,0 +1,125 @@
+# macOS packages: one arm64 and one x64 dmg (+ zip), built on an Apple Silicon runner.
+# Manual only for now (workflow_dispatch): build and smoke-test both; the files stay Actions artifacts.
+# The app has no Mac-specific window, menu or shortcut work yet, so no dmg goes to a Release.
+# To attach dmgs to Releases later, add back `release: types: [published]`; the publish job is ready for it.
+# Signing is ad-hoc. Setting the secrets MAC_CERT_P12 (base64 .p12) + MAC_CERT_PASSWORD switches to a Developer ID;
+# MAC_NOTARY_KEY (base64 .p8) + MAC_NOTARY_KEY_ID + MAC_NOTARY_ISSUER also notarize and staple the dmgs.
+name: Release (macOS)
+
+on:
+  workflow_dispatch:
+
+# Read-only by default: build and smoke-x64 run third-party install scripts; only publish may write the Release.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+      MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10
+      - run: pnpm install --frozen-lockfile
+
+      - name: Import the Developer ID certificate
+        if: env.MAC_CERT_P12 != ''
+        env:
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -m1 'Developer ID Application' | awk '{print $2}')"
+          test -n "$IDENTITY"
+          echo "MAC_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Package arm64
+        run: node scripts/release.mjs --mac --arch arm64
+      - name: Package x64
+        run: node scripts/release.mjs --mac --arch x64
+
+      - name: Verify signatures
+        run: |
+          for app in release/Tincture-darwin-*/Tincture.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app"
+          done
+
+      - name: Notarize and staple the dmgs
+        if: env.MAC_CERT_P12 != '' && env.MAC_NOTARY_KEY != ''
+        env:
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+        run: |
+          echo "$MAC_NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          for dmg in release/*.dmg; do
+            xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/notary.p8" --key-id "$MAC_NOTARY_KEY_ID" --issuer "$MAC_NOTARY_ISSUER" --wait
+            xcrun stapler staple "$dmg"
+          done
+          rm "$RUNNER_TEMP/notary.p8"
+
+      - name: Smoke test (arm64)
+        run: node scripts/mac-smoke.mjs release/Tincture-*-mac-arm64.dmg arm64
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tincture-mac
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # The x64 package runs on an Intel runner, the way an Intel Mac runs it.
+  smoke-x64:
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v7
+        with:
+          name: tincture-mac
+          path: release
+      - name: Smoke test (x64)
+        run: node scripts/mac-smoke.mjs release/Tincture-*-mac-x64.dmg x64
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [build, smoke-x64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: tincture-mac
+          path: release
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" release/*.dmg release/*.zip --clobber --repo "$GITHUB_REPOSITORY"

@@ -43,10 +43,17 @@ const checked = async (id) => (await page.getByTestId(id).getAttribute('aria-che
 const stark = () => page.locator('[data-testid=character][data-g=male]').first()
 const exportText = (i) => page.locator('[data-testid=export-char]').nth(i).locator('.x-out').first().innerText()
 const lastCharExport = () => page.locator('[data-testid=export-char]').last().locator('.x-out').first().innerText()
-const settings = async () => {
+const settings = async (id = 'general') => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId(`settings-nav-${id}`).click()
   await page.getByTestId('app-settings').waitFor()
+}
+// NSFW lives on General and the gender list on Editor; flip NSFW and come back to the list.
+const toggleNsfw = async () => {
+  await page.getByTestId('settings-nav-general').click()
+  await page.getByTestId('set-nsfw').click()
+  await page.getByTestId('settings-nav-editor').click()
+  await page.getByTestId('gender-list-wrap').waitFor()
 }
 const editor = async () => {
   await page.getByTestId('page-editor').click()
@@ -71,22 +78,23 @@ await page.getByTestId('set-r18g').click()
 check((await prefs()).nsfw === 'r18', '关掉 R18G：回到 R18')
 
 console.log('2. 更多性别：默认关；打开后预设各有开关，R18 的跟着 NSFW')
+await page.getByTestId('settings-nav-editor').click()
 check(!(await checked('set-more-genders')), '更多性别默认关')
 check((await page.getByTestId('gender-list-wrap').getAttribute('data-open')) === null, '关着：列表收起')
 await editor()
 await page.getByTestId('add-character').click()
 check((await page.locator('[data-testid^=add-character-ext-]').count()) === 0, '关着：添加角色菜单只有 女 / 男 / 其他')
 await page.keyboard.press('Escape')
-await settings()
+await settings('editor')
 await page.getByTestId('set-more-genders').click()
 await page.waitForTimeout(300)
 const presetNames = () => page.getByTestId('gender-preset').evaluateAll((els) => els.map((e) => e.dataset.id))
 check((await presetNames()).length === 7, `NSFW 开着：7 个预设（${(await presetNames()).join(' / ')}）`)
-await page.getByTestId('set-nsfw').click()
+await toggleNsfw()
 await page.waitForTimeout(100)
 const off5 = await presetNames()
 check(off5.length === 5 && !off5.includes('futanari') && !off5.includes('cuntboy'), `NSFW 关着：不列扶她、有阴道的男性（${off5.length} 个）`)
-await page.getByTestId('set-nsfw').click()
+await toggleNsfw()
 await page.locator('[data-testid=gender-preset][data-id=reverse-trap]').getByTestId('gender-preset-switch').click()
 check((await prefs()).genderPresetsOff?.includes('reverse-trap'), '关掉「男装女子」')
 
@@ -165,7 +173,7 @@ check((await xg.locator('[data-testid=export-gender]').count()) === 2, '导出�
 await shot('export', xg)
 
 console.log('6. 关掉更多性别：已有的角色不变，菜单里照样列出它（勾着）')
-await settings()
+await settings('editor')
 await page.getByTestId('set-more-genders').click()
 await editor()
 check((await stark().getByTestId('gender-name').innerText()) === '伪娘', '修塔尔克还是伪娘')
@@ -177,7 +185,7 @@ check(JSON.stringify(radios) === JSON.stringify(['gender-female:false', 'gender-
 await page.keyboard.press('Escape')
 
 console.log('7. 删除自己加的 + 撤销')
-await settings()
+await settings('editor')
 await page.getByTestId('set-more-genders').click()
 await page.waitForTimeout(300)
 await page.getByTestId('gender-custom-head').last().click()

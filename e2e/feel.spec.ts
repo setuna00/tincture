@@ -2914,7 +2914,7 @@ test('画师库：收藏筛选、按题材搜、搜其他名字、备注、NSFW 
   await expect(page.getByTestId('artist-empty')).toBeVisible()
   await expect(page.getByTestId('artist-nsfw')).toHaveCount(0)
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('page-artists').click()
   await findArtist(page, 'kedama milk')
@@ -2922,10 +2922,23 @@ test('画师库：收藏筛选、按题材搜、搜其他名字、备注、NSFW 
   await expect(page.getByTestId('artist-detail-name')).toHaveText('artist:kedama milk')
   await page.getByTestId('artist-search').fill('')
   await expect.poll(() => shownCount(page)).toBeGreaterThan(total)
+  // The page's own switch acts like the global setting being off, on this page only, and is remembered
+  await expect(page.getByTestId('artist-nsfw')).toBeChecked()
+  await page.getByTestId('artist-nsfw').click()
+  await expect(page.getByTestId('artist-detail')).toHaveCount(0)
+  await expect.poll(() => shownCount(page)).toBe(total)
+  await page.getByTestId('page-gallery').click()
+  await page.getByTestId('page-artists').click()
+  await expect(page.getByTestId('artist-nsfw')).not.toBeChecked()
+  await page.getByTestId('artist-search').fill('kedama milk')
+  await expect(page.getByTestId('artist-empty')).toBeVisible()
+  await page.getByTestId('artist-nsfw').click()
+  await expect(artistCard(page, 'kedama milk')).toBeVisible()
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('page-artists').click()
+  await expect(page.getByTestId('artist-nsfw')).toHaveCount(0)
   await page.getByTestId('artist-search').fill('kedama milk')
   await expect(page.getByTestId('artist-empty')).toBeVisible()
   await page.getByTestId('artist-search').fill('')
@@ -3175,6 +3188,16 @@ test('画师库：翻页——每页 60 位、页码条、跳至第几页，换�
   await expect(pager).toHaveCount(0)
   await page.getByTestId('artist-search').fill('')
   await expect(current).toHaveText('1')
+  // The header stays put while the cards scroll; changing the results from there mid-list starts at the top again
+  const title = page.locator('[data-testid="artists-page"] h1')
+  const y = (await title.boundingBox())!.y
+  await vp.evaluate((el) => el.scrollTo(0, 600))
+  expect((await title.boundingBox())!.y).toBe(y)
+  await page.getByTestId('artist-sort-dir').click()
+  await expect.poll(scrollTop).toBe(0)
+  await vp.evaluate((el) => el.scrollTo(0, 600))
+  await page.getByTestId('artist-search').fill('a')
+  await expect.poll(scrollTop).toBe(0)
 })
 
 // Absolutely positioned sr-only text can escape ScrollArea's clipping and enlarge the document unless the viewport is positioned.
@@ -4668,7 +4691,7 @@ test('AI 回完整文档（"complete": true）：没写到的区块、角色列�
 
 test('设置页——NSFW 关着时 R18G 变淡、点不了但记着；打开「更多性别」后添加角色菜单多出伪娘，新角色头部写「伪娘」、导出 boy, otoko no ko', async ({ page }) => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await expect(page.getByTestId('set-r18g')).toBeDisabled()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('set-r18g').click()
@@ -4676,6 +4699,7 @@ test('设置页——NSFW 关着时 R18G 变淡、点不了但记着；打开「
   await expect(page.getByTestId('set-r18g-row')).toHaveAttribute('data-off', '')
   await expect(page.getByTestId('set-r18g')).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('set-r18g')).toBeDisabled()
+  await page.getByTestId('settings-nav-editor').click()
   await page.getByTestId('set-more-genders').click()
   await expect(page.getByTestId('gender-preset')).toHaveCount(5)
   await page.getByTestId('page-editor').click()
@@ -4691,7 +4715,7 @@ test('设置页——NSFW 关着时 R18G 变淡、点不了但记着；打开「
 
 test('头部菜单把修塔尔克换成男体化；关掉「更多性别」后角色照旧、菜单里只剩女 / 男 / 其他 + 它自己（勾着）', async ({ page }) => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-editor').click()
   await page.getByTestId('set-more-genders').click()
   await page.getByTestId('page-editor').click()
   const stark = page.locator('[data-testid=character][data-g=male]').first()
@@ -4699,7 +4723,7 @@ test('头部菜单把修塔尔克换成男体化；关掉「更多性别」后�
   await page.getByTestId('gender-ext-男体化').click()
   await expect(stark.getByTestId('gender-name')).toHaveText('男体化')
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-editor').click()
   await page.getByTestId('set-more-genders').click()
   await page.getByTestId('page-editor').click()
   await expect(stark.getByTestId('gender-name')).toHaveText('男体化')
@@ -4750,7 +4774,7 @@ test('「显示 NSFW 内容」开着时导出栏设置页有 NSFW 开关；打�
   await expect(page.getByTestId('settings-preset')).toBeVisible()
   await expect(page.getByTestId('doc-nsfw-row')).not.toHaveAttribute('data-open', '')
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('page-editor').click()
   await openParams(page)
@@ -5111,7 +5135,7 @@ test('AI 未识别 tag 照常应用，参数越界不应用', async ({ page }) =
 
 test('更多性别复制文字与 NAI 图往返', async ({ page }) => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-editor').click()
   await page.getByTestId('set-more-genders').click()
   await page.getByTestId('page-editor').click()
   await page.getByTestId('add-character').click()
@@ -5134,7 +5158,7 @@ test('更多性别复制文字与 NAI 图往返', async ({ page }) => {
   for (const enabled of [true, false]) {
     if (!enabled) {
       await page.getByTestId('rail-settings').click()
-      await page.getByTestId('settings-nav-content').click()
+      await page.getByTestId('settings-nav-editor').click()
       await page.getByTestId('set-more-genders').click()
       await page.getByTestId('page-editor').click()
     }
@@ -5228,7 +5252,7 @@ test('现有悬停提示与模板行取消提示', async ({ page }) => {
 
 test('默认 NSFW 用于新建空白和抽卡新文档', async ({ page }) => {
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('settings-nav-defaults').click()
   await page.getByTestId('doc-defaults').getByTestId('doc-nsfw').click()
@@ -5455,7 +5479,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`R18G 禁用透明度 ${theme}`, async ({ page }) => {
     await page.evaluate(async (theme) => (await window.__peImport('/src/store/prefs.ts')).usePrefs.getState().set({ theme, nsfw: 'off' }), theme)
     await page.getByTestId('rail-settings').click()
-    await page.getByTestId('settings-nav-content').click()
+    await page.getByTestId('settings-nav-general').click()
     await expect(page.getByTestId('set-r18g')).toBeDisabled()
     await expect(page.getByTestId('set-r18g-row')).toHaveCSS('opacity', '0.45')
     await expect(page.getByTestId('set-r18g')).toHaveCSS('opacity', '1')

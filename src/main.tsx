@@ -4,11 +4,12 @@ import { resolveLang, setLang, t as tr } from '@/i18n'
 import { createRoot } from 'react-dom/client'
 import { toast } from 'sonner'
 import './index.css'
-import { desktop, syncWindowTheme } from './lib/desktop'
+import { desktop, markPlatform, syncWindowTheme } from './lib/desktop'
 import { isDarkTheme } from './lib/theme'
 import { applyTokenOverrides, loadTokenOverrides } from './lib/token-overrides'
 import { BootError, loadStorage, safeStorage, settleWrites, startStorage } from './store/storage'
 
+markPlatform()
 syncWindowTheme()
 applyStoredLanguage()
 

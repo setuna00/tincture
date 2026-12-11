@@ -5,7 +5,7 @@ import { create } from 'zustand'
 import { useStore } from 'zustand'
 import { toast } from 'sonner'
 import { composite, maskPng, sourcePng } from '@/lib/inpaint-image'
-import { buildInpaintRequest, inpaintModelId, inpaintPrice, inpaintSettings, inpaintSize, noBase, type Mask } from '@/lib/nai-inpaint'
+import { buildInpaintRequest, inpaintModelId, inpaintPrice, inpaintRefs, inpaintSettings, inpaintSize, type Mask } from '@/lib/nai-inpaint'
 import { readImageMeta } from '@/lib/nai-image'
 import {
   buildGenerateRequest,
@@ -34,7 +34,7 @@ import { useParamsPanel } from './right-panel'
 import { checkVibeCodes, putVibeCode, refBlob, useVibeCodes, vibeCode, vibeCodeKey } from './ref-images'
 import { imageStore, type GenImage } from './storage'
 import { getDocStore } from './tabs'
-import { adoptLegacyImages, findVersion, loadVersions, recordVersion, useVersions, type DocVersion } from './versions'
+import { adoptLegacyImages, findVersion, imageVersion, loadVersions, recordVersion, useVersions, type DocVersion } from './versions'
 
 export type { GenImage }
 
@@ -56,7 +56,7 @@ export interface Running {
   done: boolean[]
   follow: boolean
   versionId: string | null
-  job: { type: 'generate' } | { type: 'inpaint' } | ActionJob
+  job: { type: 'generate' } | { type: 'inpaint'; source: GenImage } | ActionJob
   importId?: string
 }
 
@@ -126,6 +126,18 @@ export function mergeImageHistory(stored: GenImage[], local: GenImage[]) {
 }
 
 let lastKey = ''
+
+/** The imported image a result descends from, when it belongs to no version. */
+export function importRootOf(list: readonly GenImage[], img: GenImage): GenImage | null {
+  let cur: GenImage | undefined = img
+  for (let i = 0; cur && i < 64; i++) {
+    if (cur.label === 'import') return cur
+    if (cur.versionId || !cur.sourceId) return null
+    const id: string = cur.sourceId
+    cur = list.find((x) => x.id === id)
+  }
+  return null
+}
 
 export { vibeEncoded }
 
@@ -280,9 +292,18 @@ export const useGen = create<GenState>()((set, get) => ({
     const skip = nai.rawIntermediates ? 0 : 5
     const showPreview = nai.stream
     const latestSteps = Array<number>(n).fill(0)
-    const matched = findVersion(useVersions.getState().byDoc[docId] ?? [], doc)
+    // Inpaint results do not make versions: they hang after their source, in its version (or its import group).
+    const matched = job ? null : findVersion(useVersions.getState().byDoc[docId] ?? [], doc)
+    const importRoot = job && !job.source.versionId ? importRootOf(get().history[docId] ?? [], job.source) : null
     useParamsPanel.setState({ open: false })
-    set({ running: { tabId, docId, n, ...size, progress: 0, previews: Array(n).fill(null), done: Array(n).fill(false), follow: true, versionId: matched?.id ?? null, job: { type: job ? 'inpaint' : 'generate' } } })
+    set({
+      running: {
+        tabId, docId, n, ...size, progress: 0, previews: Array(n).fill(null), done: Array(n).fill(false), follow: true,
+        versionId: job ? (job.source.versionId ?? null) : (matched?.id ?? null),
+        job: job ? { type: 'inpaint', source: job.source } : { type: 'generate' },
+        ...(importRoot ? { importId: importRoot.id } : {}),
+      },
+    })
     const patch = (f: (r: Running) => Partial<Running>) => set((s) => (s.running ? { running: { ...s.running, ...f(s.running) } } : s))
     const saves: Promise<void>[] = []
     const made: GenImage[] = []
@@ -317,9 +338,9 @@ export const useGen = create<GenState>()((set, get) => ({
       const inpaintFiles = job && original
         ? { image: await sourcePng(original, size), mask: await maskPng(job.mask, size) }
         : undefined
-      // Inpainting supplies its own source image; encode Vibes for the generation model rather than the inpainting model.
-      const refs = await withStoredRefs(token, job ? { ...plain, model: naiModelId(inpaintSettings(eff)) } : plain, job ? noBase(inpaintSettings(eff)) : eff, quotedCodes, maxAnlas === undefined ? undefined : beforeEncode)
-      const body = job ? { ...refs.body, model: plain.model } : refs.body
+      // Inpainting supplies its own source image and sends no Vibes (inpaintRefs), so nothing here is encoded or charged for it.
+      const refs = await withStoredRefs(token, plain, job ? inpaintRefs(inpaintSettings(eff)) : eff, quotedCodes, maxAnlas === undefined ? undefined : beforeEncode)
+      const body = refs.body
       const files = { ...refs.files, ...inpaintFiles }
       checkBudget()
       await generateStream(token, body, {
@@ -338,7 +359,7 @@ export const useGen = create<GenState>()((set, get) => ({
         },
         final(i, img) {
           const raw = new Blob([img as BlobPart], { type: mimeOf(img) })
-          if (!version) {
+          if (!version && !job) {
             version = recordVersion(docId, doc, { kind: 'gen' })
             const id = version?.id ?? null
             patch(() => ({ versionId: id }))
@@ -353,8 +374,9 @@ export const useGen = create<GenState>()((set, get) => ({
               const rec: GenImage = {
                 id: newId('img'),
                 tabId: docId,
-                ...(v ? { versionId: v.id, version: v.n } : {}),
-                ...(job ? { label: 'inpaint' as const, sourceId: job.source.id } : {}),
+                ...(job
+                  ? { ...(job.source.versionId ? { versionId: job.source.versionId, version: job.source.version } : {}), label: 'inpaint' as const, sourceId: job.source.id }
+                  : v ? { versionId: v.id, version: v.n } : {}),
                 batch,
                 index: i,
                 createdAt: startedAt,
@@ -488,8 +510,8 @@ export function useSelectedVersion(docId: string): DocVersion | null {
   const sel = useGen((s) => s.selected[docId])
   const list = useVersions((s) => s.byDoc[docId])
   return useMemo(() => {
-    const id = img ? img.versionId : sel
-    return (id && list?.find((v) => v.id === id)) || null
+    if (img) return imageVersion(img, list)
+    return (sel && list?.find((v) => v.id === sel)) || null
   }, [img, sel, list])
 }
 

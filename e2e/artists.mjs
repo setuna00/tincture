@@ -279,7 +279,7 @@ if (stars) {
   check(api.some((u) => u.startsWith('/related_tag.json') && u.includes('category%5D=artist')), `按题材找问了 Danbooru（${topic}）`)
   await search('')
   await page.getByTestId('rail-settings').click()
-  await page.getByTestId('settings-nav-content').click()
+  await page.getByTestId('settings-nav-general').click()
   await page.getByTestId('set-nsfw').click()
   await page.getByTestId('page-artists').click()
   await search('as109')

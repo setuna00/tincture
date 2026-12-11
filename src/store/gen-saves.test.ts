@@ -8,6 +8,7 @@ import { runAction } from './image-actions'
 import { useNai } from './nai'
 import { assetStore, imageStore, type GenImage } from './storage'
 import { getDocStore } from './tabs'
+import { useVersions } from './versions'
 
 const tab = 'image-save-test'
 const blob = new Blob(['pixels'], { type: 'image/png' })
@@ -106,6 +107,44 @@ it.each(['source', 'mask'])('sends no paid requests when the inpaint %s cannot b
   expect(fetch).not.toHaveBeenCalled()
   expect(send).not.toHaveBeenCalled()
   expect(useGen.getState().running).toBeNull()
+})
+
+it('inpaints without Vibe Transfer: nothing is encoded and no Vibe reaches the request', async () => {
+  const id = 'inpaint-no-vibe'
+  getDocStore(id).getState().updateSettings({ model: 'v45-full', vibes: [{ image: id, enabled: true, width: 64, height: 64, strength: 0.6, informationExtracted: 0.7 }] })
+  vi.spyOn(pixels, 'sourcePng').mockResolvedValue(blob)
+  vi.spyOn(pixels, 'maskPng').mockResolvedValue(blob)
+  vi.spyOn(pixels, 'composite').mockResolvedValue(blob)
+  vi.spyOn(imageStore, 'put').mockResolvedValue(undefined)
+  const send = vi.spyOn(api, 'generateStream').mockImplementation(async (_token, _body, h) => h.final(0, new Uint8Array([0])))
+  const result = await useGen.getState().generate(id, { source: source(), mask: newMask(512, 512), strength: 1, prefill: null })
+  expect(result.error).toBeUndefined()
+  expect(fetch).not.toHaveBeenCalled()
+  const [, body, , , files] = send.mock.calls[0]
+  expect(body.action).toBe('infill')
+  expect(body.parameters).not.toHaveProperty('reference_image_multiple_cached')
+  expect(Object.keys(files ?? {}).sort()).toEqual(['image', 'mask'])
+})
+
+it('keeps an inpaint result in its source version with its own prompt, recording no version', async () => {
+  const id = 'inpaint-no-version'
+  const store = getDocStore(id).getState()
+  store.updateSettings({ model: 'v45-full' })
+  const own = getDocStore(id).getState().doc
+  useVersions.setState((s) => ({ byDoc: { ...s.byDoc, [id]: [] } }))
+  vi.spyOn(pixels, 'sourcePng').mockResolvedValue(blob)
+  vi.spyOn(pixels, 'maskPng').mockResolvedValue(blob)
+  vi.spyOn(pixels, 'composite').mockResolvedValue(blob)
+  vi.spyOn(imageStore, 'put').mockResolvedValue(undefined)
+  vi.spyOn(api, 'generateStream').mockImplementation(async (_token, _body, h) => h.final(0, new Uint8Array([0])))
+  const src = { ...source(), id: 'inpaint-source', tabId: id, versionId: 'ver-source', version: 3 }
+  let versionAtStart: string | null | undefined
+  const off = useGen.subscribe((s) => { if (s.running && versionAtStart === undefined) versionAtStart = s.running.versionId })
+  const { images } = await useGen.getState().generate(id, { source: src, mask: newMask(512, 512), strength: 1, prefill: null }).finally(off)
+  expect(useVersions.getState().byDoc[id]).toEqual([])
+  expect(versionAtStart).toBe('ver-source')
+  expect(images[0]).toMatchObject({ versionId: 'ver-source', version: 3, label: 'inpaint', sourceId: 'inpaint-source' })
+  expect(images[0].doc).toEqual(own)
 })
 
 it.each([false, true])('keeps running until the surviving inpaint is stored (stream error: %s)', async (streamError) => {

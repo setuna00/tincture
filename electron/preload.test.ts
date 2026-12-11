@@ -25,3 +25,16 @@ it('acknowledges only close attempts whose renderer confirms the writes drained'
   expect(send.mock.calls).toEqual([['pe:can-flush'], ['pe:close-ready', 3]])
   expect(error).toHaveBeenCalledOnce()
 })
+
+it.each([
+  ['win32', 'win'],
+  ['darwin', 'mac'],
+  ['linux', 'linux'],
+])('tells the page which platform it runs on: %s → %s', (platform, expected) => {
+  const exposeInMainWorld = vi.fn()
+  runInNewContext(readFileSync(new URL('./preload.cjs', import.meta.url), 'utf8'), {
+    require: () => ({ ipcRenderer: { send: vi.fn(), on: vi.fn() }, contextBridge: { exposeInMainWorld } }),
+    process: { argv: [], platform },
+  })
+  expect(exposeInMainWorld.mock.calls[0][1].platform).toBe(expected)
+})

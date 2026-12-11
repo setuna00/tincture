@@ -38,3 +38,6 @@ data/raw
 
 # local launcher script (not part of the app)
 启动.bat
+
+# Server build for the Docker image (scripts/build-server.mjs)
+/dist-server/
