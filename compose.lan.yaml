@@ -1,0 +1,31 @@
+# Other devices on the network: http://<this machine's address>:4520, with a password.
+#   1. Put the password in tincture-password.txt next to this file. The container runs as uid 1000, so on Linux
+#      make it readable by that uid: sudo chown 1000:1000 tincture-password.txt && chmod 600 tincture-password.txt
+#   2. docker compose -f compose.lan.yaml up -d     (add --build to build from this source folder)
+# Plain HTTP on the network works, but browsers cannot copy images there; put an HTTPS reverse proxy in front for that,
+# and set PE_TRUST_PROXY to the proxy's address so the login rate limit sees the real client addresses.
+# Without the file Docker creates an empty folder of that name and Tincture refuses to start ("EISDIR" in the logs),
+# so the port is never open without a password: remove the folder, create the file, and start again.
+# Same project, service and volume as compose.yaml: switching between the two keeps the library.
+services:
+  tincture:
+    image: ghcr.io/setuna00/tincture:latest
+    build: .
+    ports:
+      - "4520:4520"
+    volumes:
+      - tincture-data:/data
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PE_PASSWORD_FILE: /run/secrets/tincture_password
+      # PE_TRUST_PROXY: 172.16.0.0/12
+    secrets:
+      - tincture_password
+    restart: unless-stopped
+
+secrets:
+  tincture_password:
+    file: ./tincture-password.txt
+
+volumes:
+  tincture-data:

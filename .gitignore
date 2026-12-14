@@ -41,3 +41,6 @@ data/raw
 
 # Server build for the Docker image (scripts/build-server.mjs)
 /dist-server/
+
+# Password file for compose.lan.yaml (Docker secret)
+tincture-password.txt

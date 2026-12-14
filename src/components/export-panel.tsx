@@ -13,6 +13,7 @@ import { useMeters, type MeterData } from '@/lib/use-meters'
 import { FOOT, MAIN_BUTTON } from '@/components/foot'
 import { ParamsCard, ParamsLayer } from '@/components/params-panel'
 import { Tip } from '@/components/tip'
+import { canCopyImage } from '@/lib/clipboard'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -144,12 +145,20 @@ function CopySplit({ text }: { text: string }) {
       toast.error(tr('common.clipboardDenied'))
     }
   }
+  const canImage = canCopyImage()
+  const main = (
+    <Button className={cn(MAIN_BUTTON, 'min-w-0 flex-1 gap-1.5', !canImage && 'rounded-r-none')} disabled={!canImage} data-done={done ? '' : undefined} onClick={copy} data-testid="copy-nai-image">
+      {done && <Icon icon={Tick02Icon} size={16} className="animate-in duration-150 fade-in-0" />}
+      {done ? tr('common.copied') : tr('editor.exportPanel.copyAsNaiImage')}
+    </Button>
+  )
   return (
     <ButtonGroup className="w-full">
-      <Button className={cn(MAIN_BUTTON, 'min-w-0 flex-1 gap-1.5')} data-done={done ? '' : undefined} onClick={copy} data-testid="copy-nai-image">
-        {done && <Icon icon={Tick02Icon} size={16} className="animate-in duration-150 fade-in-0" />}
-        {done ? tr('common.copied') : tr('editor.exportPanel.copyAsNaiImage')}
-      </Button>
+      {canImage ? main : (
+        <Tip label={tr('common.cannotCopyImageOverHttp')}>
+          <span className="flex min-w-0 flex-1" data-testid="copy-nai-image-tip">{main}</span>
+        </Tip>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button className="h-11 w-10 rounded-md border-l-black/15 px-0" aria-label={tr('editor.exportPanel.moreCopyOptions')} data-testid="copy-more">

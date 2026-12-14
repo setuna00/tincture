@@ -34,16 +34,68 @@ The packages are on the [Releases](https://github.com/setuna00/tincture/releases
 
 - **Windows** (Windows 10 or Windows 11, 64-bit): download `Tincture-x.y.z.zip`, extract it and run `Tincture.exe`; no installation is required. Because the application is not yet code-signed, Windows SmartScreen may display a warning on first launch. Selecting "More info" and then "Run anyway" starts the application.
 - **macOS** (macOS 13 or later; **not yet tested on a physical Mac**, only by automated tests): download `Tincture-x.y.z-mac-arm64.dmg` for Apple silicon or `Tincture-x.y.z-mac-x64.dmg` for Intel, open it and drag Tincture into Applications. The application is not notarized by Apple, so macOS blocks the first launch: on macOS 15 and later, select "Open Anyway" under System Settings → Privacy & Security; on macOS 13 and 14, Control-click the application and choose "Open".
+- **Linux** (x64, glibc 2.35 or later, such as Ubuntu 22.04, Debian 12, Fedora 36 and later; **not yet tested on a physical Linux desktop**, only by automated tests): download the `.AppImage` (make it executable and run it), the `.deb` (`sudo apt install ./<file>.deb`) or the `.rpm` (`sudo dnf install ./<file>.rpm`). The token is stored in the system keyring and cannot be saved without one; stock GNOME needs the AppIndicator extension to show the tray icon.
+- **Docker**: see "Docker (server version)" below.
 
 Generating images within the application requires a NovelAI subscription and a Persistent API Token. The token can be created in NovelAI's account settings and entered in Tincture under Settings → NAI account.
 
 ### Connecting AI agents
 
-After AI agent connections are allowed under Settings → AI, "Copy configuration" copies the command or configuration for the chosen client: Claude Code, Codex, Gemini CLI, VS Code, Cline, Cherry Studio, or generic JSON for Cursor and others. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` (`~/Library/Application Support/Tincture` on macOS) and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
+After AI agent connections are allowed under Settings → AI, "Copy configuration" copies the command or configuration for the chosen client: Claude Code, Codex, Gemini CLI, VS Code, Cline, Cherry Studio, or generic JSON for Cursor and others. The copied text contains a connection key, which the client sends in the `Authorization` header; requests without the key are rejected. The key is stored in `%APPDATA%\Tincture` (`~/Library/Application Support/Tincture` on macOS, `~/.config/Tincture` on Linux) and stays the same across restarts. To invalidate it, choose "Change key" in the same place; every client then has to be added again.
 
 After upgrading from version 0.5.0 or earlier, agents added before no longer connect. Copy the configuration again and add the server in the client once more (in Claude Code, run `claude mcp remove tincture` first).
 
 The application's local service listens only on 127.0.0.1 and rejects requests initiated by other websites. In the desktop application, the library interface answers only the application's own window and the agent interface requires the key above, so other programs on the computer and other Windows accounts on the same computer cannot use them to read the library or generate images. These measures do not protect against malicious software running under the current Windows account, which can read the library folder and the system-encrypted token directly.
+
+## Docker (server version)
+
+The Docker version runs in the browser with the same features as the desktop application. It suits a NAS or an always-on computer at home that several devices use. The image supports 64-bit x86 and ARM (`linux/amd64`, `linux/arm64`); 32-bit ARM is not supported.
+
+**On this machine only**:
+
+```bash
+docker run -d --name tincture -p 127.0.0.1:4520:4520 -v tincture-data:/data -e TZ=Europe/London --restart unless-stopped ghcr.io/setuna00/tincture:latest
+```
+
+Open http://localhost:4520 in a browser. Alternatively, download `compose.yaml` from the repository and run `docker compose up -d`; with the source code checked out, `docker compose up -d --build` builds the image from source. To update: `docker compose pull && docker compose up -d`.
+
+**Access from other devices on the local network** requires a password. Write it to `tincture-password.txt` next to `compose.lan.yaml`, run `docker compose -f compose.lan.yaml up -d`, then open `http://<this computer's address>:4520` on another device and enter the password. The container runs as uid 1000; on Linux, that user must be able to read the password file (`sudo chown 1000:1000 tincture-password.txt && chmod 600 tincture-password.txt`). If the password file is missing, Docker creates an empty folder with that name and the application refuses to start with `EISDIR` in its log: delete the folder, create the file and start again. Without compose, set `PE_PASSWORD` (visible in `docker inspect`) or `PE_PASSWORD_FILE`. After the password changes, every device has to log in again.
+
+A library can be edited in only one page at a time. Opening it on another device or tab shows "Already open in another page"; after "Open here" is selected, the original page finishes any generation and saving in progress and then hands over.
+
+When the local network address is accessed over HTTP rather than HTTPS, browsers do not let pages write images to the clipboard, so "Copy" for images and "Copy as NAI image" are unavailable; everything else works. Use the HTTPS reverse proxy below when these are needed.
+
+**HTTPS reverse proxy**, for example Caddy in the same compose project as Tincture:
+
+```
+tincture.example.com {
+	request_body {
+		max_size 256MB
+	}
+	reverse_proxy tincture:4520 {
+		transport http {
+			read_timeout 900s
+			write_timeout 900s
+		}
+	}
+}
+```
+
+With another reverse proxy: set the read timeout to at least 900 seconds (an AI agent waits up to 15 minutes for confirmation before generating), allow request bodies of at least 128 MB (the upload limit for a single image or asset), and turn off buffering for `text/event-stream` responses (Nginx: `proxy_buffering off`). Also set `PE_TRUST_PROXY` to the proxy's address or range (for example `172.16.0.0/12`) so that the login rate limit counts real client addresses and the page recognises HTTPS. Without it, all visitors share the proxy's address, and one person mistyping the password repeatedly locks everyone out for a while. `PE_TRUST_PROXY` can only be used together with a password.
+
+**Connecting AI agents** works as in the desktop application: allow connections and use "Copy configuration" under Settings → AI. The address is `http://<the address the page is opened at>/mcp`, and the client sends the key from the copied text (unrelated to the login password). The Docker version has no background mode; a browser page must stay open while an AI agent generates images.
+
+**Data and backups**: the library (`library.db`, `images/`, `assets/`) is in `/data/library` on the volume; the AI agent key, the login signing key and the logs are in `/data/app`. The NAI token and API keys for other AI services are stored in each browser and never uploaded to the server, so each device needs them entered separately. Stop the container before a backup:
+
+```bash
+docker compose stop
+docker run --rm -v tincture_tincture-data:/data -v "$PWD":/backup busybox tar czf /backup/tincture-backup.tgz -C /data .
+docker compose start
+```
+
+(The volume is named `<compose project name>_tincture-data`; `docker volume ls` lists it.)
+
+**Host folders, Synology and other NAS**: when `tincture-data:/data` is replaced with a host path (such as `/volume1/docker/tincture:/data`), uid 1000 must be able to write to it (`sudo chown -R 1000:1000 /volume1/docker/tincture`). User ids on Synology DSM usually start at 1026: grant the folder to uid 1000, or run the container with `user: "1026:100"` and a folder owned by that user. Do not put the library on a network share such as NFS or SMB.
 
 ## Development
 

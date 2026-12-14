@@ -1,0 +1,74 @@
+# Linux packages: AppImage, deb and rpm (x64) plus SHA256SUMS, built on Ubuntu 22.04 (glibc 2.35, the oldest the SQLite
+# prebuild supports). Not yet tried on a real Linux desktop; the smoke test runs under Xvfb.
+# release: published → build, smoke-test, upload the four files to that Release.
+# workflow_dispatch → the same build and smoke test; the files stay Actions artifacts and never reach a Release.
+name: Release (Linux)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# Read-only by default: build runs third-party install scripts; only publish may write the Release.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10
+      - run: pnpm install --frozen-lockfile
+
+      # binutils (ar) and rpm: electron-builder builds the deb and rpm with them. Xvfb, xprop, a D-Bus session and gnome-keyring: the smoke test.
+      - name: Install packaging and test tools
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils rpm xvfb xauth x11-utils dbus dbus-x11 gnome-keyring
+
+      - name: Package
+        timeout-minutes: 30
+        run: node scripts/release.mjs --linux
+
+      - name: Smoke test
+        # A hang (e.g. a Secret Service call nobody answers) fails here instead of using up the job.
+        timeout-minutes: 15
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/linux-smoke.mjs release/Tincture-*-linux-x64 --install
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tincture-linux
+          path: |
+            release/Tincture-*-linux-x64/*.AppImage
+            release/Tincture-*-linux-x64/*.deb
+            release/Tincture-*-linux-x64/*.rpm
+            release/Tincture-*-linux-x64/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: tincture-linux
+          path: release
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" release/*.AppImage release/*.deb release/*.rpm release/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

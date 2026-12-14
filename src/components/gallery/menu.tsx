@@ -20,6 +20,8 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { copyImage, downloadImage, saveLabel } from '@/components/gen/image-io'
+import { ImageCopyTip } from '@/components/image-copy-tip'
+import { canCopyImage } from '@/lib/clipboard'
 import { SORT_DEFAULT_DIR, type Entry, type SortBy, type SortDir } from '@/lib/gallery-stacks'
 import { openImage, purgeImages, removeFromDir, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks } from '@/store/gallery'
 import type { GenImage } from '@/store/gen'
@@ -101,8 +103,10 @@ function Items({ all, entries, later }: { all: GenImage[]; entries: Entry[]; lat
       )}
       {one && (
         <>
-          <ContextMenuItem className={T} disabled={one.missing} onSelect={() => void copyImage(one)} data-testid="gallery-menu-copy">
-            <Icon icon={Copy01Icon} size={14} />{tr('gallery.menu.copyImage')}</ContextMenuItem>
+          <ImageCopyTip>
+            <ContextMenuItem className={T} disabled={one.missing || !canCopyImage()} onSelect={() => void copyImage(one)} data-testid="gallery-menu-copy">
+              <Icon icon={Copy01Icon} size={14} />{tr('gallery.menu.copyImage')}</ContextMenuItem>
+          </ImageCopyTip>
           <ContextMenuItem className={T} disabled={one.missing} onSelect={() => void downloadImage(one)} data-testid="gallery-menu-download">
             <Icon icon={Download04Icon} size={14} />
             {saveLabel()}

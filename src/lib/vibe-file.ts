@@ -1,6 +1,7 @@
 // NovelAI Vibe ids hash base64 text: original-file base64 for type=image, encoding base64 for type=encoding.
 // NovelAI indexes encodings by model and SHA-256 of 'information_extracted:<value>'; encoding-only parameter keys are 'unknown'.
 // Embedded NovelAI Vibes use PNG tEXt key naidata containing base64-encoded Vibe or bundle JSON.
+import { sha256Hex } from './hash'
 import { MODELS } from './nai-models'
 import { CHARACTER_REF_TYPES } from './nai-refs'
 import { checkFileSize } from './import-budget'
@@ -42,10 +43,7 @@ const MODEL_OF_KEY = Object.fromEntries(Object.entries(ENC_KEY).map(([m, k]) => 
 const MODEL_OF_API = Object.fromEntries(Object.values(MODELS).map((m) => [m.api, m.id])) as Record<string, ModelId>
 export const modelOfApi = (api: unknown): ModelId | undefined => (typeof api === 'string' ? (MODEL_OF_API[api] ?? (api === 'nai-diffusion-5-full-medium' ? 'v5-full' : undefined)) : undefined)
 
-export async function sha256Text(s: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
+export const sha256Text = (s: string): Promise<string> => sha256Hex(s)
 
 export const paramsKey = (info: number) => sha256Text(`information_extracted:${info}`)
 

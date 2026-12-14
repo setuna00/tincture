@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
 const url = 'http://app.test/'
 const app = Object.assign(new EventEmitter(), {
-  setName: vi.fn(), setPath: vi.fn(), requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+  setName: vi.fn(), setPath: vi.fn(), requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), relaunch: vi.fn(), quit: vi.fn(),
 })
 const ipc = Object.assign(new EventEmitter(), {
   handle: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn),
@@ -114,4 +114,17 @@ it('Windows：窗口按钮照旧是 overlay，没有应用菜单，不听 activa
   ipc.emit('pe:theme', page, { shell: '#eff0f4', symbol: '#1a1c26', mode: 'light' })
   expect(win.setTitleBarOverlay).toHaveBeenCalledWith({ color: '#00000000', symbolColor: '#1a1c26', height: 36 })
   expect(nativeTheme.themeSource).toBe('system')
+})
+
+it('窗口已关掉、程序还在退出时再打开：等退出后重新启动一次（带 --background 就照带），不碰销毁的窗口', async () => {
+  const destroyed = vi.spyOn(win, 'isDestroyed').mockReturnValue(true)
+  const show = vi.spyOn(win, 'show')
+  app.emit('second-instance', {}, ['tincture', '--background'])
+  app.emit('second-instance', {}, ['tincture'])
+  expect(app.relaunch).toHaveBeenCalledExactlyOnceWith({ args: [...process.argv.slice(1).filter((a) => a !== '--background'), '--background'] })
+  expect(show).not.toHaveBeenCalled()
+  destroyed.mockRestore()
+  // Dev mode has no built-in backend: the app quits right away once the last window is gone.
+  app.emit('window-all-closed')
+  await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce())
 })

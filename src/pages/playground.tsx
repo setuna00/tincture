@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { writeClipboardText } from '@/lib/clipboard'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -166,7 +167,7 @@ export function Playground() {
               size="sm"
               variant="outline"
               disabled={!dirty}
-              onClick={() => navigator.clipboard.writeText(css).then(() => toast.success('已复制 CSS'), () => toast.error('复制失败'))}
+              onClick={() => writeClipboardText(css).then(() => toast.success('已复制 CSS'), () => toast.error('复制失败'))}
             >
               复制 CSS
             </Button>

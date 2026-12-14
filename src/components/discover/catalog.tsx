@@ -1,4 +1,5 @@
 import { treeLabel } from '@/lib/tree-label'
+import { writeClipboardText } from '@/lib/clipboard'
 import { useTranslation } from 'react-i18next'
 import { t as tr } from '@/i18n'
 import { createContext, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
@@ -48,7 +49,7 @@ const viewportOf = (el: Element | null) => el?.closest<HTMLElement>('[data-slot=
 
 export async function copyTag(name: string) {
   try {
-    await navigator.clipboard.writeText(name)
+    await writeClipboardText(name)
     return true
   } catch {
     toast.error(tr('discover.catalog.copyFailed'))

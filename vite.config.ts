@@ -61,6 +61,7 @@ export default defineConfig({
   },
   // The development launcher starts the backend before Vite, using PE_PORT for its proxy target.
   // /.well-known goes to the backend too: its 404 keeps MCP clients from reading the SPA fallback as OAuth metadata.
-  server: { port: 5173, strictPort: true, proxy: Object.fromEntries(['/api', '/mcp', '/.well-known'].map((p) => [p, `http://127.0.0.1:${process.env.PE_PORT ?? 4520}`])) },
+  // Server mode checks Origin against Host on writes, so keep the page's Host there; otherwise rewrite it as before.
+  server: { port: 5173, strictPort: true, proxy: Object.fromEntries(['/api', '/auth', '/mcp', '/.well-known'].map((p) => [p, { target: `http://127.0.0.1:${process.env.PE_PORT ?? 4520}`, changeOrigin: process.env.PE_SERVER !== '1' }])) },
   test: { include: ['src/**/*.test.ts', 'server/**/*.test.ts', 'electron/**/*.test.ts'] },
 })

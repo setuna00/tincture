@@ -1,3 +1,4 @@
+import { hmacSha256Hex } from './hash'
 import { auth, errorOf, GENERATE_TIMEOUT, HOST, netError, requestForm, type GenerateBody } from './nai-api'
 import { modelInfo } from './nai-models'
 import { activeRefs, applyRefParams, directorLayout, MAX_CHARACTER_REFS } from './nai-refs'
@@ -58,12 +59,8 @@ export async function directorPng(blob: Blob, transparent: boolean): Promise<Blo
 }
 
 // NovelAI cache_secret_key is HMAC-SHA256 of base64 image data with a random key scoped to this app session.
-let hmacKey: Promise<CryptoKey> | null = null
-async function cacheKey(b64: string): Promise<string> {
-  hmacKey ??= crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const sig = await crypto.subtle.sign('HMAC', await hmacKey, new TextEncoder().encode(b64))
-  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
+let hmacKey: Uint8Array<ArrayBuffer> | null = null
+const cacheKey = (b64: string) => hmacSha256Hex((hmacKey ??= crypto.getRandomValues(new Uint8Array(32))), b64)
 
 export const toBase64 = async (b: Blob) => {
   const bytes = new Uint8Array(await b.arrayBuffer())

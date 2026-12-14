@@ -133,10 +133,11 @@ describe('服务器模式的环境变量', () => {
     expect(c.host).toBeUndefined()
     expect(c.staticDir).toBeUndefined()
     expect(c.allowedHosts).toBeUndefined()
+    expect(c.password).toBeUndefined()
   })
 
-  it('PE_SERVER / PE_HOST / PE_STATIC_DIR / PE_ALLOWED_HOSTS', () => {
-    const c = loadConfig({ ...base, PE_SERVER: '1', PE_HOST: '0.0.0.0', PE_STATIC_DIR: 'www', PE_ALLOWED_HOSTS: 'NAS.local, 192.168.1.5  [fe80::1]' })
+  it('PE_SERVER / PE_HOST / PE_STATIC_DIR / PE_PASSWORD / PE_ALLOWED_HOSTS', () => {
+    const c = loadConfig({ ...base, PE_SERVER: '1', PE_HOST: '0.0.0.0', PE_STATIC_DIR: 'www', PE_PASSWORD: 'pw', PE_ALLOWED_HOSTS: 'NAS.local, 192.168.1.5  [fe80::1]' })
     expect(c).toMatchObject({ server: true, host: '0.0.0.0', staticDir: path.resolve('www'), allowedHosts: ['nas.local', '192.168.1.5', '[fe80::1]'], agentAuth: true })
     expect(loadConfig({ ...base, PE_SERVER: '0' }).server).toBeUndefined()
   })

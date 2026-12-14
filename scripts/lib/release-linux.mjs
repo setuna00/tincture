@@ -8,8 +8,9 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { dirSize } from './release-common.mjs'
 
-const EXECUTABLE = 'tincture'
-const APP_ID = 'io.github.setuna00.tincture'
+export const EXECUTABLE = 'tincture'
+/** Also the .desktop file name and Wayland app_id; electron/linux.ts DESKTOP_NAME must match. */
+export const APP_ID = 'io.github.setuna00.tincture'
 /** The public repository's author; the deb Maintainer and rpm Packager / Vendor come from it. */
 const AUTHOR = { name: 'setuna00', email: '182264511+setuna00@users.noreply.github.com' }
 const HOMEPAGE = 'https://github.com/setuna00/tincture'

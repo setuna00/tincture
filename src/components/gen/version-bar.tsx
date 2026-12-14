@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { canCopyImage, writeClipboardText } from '@/lib/clipboard'
 import { t as tr } from '@/i18n'
 import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
 import { useStore } from 'zustand'
@@ -141,7 +142,7 @@ function SeedCopy({ seed }: { seed: number }) {
       <button
         type="button"
         className="flex min-w-0 items-center gap-1 rounded-sm font-mono text-ink-1 underline decoration-ink-3 decoration-dashed underline-offset-[3px] outline-none transition-colors duration-150 hover:decoration-ink-2 focus-visible:ring-2 focus-visible:ring-(--accent-text) data-[done]:text-lamp-text"
-        onClick={() => void navigator.clipboard.writeText(String(seed)).then(() => setDone(true), () => {})}
+        onClick={() => void writeClipboardText(String(seed)).then(() => setDone(true), () => {})}
         data-testid="version-bar-seed"
         data-done={done ? '' : undefined}
       >
@@ -162,7 +163,7 @@ function ImageActions({ img, onTrash }: { img: GenImage; onTrash?: () => void })
   }, [copied])
   return (
     <>
-      <Action label={tr('gen.image.copy')} onClick={() => void copyImage(img).then((ok) => ok && setCopied(true))} disabled={img.missing} testId="gen-copy">
+      <Action label={tr('gen.image.copy')} onClick={() => void copyImage(img).then((ok) => ok && setCopied(true))} disabled={img.missing} off={canCopyImage() ? undefined : tr('common.cannotCopyImageOverHttp')} testId="gen-copy">
         <Icon icon={copied ? Tick02Icon : Copy01Icon} size={16} className={copied ? 'text-lamp-text' : undefined} />
       </Action>
       <Action label={saveLabel()} onClick={() => void downloadImage(img)} disabled={img.missing} testId="gen-download">
@@ -177,14 +178,14 @@ function ImageActions({ img, onTrash }: { img: GenImage; onTrash?: () => void })
   )
 }
 
-function Action({ label, onClick, disabled, testId, children }: { label: string; onClick: () => void; disabled?: boolean; testId: string; children: ReactNode }) {
-  return (
-    <Tip label={label}>
-      <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={onClick} disabled={disabled} aria-label={label} data-testid={testId}>
-        {children}
-      </Button>
-    </Tip>
+/** `off` = unavailable with a reason: the button is disabled and hovering it shows why (a disabled button gets no hover). */
+function Action({ label, onClick, disabled, off, testId, children }: { label: string; onClick: () => void; disabled?: boolean; off?: string; testId: string; children: ReactNode }) {
+  const button = (
+    <Button variant="ghost" size="icon-sm" className="text-ink-2" onClick={onClick} disabled={disabled || !!off} aria-label={label} data-testid={testId}>
+      {children}
+    </Button>
   )
+  return <Tip label={off ?? label}>{off ? <span className="inline-flex">{button}</span> : button}</Tip>
 }
 
 function VersionNumber({ docId, v, changes }: { docId: string; v: DocVersion; changes: boolean }) {

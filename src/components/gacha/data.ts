@@ -1,4 +1,5 @@
 import { t as tr, effectiveChipLang } from '@/i18n'
+import { writeClipboardText } from '@/lib/clipboard'
 import { treeLabel } from '@/lib/tree-label'
 import { toast } from 'sonner'
 import { listTree } from '@/components/discover/data'
@@ -393,7 +394,7 @@ export async function copyLine(c: GachaCollection) {
   const text = resultLine(c, useGachaRun.getState().results[c.id] ?? {})
   if (!text) return void toast.error(tr('gacha.data.nothingDrawn'))
   try {
-    await navigator.clipboard.writeText(text)
+    await writeClipboardText(text)
     toast.success(tr('gacha.data.copied'), { description: text })
   } catch {
     toast.error(tr('gacha.data.copyFailedNoClipboardPermission'))

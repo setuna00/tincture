@@ -23,3 +23,7 @@ scripts/ai-eval/runs
 Dockerfile
 .dockerignore
 compose.yaml
+compose.lan.yaml
+.github
+# The compose.lan.yaml password file never goes into a build.
+tincture-password.txt

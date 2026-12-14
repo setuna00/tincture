@@ -112,11 +112,13 @@ it('松手判定：mouseUp / mouseDown 都算，按着左键移动不算', () =>
   expect(dragOver({ type: 'rawKeyDown' })).toBe(false)
 })
 
-it('拖出图标：macOS 空图标换成程序图标，别的平台照旧', () => {
+it('拖出图标：macOS / Linux 空图标换成程序图标，Windows 照旧', () => {
   const empty = { isEmpty: () => true, name: 'empty' }
   const drawn = { isEmpty: () => false, name: 'drawn' }
   const app = { isEmpty: () => false, name: 'app' }
-  expect(dragIcon(empty, 'darwin', () => app)).toBe(app)
-  expect(dragIcon(drawn, 'darwin', () => app)).toBe(drawn)
+  for (const p of ['darwin', 'linux'] as const) {
+    expect(dragIcon(empty, p, () => app)).toBe(app)
+    expect(dragIcon(drawn, p, () => app)).toBe(drawn)
+  }
   expect(dragIcon(empty, 'win32', () => app)).toBe(empty)
 })

@@ -28,6 +28,8 @@ import { dragOutProps } from './drag-out'
 import { LostThumb } from './lost-thumb'
 import { coverOf, foldOpen, historyKey, importLabel, pendingOpens, relatives, sameRoll, segments, selectVersion, setFold, useHistoryFold, useHistoryMenu, usePendingHistory, type Segment } from './history-nav'
 import { copyImage, downloadImage, saveLabel } from './image-io'
+import { ImageCopyTip } from '@/components/image-copy-tip'
+import { canCopyImage } from '@/lib/clipboard'
 import { HISTORY_DEFAULT, HISTORY_HEAD, HISTORY_MIN, historyMax, THUMB_PAD } from './layout'
 import { VersionTag } from './version-tag'
 
@@ -583,11 +585,12 @@ export function MenuItems({ tabId, docId, img, v, node }: { tabId: string; docId
       {img && (
         <>
           {prompt && <ContextMenuSeparator />}
-          <ContextMenuItem onSelect={() => void copyImage(img)} data-testid="history-menu-copy">
-            <Icon icon={Copy01Icon} size={14} />
-
-            {tr('gen.image.copy')}
-          </ContextMenuItem>
+          <ImageCopyTip>
+            <ContextMenuItem disabled={!canCopyImage()} onSelect={() => void copyImage(img)} data-testid="history-menu-copy">
+              <Icon icon={Copy01Icon} size={14} />
+              {tr('gen.image.copy')}
+            </ContextMenuItem>
+          </ImageCopyTip>
           <ContextMenuItem onSelect={() => void downloadImage(img)} data-testid="history-menu-download">
             <Icon icon={Download04Icon} size={14} />
             {saveLabel()}

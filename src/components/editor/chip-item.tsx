@@ -1,4 +1,5 @@
 import { t as tr } from '@/i18n'
+import { writeClipboardText } from '@/lib/clipboard'
 import { useTranslation } from 'react-i18next'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -111,7 +112,7 @@ export const ChipItem = memo(function ChipItem({ chip, sectionId, locked }: { ch
   const copy = async () => {
     const text = exportString([{ id: '', name: '', color: 'slate', muted: false, chips: [{ ...chip, disabled: false }] }])
     try {
-      await navigator.clipboard.writeText(text)
+      await writeClipboardText(text)
       toast.success(tr('editor.chipItem.copied', { v0: text }))
     } catch {
       toast.error(tr('common.clipboardDenied'))

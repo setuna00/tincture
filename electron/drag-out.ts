@@ -81,7 +81,12 @@ export interface DragContents {
   off(event: 'input-event', listener: InputListener): unknown
 }
 
-/** Windows and Linux run the drag in a nested loop, so startDrag returns after the drop; macOS only begins the session (drag_util_mac.mm). */
+/**
+ * Windows and Linux run the drag in a nested loop, so startDrag returns after the drop; macOS only begins the session (drag_util_mac.mm).
+ * Linux (Electron 45 / Chromium 156): DragFileItems (drag_util_views.cc) → DesktopDragDropClientOzone::StartDragAndDrop, which
+ * waits for the platform window's StartDrag: on X11 X11WholeScreenMoveLoop::RunMoveLoop, on Wayland WaylandWindow::StartDrag,
+ * each a nested base::RunLoop that quits when the drag session ends. A drag that cannot start returns at once, which is also an end.
+ */
 export const dragReturnsBeforeDrop = (platform: NodeJS.Platform) => platform === 'darwin'
 
 /** A native drag session swallows mouse events, so the next one the page gets without the left button held means the drop happened. */
@@ -108,7 +113,10 @@ export function runDrag(wc: DragContents, item: DragItem, platform: NodeJS.Platf
   }
 }
 
-/** macOS refuses to drag with an empty image (the page could not draw one); use the app icon instead. Other platforms keep theirs. */
+/**
+ * Electron's startDrag returns without dragging when the image is empty (WebContents::StartDrag); when the page could not draw
+ * one, macOS and Linux use the app icon instead. Windows keeps its existing behaviour.
+ */
 export function dragIcon<T extends { isEmpty(): boolean }>(icon: T, platform: NodeJS.Platform, fallback: () => T): T {
-  return platform === 'darwin' && icon.isEmpty() ? fallback() : icon
+  return platform !== 'win32' && icon.isEmpty() ? fallback() : icon
 }

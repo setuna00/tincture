@@ -30,5 +30,6 @@
   "decrease": "Decrease",
   "increase": "Increase",
   "decreaseValue": "Decrease {{label}}",
-  "increaseValue": "Increase {{label}}"
+  "increaseValue": "Increase {{label}}",
+  "cannotCopyImageOverHttp": "Images cannot be copied over HTTP"
 }

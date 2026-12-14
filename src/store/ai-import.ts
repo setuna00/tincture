@@ -1,5 +1,6 @@
 // Keep state exports outside component modules so React Fast Refresh does not reload the entire page.
 import { t as tr } from '@/i18n'
+import { writeClipboardText } from '@/lib/clipboard'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { aiFileName, aiPromptFile, aiPromptText, docFromReply, findAiJson, planReply, type AiOptions, type AiPlan } from '@/lib/ai-doc'
@@ -108,7 +109,7 @@ export const isJsonFile = (f: File) => f.type === 'application/json' || /\.json$
 
 export async function copyAiPrompt(doc: Doc): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(aiPromptText(doc, aiOptions()))
+    await writeClipboardText(aiPromptText(doc, aiOptions()))
     toast.success(tr('ai.copiedContentForAi'), { description: tr('ai.pasteIntoAiAndAddARequest') })
     return true
   } catch {

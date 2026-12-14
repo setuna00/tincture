@@ -7,6 +7,7 @@ import { useDraftField } from '@/components/draft-field'
 import { Icon } from '@/components/icon'
 import { PaneHeader } from '@/components/assistant/panel'
 import { Tip } from '@/components/tip'
+import { canCopyImage } from '@/lib/clipboard'
 import { Button } from '@/components/ui/button'
 import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, type CarouselApi } from '@/components/ui/carousel'
 import { Dialog } from '@/components/ui/dialog'
@@ -335,15 +336,15 @@ export function Zoom({ items, id, onPick, onClose }: { items: GenImage[]; id: st
   )
 }
 
-function IconAction({ label, onClick, disabled, on, testId, children }: { label: string; onClick: () => void; disabled?: boolean; on?: boolean; testId: string; children: ReactNode }) {
+/** `off` = unavailable with a reason: the button is disabled and hovering it shows why (a disabled button gets no hover). */
+function IconAction({ label, onClick, disabled, off, on, testId, children }: { label: string; onClick: () => void; disabled?: boolean; off?: string; on?: boolean; testId: string; children: ReactNode }) {
   useTranslation()
-  return (
-    <Tip label={label}>
-      <Button variant="outline" size="icon" className={cn('size-7', on ? 'fav-on hover:text-(--fav)' : 'text-ink-2')} onClick={onClick} disabled={disabled} aria-label={label} aria-pressed={on} data-testid={testId}>
-        {children}
-      </Button>
-    </Tip>
+  const button = (
+    <Button variant="outline" size="icon" className={cn('size-7', on ? 'fav-on hover:text-(--fav)' : 'text-ink-2')} onClick={onClick} disabled={disabled || !!off} aria-label={label} aria-pressed={on} data-testid={testId}>
+      {children}
+    </Button>
   )
+  return <Tip label={off ?? label}>{off ? <span className="inline-flex">{button}</span> : button}</Tip>
 }
 
 function AddToDir({ ids }: { ids: string[] }) {
@@ -378,7 +379,7 @@ function CopyAction({ img }: { img: GenImage }) {
     return () => clearTimeout(t)
   }, [done])
   return (
-    <IconAction label={tr('gallery.detail.copyImage')} onClick={() => void copyImage(img).then((ok) => ok && setDone(true))} disabled={img.missing} testId="gallery-copy">
+    <IconAction label={tr('gallery.detail.copyImage')} onClick={() => void copyImage(img).then((ok) => ok && setDone(true))} disabled={img.missing} off={canCopyImage() ? undefined : tr('common.cannotCopyImageOverHttp')} testId="gallery-copy">
       <Icon icon={done ? Tick02Icon : Copy01Icon} size={16} className={done ? 'text-lamp-text' : undefined} />
     </IconAction>
   )

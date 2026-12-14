@@ -23,6 +23,8 @@ export const STORAGE_KEY_LOCATIONS: ReadonlyMap<string, 'library' | 'local'> = n
   ['pe:migrated', 'local'],
   ['pe:seed', 'local'],
   ['pe:unsent', 'local'],
+  // sessionStorage: the server-mode write lease of this browser tab.
+  ['pe:lease', 'local'],
 ])
 export const isLibraryKey = (key: string) => STORAGE_KEY_LOCATIONS.get(key.startsWith(DOC_PREFIX) ? DOC_PREFIX : key) === 'library'
 export const isLibraryAsset = (key: string) => key.startsWith('tpl-img:') || key.startsWith('artist-img:') || key.startsWith('ref-img:') || key.startsWith('vibe-enc:')
@@ -94,12 +96,42 @@ let started = false
 let stale = false
 let switching = false
 
-class Stale extends Error {}
+/**
+ * Server mode (Docker): only the page holding the server's lease writes (server/lease.ts). The token survives a reload of
+ * the same browser tab (sessionStorage), so a reloading page resumes instead of finding the lease held by itself.
+ */
+const LEASE_KEY = 'pe:lease'
+let lease = (() => {
+  try {
+    return sessionStorage.getItem(LEASE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+})()
+function keepLease(token: string) {
+  lease = token
+  try {
+    sessionStorage.setItem(LEASE_KEY, token)
+  } catch {
+  }
+}
+const writeHeaders = (h: Record<string, string> = {}) => ({ ...h, 'x-pe-library': writeId, ...(lease ? { 'x-pe-lease': lease } : {}) })
+
+class Stale extends Error {
+  code?: string
+  constructor(body: string) {
+    super(body)
+    try {
+      this.code = (JSON.parse(body) as { code?: string }).code
+    } catch {
+    }
+  }
+}
 class Rejected extends Error {}
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
-  if (init.method && init.method !== 'GET') headers.set('x-pe-library', writeId)
+  if (init.method && init.method !== 'GET') for (const [k, v] of Object.entries(writeHeaders())) headers.set(k, v)
   const r = await fetch(`/api${path}`, { ...init, headers })
   if (r.ok) return r
   const msg = await r.text().catch(() => '')
@@ -115,7 +147,7 @@ let kvFailing = false
 let opsFailing = false
 
 function onWriteError(e: unknown) {
-  if (e instanceof Stale) return goStale()
+  if (e instanceof Stale) return e.code === 'LEASE_LOST' ? loseLease() : goStale()
   console.warn('无法写入图库文件夹', e)
   if (!toast.getToasts().some((t) => t.id === FAIL_TOAST))
     toast.error(tr('storage.cannotWriteLibrary'), { id: FAIL_TOAST, description: tr('storage.willRetrySaving'), duration: Infinity })
@@ -136,10 +168,87 @@ function onWriteOk() {
 
 function goStale() {
   if (stale || switching) return
+  stopWrites()
+  toast.error(tr('storage.libraryChanged'), { id: 'library-stale', description: tr('storage.reload'), duration: Infinity })
+}
+
+function stopWrites() {
   stale = true
   pending.clear()
   ops.length = 0
-  toast.error(tr('storage.libraryChanged'), { id: 'library-stale', description: tr('storage.reload'), duration: Infinity })
+}
+
+export type LeaseEvent = 'yield' | 'lost'
+let onLease: ((e: LeaseEvent) => void) | null = null
+let queuedLease: LeaseEvent | null = null
+let leaseSource: EventSource | null = null
+
+/** The app handles "yield" (another page takes over: finish, then hand over) and "lost" (already taken over) once loaded. */
+export function handleLease(fn: (e: LeaseEvent) => void) {
+  onLease = fn
+  const queued = queuedLease
+  queuedLease = null
+  if (queued) fn(queued)
+}
+
+function emitLease(e: LeaseEvent) {
+  if (onLease) onLease(e)
+  else if (queuedLease !== 'lost') queuedLease = e
+}
+
+/** Another page holds the lease now: nothing more can be written from this one. */
+function loseLease() {
+  leaseSource?.close()
+  leaseSource = null
+  stopWrites()
+  emitLease('lost')
+}
+
+/** The stream tells this page when another one asks to take over; EventSource reconnects by itself with the same token. */
+function watchLease() {
+  leaseSource?.close()
+  const es = new EventSource(`/api/lease/events?lease=${encodeURIComponent(lease)}`)
+  leaseSource = es
+  es.onmessage = (e) => {
+    const type = (JSON.parse(e.data as string) as { type?: string }).type
+    if (type === 'yield') emitLease('yield')
+    else if (type === 'taken') loseLease()
+  }
+}
+
+/** After the last writes: give the lease to the page that asked, and write nothing more from this one. */
+export async function handOverLease() {
+  leaseSource?.close()
+  leaseSource = null
+  stopWrites()
+  await fetch('/api/lease/release', { method: 'POST', headers: { 'x-pe-lease': lease }, cache: 'no-store' }).catch(() => {})
+}
+
+/** "Open here": waits until the holder has written everything and handed over. The next bootstrap resumes with the token. */
+export async function claimLease(): Promise<'ok' | 'taken' | 'offline'> {
+  let r: Response
+  try {
+    r = await fetch('/api/lease/claim', { method: 'POST', cache: 'no-store' })
+  } catch {
+    return 'offline'
+  }
+  if (r.status === 409) return 'taken'
+  const token = r.ok ? ((await r.json().catch(() => ({}))) as { lease?: string }).lease : undefined
+  if (!token) return 'offline'
+  keepLease(token)
+  return 'ok'
+}
+
+/** Server mode is known only from the server; it decides between the server lease and the browser-tab lock before startup. */
+export async function probeServerMode(): Promise<boolean> {
+  if (BROWSER_ONLY || desktop) return false
+  try {
+    const r = await fetch('/api/lease', { cache: 'no-store' })
+    const j = (await r.json().catch(() => ({}))) as { server?: boolean; code?: string }
+    return r.ok ? j.server === true : r.status === 401 && j.code === 'LOGIN_REQUIRED'
+  } catch {
+    return false
+  }
 }
 
 const cache = new Map<string, string>()
@@ -390,7 +499,7 @@ function sendOnUnload() {
   const body = toBody(send)
   // Keepalive requests share a 64 KiB budget; larger batches must rely on journal replay.
   if (body.length > 60_000) return
-  void fetch('/api/kv', { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json', 'x-pe-library': writeId }, body }).catch(() => {})
+  void fetch('/api/kv', { method: 'PUT', keepalive: true, headers: writeHeaders({ 'content-type': 'application/json' }), body }).catch(() => {})
 }
 
 /** Keep an unverifiable legacy journal or another directory's pending edits until its owner returns. */
@@ -443,9 +552,13 @@ if (typeof window !== 'undefined' && !BROWSER_ONLY) {
   window.addEventListener('pagehide', () => {
     unloading = true
     sendOnUnload()
+    // Closing the tab hands the lease back at once instead of after the grace for a dropped stream; a reload resumes it.
+    if (lease && started && !stale) void fetch('/api/lease/release', { method: 'POST', keepalive: true, headers: { 'x-pe-lease': lease } }).catch(() => {})
   })
   // A back-forward cache restore resumes this page; requeue unload writes whose delivery was never acknowledged.
   window.addEventListener('pageshow', (e) => {
+    // The lease may have moved on while this page was cached; loading again asks the server.
+    if (e.persisted && serverMode()) return location.reload()
     if (!e.persisted || !unloading) return
     unloading = false
     inflightResent = false
@@ -505,15 +618,21 @@ interface Bootstrap {
   dir: string
   /** 'server' = Docker: the library folder is fixed by the server and cannot be changed or revealed. */
   mode?: 'local' | 'server'
+  /** Server mode with a password: the page holds a login cookie and can log out. */
+  login?: boolean
+  /** Server mode: this page may write with this token; `leaseHeld` = another page holds it. */
+  lease?: string
+  leaseHeld?: boolean
   empty: boolean
   kv: Record<string, string>
   imageTabs: string[]
 }
 
+type BootErrorKind = 'offline' | 'library' | 'locked' | 'login' | 'held'
 export class BootError extends Error {
-  kind: 'offline' | 'library' | 'locked'
+  kind: BootErrorKind
   dir?: string
-  constructor(kind: 'offline' | 'library' | 'locked', message: string, dir?: string) {
+  constructor(kind: BootErrorKind, message: string, dir?: string) {
     super(message)
     this.kind = kind
     this.dir = dir
@@ -522,10 +641,11 @@ export class BootError extends Error {
 
 let boot: Bootstrap | null = null
 
-async function fetchBootstrap(): Promise<Bootstrap> {
+/** `startup` asks the server for the write lease (server mode); read-only loads leave it alone. */
+async function fetchBootstrap(startup = false): Promise<Bootstrap> {
   let r: Response
   try {
-    r = await fetch('/api/bootstrap', { cache: 'no-store' })
+    r = await fetch('/api/bootstrap', { cache: 'no-store', headers: startup ? { 'x-pe-lease': lease || 'new' } : {} })
   } catch (e) {
     throw new BootError('offline', String(e))
   }
@@ -533,6 +653,8 @@ async function fetchBootstrap(): Promise<Bootstrap> {
     const j = (await r.json().catch(() => ({}))) as { message?: string; dir?: string; code?: string }
     throw new BootError(j.code === 'LIBRARY_LOCKED' ? 'locked' : 'library', j.message ?? '', j.dir)
   }
+  // Only the server mode login asks for a password; a desktop backend without its window's session cookie stays "offline".
+  if (r.status === 401 && ((await r.clone().json().catch(() => ({}))) as { code?: string }).code === 'LOGIN_REQUIRED') throw new BootError('login', 'Login required')
   if (!r.ok) throw new BootError('offline', `${r.status}`)
   return (await r.json()) as Bootstrap
 }
@@ -552,7 +674,12 @@ export async function loadStorage() {
 export async function startStorage(onMigrate?: () => (done: number, total: number) => void) {
   if (BROWSER_ONLY) return null
   await startSecrets()
-  fill(await fetchBootstrap())
+  fill(await fetchBootstrap(true))
+  if (boot!.leaseHeld) throw new BootError('held', 'Open in another page')
+  if (boot!.lease) {
+    keepLease(boot!.lease)
+    watchLease()
+  }
   started = true
   if (replayJournal() || !boot!.empty) return null
   const { migrateFromBrowser } = await import('./migrate')
@@ -563,6 +690,29 @@ export async function startStorage(onMigrate?: () => (done: number, total: numbe
 
 export const libraryDir = () => boot?.dir ?? ''
 export const serverMode = () => boot?.mode === 'server'
+export const loginEnabled = () => !!boot?.login
+
+export type LoginResult = { ok: true } | { ok: false; error: 'wrong' | 'offline' } | { ok: false; error: 'limited'; minutes: number }
+
+/** Server mode login; the server answers with an HttpOnly session cookie. */
+export async function logIn(password: string): Promise<LoginResult> {
+  let r: Response
+  try {
+    r = await fetch('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }), cache: 'no-store' })
+  } catch {
+    return { ok: false, error: 'offline' }
+  }
+  if (r.ok) return { ok: true }
+  if (r.status === 429) return { ok: false, error: 'limited', minutes: Math.max(1, Math.ceil(Number(r.headers.get('retry-after')) / 60) || 1) }
+  return { ok: false, error: r.status === 401 ? 'wrong' : 'offline' }
+}
+
+/** Writes made after the cookie is cleared would be refused, so drain them first; reloading shows the login screen. */
+export async function logOut() {
+  await settleWrites(30_000)
+  await fetch('/auth/logout', { method: 'POST', cache: 'no-store' }).catch(() => {})
+  location.reload()
+}
 
 export async function changeLibraryDir(dir: string): Promise<{ dir: string } | { error: string }> {
   // Recheck on resumption so a concurrent write or switch cannot slip past the drain.
@@ -570,7 +720,7 @@ export async function changeLibraryDir(dir: string): Promise<{ dir: string } | {
   switching = true
   let error: string
   try {
-    const r = await fetch('/api/library', { method: 'POST', headers: { 'content-type': 'application/json', 'x-pe-library': writeId }, body: JSON.stringify({ dir }) })
+    const r = await fetch('/api/library', { method: 'POST', headers: writeHeaders({ 'content-type': 'application/json' }), body: JSON.stringify({ dir }) })
     const j = (await r.json().catch(() => ({}))) as { dir?: string; message?: string; code?: string }
     if (r.ok && j.dir) return { dir: j.dir }
     const codes = ['LIBRARY_PATH_REQUIRED', 'LIBRARY_NOT_DIRECTORY', 'LIBRARY_PARENT_MISSING', 'LIBRARY_CREATE_FAILED', 'LIBRARY_WRITE_FAILED', 'LIBRARY_LOCKED', 'LIBRARY_CHANGED'] as const

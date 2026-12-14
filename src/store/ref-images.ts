@@ -1,5 +1,6 @@
 // Encoding keys use vibe-enc:<first 24 hash characters>:<model without nai-diffusion->:<information level> to fit the 100-character path limit.
 import { create } from 'zustand'
+import { sha256Hex } from '@/lib/hash'
 import { IMAGE_CACHE_LIMIT, ImageUrlCache, useCachedImageUrl } from '@/lib/image-url-cache'
 import { checkImageFile, checkImageSize } from '@/lib/import-budget'
 import { RefError } from '@/lib/ref-request'
@@ -8,11 +9,6 @@ import { assetStore } from './storage'
 
 const REF = 'ref-img:'
 const ENC = 'vibe-enc:'
-
-export async function sha256Hex(data: BufferSource): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', data)
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
 
 const blobs = new Map<string, Blob>()
 

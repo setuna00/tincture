@@ -1,4 +1,5 @@
 import { PresenceDiv } from '@/components/presence-div'
+import { writeClipboardText } from '@/lib/clipboard'
 import { AnimatePresence } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { i18n, t as tr } from '@/i18n'
@@ -119,7 +120,7 @@ const Msg = memo(function Msg({ m, user, isLastAi, isLast, busy }: { m: ChatMsg;
   return <AiMsg m={m} user={user} isLastAi={isLastAi} busy={busy} />
 })
 
-const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
+const copy = (text: string) => void writeClipboardText(text).catch(() => {})
 
 function IconBtn({ icon, label, onClick, disabled, children, testId }: { icon: Parameters<typeof Icon>[0]['icon']; label: string; onClick: () => void; disabled?: boolean; children?: string; testId?: string }) {
   useTranslation()

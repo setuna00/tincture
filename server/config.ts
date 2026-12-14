@@ -40,8 +40,12 @@ export interface Config {
   server?: boolean
   /** Listen address; loopback unless PE_HOST says otherwise. */
   host?: string
-  /** Host names accepted besides the loopback names (lower case, no port). */
+  /** Host names accepted besides the loopback names (lower case, no port); needs a password. */
   allowedHosts?: string[]
+  /** Server mode login password (PE_PASSWORD or PE_PASSWORD_FILE); unset = loopback Host names only. */
+  password?: string
+  /** Fastify trustProxy for a reverse proxy in front (PE_TRUST_PROXY); needs a password. */
+  trustProxy?: boolean | number | string
 }
 
 export const DEFAULT_HOST = '127.0.0.1'
@@ -49,6 +53,30 @@ export const DEFAULT_HOST = '127.0.0.1'
 /** PE_ALLOWED_HOSTS: comma or space separated host names or IP literals, without ports; IPv6 in brackets. */
 export function parseAllowedHosts(raw: string | undefined): string[] {
   return [...new Set((raw ?? '').split(/[\s,]+/).map((h) => h.trim().toLowerCase()).filter(Boolean))]
+}
+
+/**
+ * PE_PASSWORD, or PE_PASSWORD_FILE for a Docker secret; setting both is an error.
+ * An empty PE_PASSWORD (e.g. `${PE_PASSWORD:-}` in compose) counts as unset, which keeps the server loopback-only.
+ * An empty password file is an error; one trailing newline from `echo` is dropped.
+ */
+export function readPassword(env: NodeJS.ProcessEnv, read: (file: string) => string = (f) => readFileSync(f, 'utf8')): string | undefined {
+  const file = env.PE_PASSWORD_FILE || undefined
+  const plain = env.PE_PASSWORD || undefined
+  if (file && plain) throw new Error('PE_PASSWORD 和 PE_PASSWORD_FILE 只能设置一个')
+  if (!file) return plain
+  const raw = read(file).replace(/\r?\n$/, '')
+  if (!raw) throw new Error(`密码文件为空：${file}`)
+  return raw
+}
+
+/** PE_TRUST_PROXY: "true", a hop count, or comma separated proxy addresses / CIDRs, as Fastify's trustProxy takes them. */
+export function parseTrustProxy(raw: string | undefined): boolean | number | string | undefined {
+  const v = raw?.trim()
+  if (!v) return undefined
+  if (v === 'true') return true
+  if (/^\d+$/.test(v)) return Number(v)
+  return v
 }
 
 export const SESSION_COOKIE = 'pe-session'
@@ -72,7 +100,7 @@ export function writeAgentKey(appDir: string, key: string): string {
   return key
 }
 
-function writeAtomic(file: string, text: string) {
+export function writeAtomic(file: string, text: string) {
   mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomUUID()}.tmp`
   try {
@@ -168,6 +196,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const documents = libraryParent(process.platform, env, home)
     libraryDir = adoptLegacyDir(defaultLibraryDir(documents, home, env), LEGACY_NAMES.map((n) => defaultLibraryDir(documents, home, env, n)))
   }
+  const server = env.PE_SERVER === '1'
+  const password = readPassword(env)
+  const allowedHosts = parseAllowedHosts(env.PE_ALLOWED_HOSTS)
+  const trustProxy = parseTrustProxy(env.PE_TRUST_PROXY)
+  // Without a password the server must stay reachable from this machine only; refuse to start rather than silently ignore the variables.
+  if (password !== undefined && !server) throw new Error('PE_PASSWORD / PE_PASSWORD_FILE 只在服务器模式（PE_SERVER=1）下可用')
+  if (password === undefined && (allowedHosts.length || trustProxy !== undefined))
+    throw new Error('PE_ALLOWED_HOSTS / PE_TRUST_PROXY 需要同时设置 PE_PASSWORD 或 PE_PASSWORD_FILE：未设置密码时只接受本机访问')
   return {
     port: Number(env.PE_PORT ?? DEFAULT_PORT),
     appDir: path.resolve(appDir),
@@ -175,10 +211,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     test,
     testRoot: test && env.PE_TEST_ROOT ? path.resolve(env.PE_TEST_ROOT) : undefined,
     agentAuth: !test || env.PE_AGENT_AUTH === '1',
-    ...(env.PE_SERVER === '1' ? { server: true } : {}),
+    ...(server ? { server: true } : {}),
     ...(env.PE_HOST ? { host: env.PE_HOST } : {}),
     ...(env.PE_STATIC_DIR ? { staticDir: path.resolve(env.PE_STATIC_DIR) } : {}),
-    ...(parseAllowedHosts(env.PE_ALLOWED_HOSTS).length ? { allowedHosts: parseAllowedHosts(env.PE_ALLOWED_HOSTS) } : {}),
+    ...(allowedHosts.length ? { allowedHosts } : {}),
+    ...(password !== undefined ? { password } : {}),
+    ...(trustProxy !== undefined ? { trustProxy } : {}),
   }
 }
 

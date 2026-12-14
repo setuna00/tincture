@@ -45,7 +45,9 @@ run(process.execPath, [...(test ? [] : ['--watch-path=server']), 'server/main.ts
 const deadline = Date.now() + 20_000
 for (;;) {
   try {
-    if ((await fetch(`http://127.0.0.1:${env.PE_PORT}/api/library`)).ok) break
+    // 401 = up but asking for a server-mode login.
+    const r = await fetch(`http://127.0.0.1:${env.PE_PORT}/api/library`)
+    if (r.ok || r.status === 401) break
   } catch {
   }
   if (Date.now() > deadline) {

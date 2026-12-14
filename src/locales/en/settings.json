@@ -211,5 +211,7 @@
   "unknownFilter": "Unknown filter “{{name}}”",
   "filterCharactersOnly": "Filter “{{name}}” is only for {characters}",
   "filterOrder": "Filter “{{name}}” must precede text filters such as first and pre",
-  "unclosedBrace": "Unclosed “{” at character {{name}}"
+  "unclosedBrace": "Unclosed “{” at character {{name}}",
+  "loggedIn": "Logged in",
+  "logOut": "Log out"
 }

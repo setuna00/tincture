@@ -3,6 +3,10 @@
 // Reject test cookies outside test mode so misdirected tests cannot modify the real library.
 // The desktop shell sets a per-launch session cookie; with it configured, /api answers only Tincture's own window.
 // Server mode (Docker) fixes the library folder and turns off features that act on the host machine.
+// With a server password, /api needs the signed login cookie (server/auth.ts) and the Host check is off unless PE_ALLOWED_HOSTS
+// narrows it: the cookie is bound to the real host name, so DNS rebinding gets no cookie. Writes also check Origin there,
+// because browsers omit Sec-Fetch-Site on plain-HTTP LAN origins and other ports on the same host count as same-site.
+// Server mode also lets only one page write at a time (server/lease.ts): library writes need the current lease token.
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +16,9 @@ import path from 'node:path'
 import { IMAGE_FILE_LIMIT, VIBE_TEXT_LIMIT } from '../src/lib/ref-file-limits.ts'
 import { registerAgent, sameSecret } from './agent.ts'
 import { registerAi } from './ai.ts'
+import { readCookie, registerAuth } from './auth.ts'
 import { readSettings, SESSION_COOKIE, writeSettings, type Config } from './config.ts'
+import { Lease, LEASE_HEADER, LEASE_TIMES, type LeaseConn } from './lease.ts'
 import { ID_RE, Library, LibraryLocked, type ImageMeta, type VersionMeta } from './library.ts'
 
 const TEST_COOKIE = 'pe-test'
@@ -22,6 +28,7 @@ interface Scope {
   dir: string
   lib: Library | null
   opening: Promise<Library> | null
+  lease: Lease
 }
 
 class HttpError extends Error {
@@ -84,14 +91,19 @@ export interface Hooks {
   reveal?: (dir: string) => unknown
 }
 
-function cookie(req: FastifyRequest, name: string): string | undefined {
-  const raw = req.headers.cookie
-  if (!raw) return undefined
-  for (const part of raw.split(';')) {
-    const [k, ...v] = part.trim().split('=')
-    if (k === name) return decodeURIComponent(v.join('='))
+const cookie = readCookie
+const headerOf = (req: FastifyRequest, name: string) => {
+  const v = req.headers[name]
+  return typeof v === 'string' ? v : undefined
+}
+
+/** Origin and Host both as host[:port]; URL drops default ports and lower-cases, as browsers do for Host. */
+export function sameOrigin(origin: string, host: string | undefined): boolean {
+  try {
+    return new URL(origin).host === (host ?? '').toLowerCase()
+  } catch {
+    return false
   }
-  return undefined
 }
 
 /** Upload layout: [u32 big-endian record byte length][UTF-8 record JSON][u32 big-endian snapshot byte length][UTF-8 snapshot JSON][raw image]. */
@@ -138,8 +150,11 @@ function parseFramed(buf: Buffer): { meta: ImageMeta; doc: string; bytes: Uint8A
   return { meta, doc, bytes }
 }
 
+/** Fastify's types take a hop count only as a function: trust the first n hops in front of this server. */
+const trustProxyOption = (v: boolean | number | string) => (typeof v === 'number' ? (_addr: string, hop: number) => hop < v : v)
+
 export async function buildApp(config: Config, hooks: Hooks = {}) {
-  const app = Fastify({ logger: false, bodyLimit: 256 * 1024 * 1024 })
+  const app = Fastify({ logger: false, bodyLimit: 256 * 1024 * 1024, ...(config.trustProxy !== undefined ? { trustProxy: trustProxyOption(config.trustProxy) } : {}) })
   const logFile = path.join(config.appDir, 'logs', 'server.log')
   const log = (msg: string) => {
     mkdirSync(path.dirname(logFile), { recursive: true })
@@ -148,7 +163,10 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
 
   const settings = config.test || config.server ? {} : readSettings(config.appDir)
   const hosts = new Set([...LOCAL_HOSTS, ...(config.allowedHosts ?? [])])
-  const main: Scope = { dir: settings.libraryDir ?? config.defaultLibraryDir, lib: null, opening: null }
+  // A password alone opens every Host name; PE_ALLOWED_HOSTS can still narrow it. Without a password only loopback names pass.
+  const checkHost = config.password === undefined || !!config.allowedHosts
+  const login = config.password !== undefined ? await registerAuth(app, { appDir: config.appDir, password: config.password }) : null
+  const main: Scope = { dir: settings.libraryDir ?? config.defaultLibraryDir, lib: null, opening: null, lease: new Lease() }
   const tests = new Map<string, Scope>()
 
   function scopeOf(req: FastifyRequest): Scope {
@@ -156,7 +174,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     const id = cookie(req, TEST_COOKIE) ?? 'default'
     if (!ID_RE.test(id)) throw new HttpError(400, 'cookie 不对')
     let s = tests.get(id)
-    if (!s) tests.set(id, (s = { dir: path.join(config.defaultLibraryDir, id), lib: null, opening: null }))
+    if (!s) tests.set(id, (s = { dir: path.join(config.defaultLibraryDir, id), lib: null, opening: null, lease: new Lease() }))
     return s
   }
   const defaultDirOf = (req: FastifyRequest) => (config.test ? path.join(config.defaultLibraryDir, cookie(req, TEST_COOKIE) ?? 'default') : config.defaultLibraryDir)
@@ -178,6 +196,7 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
   async function writable(req: FastifyRequest): Promise<Library> {
     const lib = await libOf(req)
     if (req.headers['x-pe-library'] !== lib.writeId) throw new HttpError(409, '图库已更换', 'LIBRARY_CHANGED')
+    if (config.server && !scopeOf(req).lease.valid(req.headers[LEASE_HEADER])) throw new HttpError(409, '已在另一个页面中打开', 'LEASE_LOST')
     return lib
   }
 
@@ -186,11 +205,16 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
     reply.header('x-content-type-options', 'nosniff')
     const site = req.headers['sec-fetch-site']
     if (site && site !== 'same-origin' && site !== 'none') return reply.code(403).send()
-    const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
-    if (!hosts.has(host)) return reply.code(403).send()
+    // Behind a trusted proxy req.host carries X-Forwarded-Host; otherwise it is the Host header.
+    const hostHeader = config.trustProxy !== undefined ? req.host : req.headers.host
+    if (checkHost && !hosts.has((hostHeader ?? '').replace(/:\d+$/, '').toLowerCase())) return reply.code(403).send()
+    if (config.server && req.method !== 'GET' && req.method !== 'HEAD' && req.headers.origin !== undefined && !sameOrigin(req.headers.origin, hostHeader))
+      return reply.code(403).send()
     if (!config.test && cookie(req, TEST_COOKIE) !== undefined) return reply.code(403).send({ message: '不是测试模式' })
+    const api = /^\/api(\/|\?|$)/.test(req.url)
     // Other local processes and Windows accounts can reach 127.0.0.1; only the desktop window holds this HttpOnly cookie.
-    if (config.sessionKey && /^\/api(\/|\?|$)/.test(req.url) && !sameSecret(cookie(req, SESSION_COOKIE), config.sessionKey)) return reply.code(401).send({ message: 'Unauthorized' })
+    if (config.sessionKey && api && !sameSecret(cookie(req, SESSION_COOKIE), config.sessionKey)) return reply.code(401).send({ message: 'Unauthorized' })
+    if (login && api && !login.ok(req)) return reply.code(401).send({ message: 'Unauthorized', code: 'LOGIN_REQUIRED' })
   })
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, req, reply) => {
@@ -223,8 +247,56 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
       return reply.code(503).send({ message: err.message, dir: scopeOf(req).dir, code: err.code })
     }
     reply.header('cache-control', 'no-store')
-    return { libraryId: lib.writeId, dir: lib.dir, mode: config.server ? 'server' : 'local', empty: lib.isEmpty(), kv: lib.kvAll(), imageTabs: lib.imageTabs() }
+    // Only a page that is starting asks for the lease (x-pe-lease: its old token, or "new"); read-only loads do not.
+    // Granted before reading the library, so the snapshot below already includes everything the previous holder wrote.
+    const want = headerOf(req, LEASE_HEADER)
+    const lease = config.server && want !== undefined ? await scopeOf(req).lease.open(want === 'new' ? undefined : want) : undefined
+    return {
+      libraryId: lib.writeId,
+      dir: lib.dir,
+      mode: config.server ? 'server' : 'local',
+      ...(login ? { login: true } : {}),
+      ...(lease === undefined ? {} : lease ? { lease } : { leaseHeld: true }),
+      empty: lib.isEmpty(),
+      kv: lib.kvAll(),
+      imageTabs: lib.imageTabs(),
+    }
   })
+
+  // Pages probe this before the browser-tab lock: in server mode the lease replaces it. Answered in every mode, so a page
+  // outside server mode (npm run dev, tests) gets a plain 'no' instead of a 404 in its console.
+  app.get('/api/lease', async (req, reply) => {
+    reply.header('cache-control', 'no-store')
+    return config.server ? { server: true, held: scopeOf(req).lease.held() } : { server: false }
+  })
+  if (config.server) registerLeaseRoutes()
+
+  function registerLeaseRoutes() {
+    app.get<{ Querystring: { lease?: string } }>('/api/lease/events', async (req, reply) => {
+      const lease = scopeOf(req).lease
+      reply.hijack()
+      reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+      const conn: LeaseConn = {
+        send: (msg) => void reply.raw.write(`data: ${JSON.stringify(msg)}\n\n`),
+        end: () => void reply.raw.end(),
+      }
+      const ping = setInterval(() => reply.raw.write(': ping\n\n'), LEASE_TIMES.pingMs)
+      req.raw.on('close', () => {
+        clearInterval(ping)
+        lease.detach(conn)
+      })
+      if (!lease.attach(req.query.lease, conn)) clearInterval(ping)
+    })
+
+    app.post('/api/lease/claim', async (req, reply) => {
+      const token = await scopeOf(req).lease.claim()
+      reply.header('cache-control', 'no-store')
+      return token ? { lease: token } : reply.code(409).send({ message: '已在另一个页面中打开', code: 'LEASE_TAKEN' })
+    })
+
+    app.post('/api/lease/release', async (req, reply) =>
+      scopeOf(req).lease.release(req.headers[LEASE_HEADER]) ? reply.code(204).send() : reply.code(409).send({ message: '已在另一个页面中打开', code: 'LEASE_LOST' }))
+  }
 
   app.get<{ Params: { key: string } }>('/api/kv/:key', async (req, reply) => {
     const v = (await libOf(req)).kvGet(req.params.key)
@@ -505,6 +577,13 @@ export async function buildApp(config: Config, hooks: Hooks = {}) {
         .send(createReadStream(file))
     })
   }
+
+  // onClose runs only after in-flight requests finish, and the hijacked lease streams never do: end them (and pending
+  // claims) first. No "taken" is sent, so pages reconnect to the next server process and keep their lease.
+  app.addHook('preClose', async () => {
+    main.lease.close()
+    for (const s of tests.values()) s.lease.close()
+  })
 
   app.addHook('onClose', async () => {
     main.lib?.close()

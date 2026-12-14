@@ -211,5 +211,7 @@
   "unknownFilter": "未知的过滤器「{{name}}」",
   "filterCharactersOnly": "过滤器「{{name}}」仅用于 {characters}",
   "filterOrder": "过滤器「{{name}}」需写在 first、pre 等文字过滤器前面",
-  "unclosedBrace": "第 {{name}} 个字符处的「{」未闭合"
+  "unclosedBrace": "第 {{name}} 个字符处的「{」未闭合",
+  "loggedIn": "已登录",
+  "logOut": "退出登录"
 }

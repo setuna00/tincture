@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { writeClipboardText } from '@/lib/clipboard'
 import { t as tr } from '@/i18n'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -9,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 export async function copyText(text: string, what: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    await writeClipboardText(text)
     toast.success(tr('common.copiedItem', { v0: what }))
     return true
   } catch {

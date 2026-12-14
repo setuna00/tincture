@@ -177,6 +177,8 @@ try {
   const autoEnv = env('automation', PORT)
   const running = await electron.launch({ executablePath: exe(auto), args: [], env: autoEnv, timeout: 120_000 })
   relay(running, '自动化')
+  // Playwright disposes the app object once the app has exited; keep the process itself for the checks after that.
+  const runningProc = running.process()
   try {
     const page = await running.firstWindow()
     await page.route('https://*.novelai.net/**', (r) => r.fulfill({ status: 401, body: '{}' }))
@@ -208,12 +210,13 @@ try {
     step('关窗口后退出')
     await exits(running, () => running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()), '关窗口')
   } finally {
-    if (running.process().exitCode === null) await running.close().catch(() => running.process().kill('SIGKILL'))
+    if (runningProc.exitCode === null) await running.close().catch(() => runningProc.kill('SIGKILL'))
   }
 
   step('后台模式：× 只藏窗口，activate 显示，⌘Q（terminate:）退出')
   const again = await electron.launch({ executablePath: exe(auto), args: [], env: env('quit', PORT + 2), timeout: 120_000 })
   relay(again, '后台')
+  const againProc = again.process()
   try {
     const page = await again.firstWindow()
     await page.route('https://*.novelai.net/**', (r) => r.fulfill({ status: 401, body: '{}' }))
@@ -222,13 +225,13 @@ try {
     await again.evaluate(({ app }) => app.emit('second-instance', {}, ['--background']))
     await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
     await new Promise((r) => setTimeout(r, 3000))
-    assert.equal(again.process().exitCode, null)
+    assert.equal(againProc.exitCode, null)
     assert.equal(await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false)
     await again.evaluate(({ app }) => app.emit('activate'))
     await poll('activate 显示窗口', async () => (await again.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())) || undefined, 10_000)
     await exits(again, () => again.evaluate(({ Menu }) => Menu.sendActionToFirstResponder('terminate:')), '⌘Q')
   } finally {
-    if (again.process().exitCode === null) await again.close().catch(() => again.process().kill('SIGKILL'))
+    if (againProc.exitCode === null) await again.close().catch(() => againProc.kill('SIGKILL'))
   }
   console.log(`\n✓ ${path.basename(dmg)} 冒烟通过`)
 } finally {

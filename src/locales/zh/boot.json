@@ -8,5 +8,13 @@
   "cannotMoveToLibrary": "无法将数据移至图库文件夹",
   "browserDataKept": "浏览器中的数据未改动，请刷新页面重试",
   "movedToLibrary": "已将数据移至图库文件夹",
-  "duplicateNamesNumbered": "已为 {{count}} 个重名项添加序号"
+  "duplicateNamesNumbered": "已为 {{count}} 个重名项添加序号",
+  "enterPassword": "请输入密码",
+  "password": "密码",
+  "logIn": "登录",
+  "wrongPassword": "密码错误",
+  "tooManyAttempts": "尝试次数过多，请 {{count}} 分钟后再试",
+  "openInOtherPage": "已在另一个页面中打开",
+  "openHere": "在此处打开",
+  "waitingForOtherPage": "正在等待另一个页面完成写入"
 }

@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import { canCopyImage, writeClipboardText } from '@/lib/clipboard'
+import { ImageCopyTip } from '@/components/image-copy-tip'
 import { t as tr } from '@/i18n'
 import { useState, type ReactNode } from 'react'
 import { ArrowDown01Icon, Cancel01Icon, Copy01Icon, DicesIcon, Image01Icon, PinIcon, Refresh01Icon, ShoppingBasket01Icon } from '@hugeicons/core-free-icons'
@@ -89,10 +91,12 @@ function CopySplit({ c }: { c: GachaTemplate }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-48" onCloseAutoFocus={(e) => e.preventDefault()}>
-          <DropdownMenuItem onSelect={() => void copyNaiImage(c)} data-testid="gacha-copy-nai-image">
-            <Icon size={14} icon={Image01Icon} />
-            {tr('gacha.center.copyAsNAIImage')}
-          </DropdownMenuItem>
+          <ImageCopyTip>
+            <DropdownMenuItem disabled={!canCopyImage()} onSelect={() => void copyNaiImage(c)} data-testid="gacha-copy-nai-image">
+              <Icon size={14} icon={Image01Icon} />
+              {tr('gacha.center.copyAsNAIImage')}
+            </DropdownMenuItem>
+          </ImageCopyTip>
         </DropdownMenuContent>
       </DropdownMenu>
     </span>
@@ -177,7 +181,7 @@ function SelectionMenu({ c, children }: { c: GachaTemplate; children: ReactNode 
   })
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(asText(c, keys).join(', '))
+      await writeClipboardText(asText(c, keys).join(', '))
       toast(tr('gacha.center.copiedTags', { v0: keys.length, count: keys.length }))
     } catch {
       toast.error(tr('gacha.center.copyFailedNoClipboardPermission'))

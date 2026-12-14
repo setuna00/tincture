@@ -7,8 +7,10 @@ import { DragFiles, dragIcon, runDrag } from './drag-out.ts'
 import { editMenuTemplate } from './edit-menu.ts'
 import { iconFile } from './icon.ts'
 import { languageOf, TEXT, type Lang } from './language.ts'
+import { linuxStartup } from './linux.ts'
 import { appMenuTemplate, BAR_H, devShortcut, titleBarInsetLeft, windowChrome } from './mac.ts'
 import { rendererSource } from './renderer-source.ts'
+import { backendCloser, type Backend } from './shutdown.ts'
 import { systemCipher, TokenStore } from './token.ts'
 
 const config = loadConfig()
@@ -31,6 +33,8 @@ const MAC = process.platform === 'darwin'
 
 app.setName(APP_NAME)
 app.setPath('userData', path.join(config.appDir, 'electron'))
+// Linux: the desktop entry name (taskbar grouping) and the Wayland IME switch, both before ready.
+linuxStartup(app, process.platform)
 
 // Electron scopes the instance lock to userData, so isolated test profiles do not collide with the real app.
 // Reopening must cancel the pending close so its completion cannot destroy the restored window.
@@ -38,11 +42,12 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', (_e, argv) => {
     if (!win) return
+    if (win.isDestroyed()) return relaunchAfterQuit(argv)
     if (argv.includes(BACKGROUND)) enterBackground(win)
     else showWindow(win)
   })
   // macOS does not start a second instance when the app is opened again from the Dock or Finder; it emits activate instead.
-  if (MAC) app.on('activate', () => win && showWindow(win))
+  if (MAC) app.on('activate', () => win && (win.isDestroyed() ? relaunchAfterQuit([]) : showWindow(win)))
   // ⌘Q, the app menu's Quit and the Dock's Quit call app.quit(); like the tray's Quit, it must close even a background-mode window.
   if (MAC) app.on('before-quit', () => (quitting = true))
   // Electron ready waits for the ESM entry to finish; top-level await would deadlock startup.
@@ -59,7 +64,9 @@ let quitting = false
 /** A background-mode window is created hidden; window state must not be saved or maximized until it is first shown. */
 let shown = false
 let maximizeOnShow = false
-let server: { close(): Promise<unknown> } | null = null
+let server: Backend | null = null
+/** Closes the built-in backend once the window is gone (connections a closing server would wait on are dropped). */
+let closeServer: (() => Promise<void>) | null = null
 /** Reject IPC from other origins to keep privileged preload operations confined to the app. */
 let origin = ''
 
@@ -87,6 +94,7 @@ async function start() {
       return fail(err.code === 'EADDRINUSE' ? WINDOW_TEXT[languageOf(app.getLocale())].portInUse(port) : err.message)
     }
     server = fastify
+    closeServer = backendCloser(fastify)
     url = `http://127.0.0.1:${port}/`
     await session.defaultSession.cookies.set({ url, name: SESSION_COOKIE, value: sessionKey, httpOnly: true, sameSite: 'strict' })
   }
@@ -102,6 +110,17 @@ async function start() {
     callback(clipboardAllowed(wc, permission, details.requestingUrl, details.isMainFrame)))
   win = await createWindow(url)
   if (background) showTray()
+}
+
+/**
+ * The window is already gone and the app is quitting (window-all-closed): opening the app again then cannot reach a window,
+ * so start a new instance once this one has exited, with --background if that launch asked for it.
+ */
+let relaunching = false
+function relaunchAfterQuit(argv: string[]) {
+  if (relaunching) return
+  relaunching = true
+  app.relaunch({ args: [...process.argv.slice(1).filter((a) => a !== BACKGROUND), ...(argv.includes(BACKGROUND) ? [BACKGROUND] : [])] })
 }
 
 function showWindow(w: BrowserWindow) {
@@ -130,7 +149,7 @@ function enterBackground(w: BrowserWindow) {
 function trayMenu() {
   const t = TEXT[uiLang ?? languageOf(app.getLocale())]
   return Menu.buildFromTemplate([
-    { label: t.showWindow, click: () => win && showWindow(win) },
+    { label: t.showWindow, click: () => win && !win.isDestroyed() && showWindow(win) },
     { type: 'separator' },
     { label: t.quit, click: quitFromTray },
   ])
@@ -143,7 +162,7 @@ function showTray() {
   tray = new Tray(iconFile(here, process.platform, 'tray'))
   tray.setToolTip(APP_NAME)
   tray.setContextMenu(trayMenu())
-  tray.on('click', () => win && showWindow(win))
+  tray.on('click', () => win && !win.isDestroyed() && showWindow(win))
 }
 // Quit goes through the normal close so generation and library writes finish first.
 function quitFromTray() {
@@ -389,5 +408,5 @@ app.on('will-quit', () => {
   tray?.destroy()
 })
 app.on('window-all-closed', () => {
-  void (server?.close() ?? Promise.resolve()).finally(() => app.quit())
+  void (closeServer?.() ?? Promise.resolve()).finally(() => app.quit())
 })

@@ -16,10 +16,14 @@ COPY . .
 RUN node scripts/build-server.mjs --arch ${TARGETARCH}
 
 FROM node:${NODE_VERSION}-slim
+# The release workflow passes the package version; a local build without it is labeled "dev".
+ARG VERSION=dev
 LABEL org.opencontainers.image.title="Tincture" \
       org.opencontainers.image.description="Prompt editor for NovelAI image generation, server mode" \
       org.opencontainers.image.source="https://github.com/setuna00/tincture" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.url="https://github.com/setuna00/tincture" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
 ENV NODE_ENV=production \
     PE_SERVER=1 \
     PE_HOST=0.0.0.0 \

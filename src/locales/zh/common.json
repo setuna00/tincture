@@ -27,5 +27,6 @@
   "decrease": "减小",
   "increase": "增大",
   "decreaseValue": "{{label}} 减小",
-  "increaseValue": "{{label}} 增大"
+  "increaseValue": "{{label}} 增大",
+  "cannotCopyImageOverHttp": "通过 HTTP 访问时无法复制图片"
 }

@@ -34,7 +34,7 @@ afterEach(async () => {
 })
 
 const H = { host: '127.0.0.1:4520' }
-const boot = async (headers: Record<string, string> = {}) => (await app.inject({ method: 'GET', url: '/api/bootstrap', headers: { ...H, ...headers } })).json()
+const boot = async (headers: Record<string, string> = {}) => (await app.inject({ method: 'GET', url: '/api/bootstrap', headers: { ...H, 'x-pe-lease': 'new', ...headers } })).json()
 const put = (id: string, body: unknown, headers: Record<string, string> = {}) =>
   app.inject({ method: 'PUT', url: '/api/kv', headers: { ...H, 'x-pe-library': id, ...headers }, payload: body as object })
 
@@ -803,10 +803,12 @@ describe('server mode (Docker)', () => {
     expect((await app.inject({ method: 'POST', url: '/api/library/reveal', headers: H })).statusCode).toBe(409)
   })
 
-  it('PE_ALLOWED_HOSTS adds host names; others are still refused', async () => {
+  it('PE_ALLOWED_HOSTS (with a password) narrows the host names; others are still refused', async () => {
     await app.close()
-    app = await buildApp({ ...config, allowedHosts: ['nas.local', '192.168.1.5'] })
-    const get = (host: string) => app.inject({ method: 'GET', url: '/api/library', headers: { host } })
+    app = await buildApp({ ...config, server: true, password: 'pw', allowedHosts: ['nas.local', '192.168.1.5'] })
+    const login = await app.inject({ method: 'POST', url: '/auth/login', headers: H, payload: { password: 'pw' } })
+    const cookie = String(login.headers['set-cookie']).split(';')[0]
+    const get = (host: string) => app.inject({ method: 'GET', url: '/api/library', headers: { host, cookie } })
     expect((await get('nas.local:4520')).statusCode).toBe(200)
     expect((await get('NAS.local')).statusCode).toBe(200)
     expect((await get('192.168.1.5:4520')).statusCode).toBe(200)
@@ -834,7 +836,120 @@ describe('server mode (Docker)', () => {
     const read = await app.inject({ url: '/api/agent/file', query: { path: file }, headers: H })
     expect(read.statusCode).toBe(404)
     expect(read.json().message).toContain('image_id')
-    expect((await postImage(lib, 'img_srv')).statusCode).toBe(201)
+    const write = () => app.inject({ method: 'POST', url: '/api/images', headers: { ...H, 'x-pe-library': lib, 'x-pe-lease': b.lease, 'content-type': 'application/x-pe-image' }, payload: framed(meta('img_srv'), {}, png(100)) })
+    expect((await write()).statusCode).toBe(201)
     expect((await app.inject({ url: '/api/images/img_srv', headers: H })).statusCode).toBe(200)
+  })
+
+  describe('one page writes (lease)', () => {
+    beforeEach(async () => {
+      await app.close()
+      app = await buildApp({ ...config, server: true })
+    })
+    const kv = (lib: string, lease: string | undefined, v: string) => put(lib, { set: { 'pe:tabs': v } }, lease ? { 'x-pe-lease': lease } : {})
+
+    it('bootstrap grants the first page; the next one is held; writes need the current lease', async () => {
+      const a = await boot()
+      expect(a.lease).toEqual(expect.any(String))
+      expect((await app.inject({ url: '/api/lease', headers: H })).json()).toEqual({ server: true, held: true })
+      const b = await boot()
+      expect(b.lease).toBeUndefined()
+      expect(b.leaseHeld).toBe(true)
+      expect((await kv(a.libraryId, a.lease, '1')).statusCode).toBe(204)
+      for (const lease of [undefined, 'not-the-lease']) {
+        const r = await kv(a.libraryId, lease, '2')
+        expect(r.statusCode).toBe(409)
+        expect(r.json()).toMatchObject({ code: 'LEASE_LOST' })
+      }
+      // Reads are open to held pages; a read-only load does not ask for the lease.
+      const read = (await app.inject({ method: 'GET', url: '/api/bootstrap', headers: H })).json()
+      expect(read.kv['pe:tabs']).toBe('1')
+      expect(read.lease).toBeUndefined()
+      expect(read.leaseHeld).toBeUndefined()
+    })
+
+    it('a claim with no connected holder is granted at once; the old lease then gets 409', async () => {
+      const a = await boot()
+      const claim = await app.inject({ method: 'POST', url: '/api/lease/claim', headers: H })
+      expect(claim.statusCode).toBe(200)
+      const lease = claim.json().lease as string
+      expect(lease).not.toBe(a.lease)
+      expect((await kv(a.libraryId, a.lease, 'old')).json()).toMatchObject({ code: 'LEASE_LOST' })
+      // The claimer's bootstrap resumes with the claimed token.
+      const b = await boot({ 'x-pe-lease': lease })
+      expect(b.lease).toBe(lease)
+      expect((await kv(b.libraryId, lease, 'new')).statusCode).toBe(204)
+      expect((await app.inject({ method: 'POST', url: '/api/lease/release', headers: { ...H, 'x-pe-lease': a.lease } })).statusCode).toBe(409)
+      expect((await app.inject({ method: 'POST', url: '/api/lease/release', headers: { ...H, 'x-pe-lease': lease } })).statusCode).toBe(204)
+    })
+
+    it('takeover over the event stream: the holder hears "yield", writes, releases; then the claimer gets the lease', async () => {
+      await app.listen({ port: 0, host: '127.0.0.1' })
+      const port = (app.server.address() as { port: number }).port
+      const url = (p: string) => `http://127.0.0.1:${port}${p}`
+      const a = await boot()
+      const stream = await fetch(url(`/api/lease/events?lease=${a.lease}`))
+      const reader = stream.body!.getReader()
+      const dec = new TextDecoder()
+      let buf = ''
+      const next = async () => {
+        while (!/data: (.*)\n\n/.test(buf)) {
+          const { value, done } = await reader.read()
+          if (done) return 'end'
+          buf += dec.decode(value)
+        }
+        const m = /data: (.*)\n\n/.exec(buf)!
+        buf = buf.slice(m.index + m[0].length)
+        return (JSON.parse(m[1]) as { type: string }).type
+      }
+      expect(await next()).toBe('ready')
+      const claim = fetch(url('/api/lease/claim'), { method: 'POST' }).then((r) => r.json() as Promise<{ lease: string }>)
+      expect(await next()).toBe('yield')
+      // Still the holder: its last writes land.
+      expect((await kv(a.libraryId, a.lease, 'last')).statusCode).toBe(204)
+      expect((await fetch(url('/api/lease/release'), { method: 'POST', headers: { 'x-pe-lease': a.lease } })).status).toBe(204)
+      const { lease } = await claim
+      expect(lease).toEqual(expect.any(String))
+      expect(await next()).toBe('taken')
+      expect(await next()).toBe('end')
+      expect((await kv(a.libraryId, a.lease, 'late')).statusCode).toBe(409)
+      expect((await boot({ 'x-pe-lease': lease })).kv['pe:tabs']).toBe('last')
+    })
+
+    it('closes within a second while a page holds an open lease stream and another waits on a claim', async () => {
+      await app.listen({ port: 0, host: '127.0.0.1' })
+      const port = (app.server.address() as { port: number }).port
+      const a = await boot()
+      const stream = await fetch(`http://127.0.0.1:${port}/api/lease/events?lease=${a.lease}`)
+      const reader = stream.body!.getReader()
+      await reader.read()
+      const claim = fetch(`http://127.0.0.1:${port}/api/lease/claim`, { method: 'POST' }).catch(() => null)
+      await new Promise((r) => setTimeout(r, 50))
+      const t = Date.now()
+      await app.close()
+      expect(Date.now() - t).toBeLessThan(1000)
+      // The stream ends without "taken": the page reconnects to the next process and keeps its lease.
+      let rest = ''
+      for (;;) {
+        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }))
+        if (done) break
+        rest += new TextDecoder().decode(value)
+      }
+      expect(rest).not.toContain('taken')
+      await claim
+      app = await buildApp({ ...config, server: true })
+    })
+
+    it('desktop and dev (no server mode) have no lease and need no lease header', async () => {
+      await app.close()
+      app = await buildApp(config)
+      const b = await boot()
+      expect(b.lease).toBeUndefined()
+      expect(b.leaseHeld).toBeUndefined()
+      expect((await kv(b.libraryId, undefined, '1')).statusCode).toBe(204)
+      // The probe still answers (a 404 would show up as a console error on every page load).
+      const probe = await app.inject({ url: '/api/lease', headers: H })
+      expect([probe.statusCode, probe.json()]).toEqual([200, { server: false }])
+    })
   })
 })
