@@ -2,18 +2,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { safeName } from '../src/lib/drag-name.ts'
 
 const EXTS = new Set(['png', 'webp', 'jpg'])
-/** Windows treats these device names as reserved even when a file extension is present. */
-const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i
-
-export function safeName(name: string): string {
-  // oxlint-disable-next-line no-control-regex -- 控制字符正是要换掉的
-  let s = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim()
-  if (!s) s = 'image'
-  if (RESERVED.test(s)) s = `_${s}`
-  return s.slice(0, 180)
-}
 
 /** Node 24 rmSync can silently leave paths containing Chinese characters; remove entries explicitly instead. */
 function removeTree(p: string) {

@@ -95,6 +95,8 @@
     "included": "将带上{{v0}}{{v1}}",
     "switchModel": "将切换到 {{v0}}",
     "importedWithModel": "{{v0}}，模型已切换为 {{v1}}",
+    "exportTooLarge": "文件超出导入上限，无法导出",
+    "exportInBatches": "文件超出导入上限，请分批导出",
     "cannotImportVibe": "无法导入 Vibe Transfer 文件",
     "alreadyVibes": "这些图已添加为 Vibe Transfer",
     "alreadyVibe": "这张图已添加为 Vibe Transfer",

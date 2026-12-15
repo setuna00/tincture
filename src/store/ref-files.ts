@@ -1,13 +1,13 @@
 // Persist imported Vibe encodings so subsequent generation does not pay to encode them again.
 import { t as tr } from '@/i18n'
 import { toast } from 'sonner'
-import { TooLargeError } from '@/lib/inflate'
-import { checkFileSize, ZIP_FILE_LIMIT } from '@/lib/import-budget'
+import { inflateBudget, spend, TooLargeError } from '@/lib/inflate'
+import { checkFileSize, IMAGE_FILE_LIMIT, ZIP_FILE_LIMIT } from '@/lib/import-budget'
 import { MODELS, modelInfo, modelName, refModelFor } from '@/lib/nai-models'
 import { CHARACTER_REF_DEFAULT, vibeDefaults } from '@/lib/nai-refs'
 import { readPngText } from '@/lib/nai-image'
 import { bundleFile, CHARACTER_ZIP_NAME, characterZipEntries, embeddedVibeText, isVibeFileName, isZipFile, parseCharacterZip, parseVibeText, readVibeFile, sha256Text, vibeFile, vibeImportBudget, type ParsedVibe, type VibeExport } from '@/lib/vibe-file'
-import { readZip, writeZip, type ZipEntry } from '@/lib/zip'
+import { readZip, writeZip, ZIP_MAX_ENTRIES, type ZipEntry } from '@/lib/zip'
 import type { CharacterRef, DocSettings, ModelId, VibeRef } from '@/types'
 import type { DocStore } from './doc'
 import { blobBase64, putRefImage, putRefImageAs, putVibeCode, refBlob, vibeCode, vibeCodeKey, vibeCodesOf, type RefAssets } from './ref-images'
@@ -78,6 +78,7 @@ export async function readVibeSource(file: File, budget = vibeImportBudget()): P
 }
 
 export async function importVibeFiles(store: DocStore, files: File[]) {
+  const initialModel = store.getState().doc.settings.model
   const parsed: ParsedVibe[] = []
   const plain: File[] = []
   const budget = vibeImportBudget()
@@ -97,39 +98,32 @@ export async function importVibeFiles(store: DocStore, files: File[]) {
     }
   }
   if (!parsed.length && plain.length === 1 && !bad) return addReference(store, 'vibe', plain[0])
-  const s = store.getState().doc.settings
   const last = [...parsed].reverse().find((p) => p.model)?.model
-  const model = vibeModelFor(last ?? s.model)
-  const have = new Set((s.vibes ?? []).map((v) => v.image))
-  const added: VibeRef[] = []
-  let dup = 0
+  const model = vibeModelFor(last ?? initialModel)
+  const loaded: VibeRef[] = []
   let large = false
-  const push = (v: VibeRef) => {
-    if (have.has(v.image)) return void dup++
+  for (const item of [...parsed, ...plain]) {
+    try {
+      loaded.push(await vibeRefOf(item, model))
+    } catch (e) {
+      large ||= e instanceof TooLargeError
+      bad++
+    }
+  }
+  // Other imports and manual edits may have finished while the images were decoding.
+  const s = store.getState().doc.settings
+  const have = new Set((s.vibes ?? []).map((v) => v.image))
+  const added = loaded.filter((v) => {
+    if (have.has(v.image)) return false
     have.add(v.image)
-    added.push(v)
-  }
-  for (const p of parsed) {
-    try {
-      push(await vibeRefOf(p, model))
-    } catch (e) {
-      large ||= e instanceof TooLargeError
-      bad++
-    }
-  }
-  for (const f of plain) {
-    try {
-      push(await vibeRefOf(f, model))
-    } catch (e) {
-      large ||= e instanceof TooLargeError
-      bad++
-    }
-  }
+    return true
+  })
   if (!added.length) {
+    const dup = loaded.length
     if (dup && !bad) return void toast(dup > 1 ? tr('gen.refs.alreadyVibes') : tr('gen.refs.alreadyVibe'))
     return void toast.error(tr('gen.refs.cannotImportVibe'), large ? { description: tr('editor.import.fileTooLarge') } : undefined)
   }
-  applyImport(store, { model, vibes: [...(s.vibes ?? []), ...added] }, 'vibe', tr('gen.refs.importedVibes', { count: added.length, v0: added.length }))
+  applyImport(store, { model: s.model === initialModel ? model : s.model, vibes: [...(s.vibes ?? []), ...added] }, 'vibe', tr('gen.refs.importedVibes', { count: added.length, v0: added.length }))
   if (bad) toast.error(tr('gen.refs.unreadableFiles', { count: bad, v0: bad }), large ? { description: tr('editor.import.fileTooLarge') } : undefined)
 }
 
@@ -176,15 +170,16 @@ async function thumbnail(blob: Blob): Promise<string | undefined> {
   }
 }
 
-async function vibeExport(v: VibeRef, s: DocSettings): Promise<VibeExport | null> {
+async function vibeExport(v: VibeRef, s: DocSettings): Promise<VibeExport> {
   const blob = await refBlob(v.image)
+  if (blob) checkFileSize(blob, IMAGE_FILE_LIMIT)
   if (v.encodedFor) {
     const code = await vibeCode(vibeCodeKey(v.image, MODELS[v.encodedFor].api, v.informationExtracted))
-    if (!code) return null
+    if (!code) throw new Error('Missing Vibe encoding')
     const thumb = blob ? `data:${blob.type || 'image/jpeg'};base64,${await blobBase64(blob)}` : undefined
     return { thumbnail: thumb, encodings: [{ model: v.encodedFor, info: v.informationExtracted, data: code }], model: v.encodedFor, info: v.informationExtracted, strength: v.strength, createdAt: Date.now() }
   }
-  if (!blob) return null
+  if (!blob) throw new Error('Missing Vibe image')
   const encodings = []
   for (const c of await vibeCodesOf(v.image)) {
     const model = MODEL_OF_SHORT[c.model]
@@ -196,33 +191,54 @@ async function vibeExport(v: VibeRef, s: DocSettings): Promise<VibeExport | null
 
 const json = (text: string) => new Blob([text], { type: 'application/json' })
 
-export async function exportVibe(s: DocSettings, v: VibeRef) {
-  const e = await vibeExport(v, s)
-  if (!e) return void toast.error(tr('gen.errors.cannotReadRef'))
-  const f = await vibeFile(e)
-  saveFile(json(f.text), f.name)
+async function saveReference(count: number, build: () => Promise<{ name: string; blob: Blob }>) {
+  if (!count) return
+  try {
+    const { name, blob } = await build()
+    saveFile(blob, name)
+  } catch (e) {
+    if (e instanceof TooLargeError) toast.error(tr(count > 1 ? 'gen.refs.exportInBatches' : 'gen.refs.exportTooLarge'))
+    else toast.error(tr('gen.errors.cannotReadRef'))
+  }
 }
 
-export async function exportVibeBundle(s: DocSettings) {
-  const list: VibeExport[] = []
-  for (const v of (s.vibes ?? []).filter((x) => x.enabled)) {
-    const e = await vibeExport(v, s)
-    if (!e) return void toast.error(tr('gen.errors.cannotReadRef'))
-    list.push(e)
-  }
-  if (!list.length) return
-  const f = await bundleFile(list)
-  saveFile(json(f.text), f.name)
+export function exportVibe(s: DocSettings, v: VibeRef) {
+  return saveReference(1, async () => {
+    const f = await vibeFile(await vibeExport(v, s))
+    return { name: f.name, blob: json(f.text) }
+  })
 }
 
-export async function exportCharacterZip(s: DocSettings) {
-  const items = []
-  for (const c of s.characterRefs ?? []) {
-    const blob = await refBlob(c.image)
-    if (!blob) return void toast.error(tr('gen.errors.cannotReadRef'))
-    const data = new Uint8Array(await blob.arrayBuffer())
-    items.push({ type: blob.type || imageType(data), data, description: c.description, strength: c.strength, fidelity: c.fidelity, enabled: c.enabled })
+export function exportVibeBundle(s: DocSettings) {
+  const enabled = (s.vibes ?? []).filter((v) => v.enabled)
+  async function* entries() {
+    for (const v of enabled) yield vibeExport(v, s)
   }
-  if (!items.length) return
-  saveFile(new Blob([writeZip(characterZipEntries(items)) as BlobPart], { type: 'application/zip' }), CHARACTER_ZIP_NAME)
+  return saveReference(enabled.length, async () => {
+    const f = await bundleFile(entries())
+    return { name: f.name, blob: json(f.text) }
+  })
+}
+
+export function exportCharacterZip(s: DocSettings) {
+  const refs = s.characterRefs ?? []
+  return saveReference(refs.length, async () => {
+    // The ZIP reader counts metadata.json as an entry and against the inflated byte limit.
+    if (refs.length + 1 > ZIP_MAX_ENTRIES) throw new TooLargeError()
+    const budget = inflateBudget()
+    const items = []
+    for (const c of refs) {
+      const blob = await refBlob(c.image)
+      if (!blob) throw new Error('Missing precise reference')
+      checkFileSize(blob, IMAGE_FILE_LIMIT)
+      spend(budget, blob.size)
+      const data = new Uint8Array(await blob.arrayBuffer())
+      items.push({ type: blob.type || imageType(data), data, description: c.description, strength: c.strength, fidelity: c.fidelity, enabled: c.enabled })
+    }
+    const entries = characterZipEntries(items)
+    spend(budget, entries[items.length].data.byteLength)
+    const blob = new Blob([writeZip(entries) as BlobPart], { type: 'application/zip' })
+    checkFileSize(blob, ZIP_FILE_LIMIT)
+    return { name: CHARACTER_ZIP_NAME, blob }
+  })
 }

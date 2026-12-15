@@ -45,14 +45,17 @@ jobs:
         timeout-minutes: 15
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/linux-smoke.mjs release/Tincture-*-linux-x64 --install
 
+      # upload-artifact keeps paths from the folder before the first wildcard (release/), so the files would land in
+      # release/Tincture-<version>-linux-x64/ on download and the publish glob would miss them (v0.6.4 had to be uploaded by hand).
+      - name: Collect the packages
+        run: |
+          mkdir -p dist-linux
+          cp release/Tincture-*-linux-x64/*.AppImage release/Tincture-*-linux-x64/*.deb release/Tincture-*-linux-x64/*.rpm release/Tincture-*-linux-x64/SHA256SUMS dist-linux/
+
       - uses: actions/upload-artifact@v6
         with:
           name: tincture-linux
-          path: |
-            release/Tincture-*-linux-x64/*.AppImage
-            release/Tincture-*-linux-x64/*.deb
-            release/Tincture-*-linux-x64/*.rpm
-            release/Tincture-*-linux-x64/SHA256SUMS
+          path: dist-linux/
           if-no-files-found: error
           retention-days: 14
 

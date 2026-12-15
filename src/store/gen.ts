@@ -32,8 +32,8 @@ import { moveImagesToTrash, useMarks } from './gallery-marks'
 import { pricingAccount, useNai } from './nai'
 import { useParamsPanel } from './right-panel'
 import { checkVibeCodes, putVibeCode, refBlob, useVibeCodes, vibeCode, vibeCodeKey } from './ref-images'
-import { imageStore, type GenImage } from './storage'
-import { getDocStore } from './tabs'
+import { changeLibraryDir, imageStore, type GenImage } from './storage'
+import { flushDocWrites, getDocStore } from './tabs'
 import { adoptLegacyImages, findVersion, imageVersion, loadVersions, recordVersion, useVersions, type DocVersion } from './versions'
 
 export type { GenImage }
@@ -87,6 +87,7 @@ interface GenState {
   selected: Record<string, string | null | undefined>
   imageDocs: Set<string> | null
   closing: boolean
+  switchingLibrary: boolean
   running: Running | null
   load(docId: string): Promise<void>
   select(docId: string, id: string | null): void
@@ -206,7 +207,22 @@ export async function seedOf(blob: Blob, fallback: number): Promise<number> {
   return fallback
 }
 
-export const genBusy = (state: GenState) => state.closing || state.running !== null
+export const genBusy = (state: GenState) => state.closing || state.switchingLibrary || state.running !== null
+
+/** Reserve generation before draining writes. A successful switch keeps the reservation until reload. */
+export async function switchLibrary(dir: string) {
+  if (genBusy(useGen.getState())) return { error: tr('settings.cannotChangeWhileGenerating') }
+  useGen.setState({ switchingLibrary: true })
+  let switched = false
+  try {
+    flushDocWrites()
+    const result = await changeLibraryDir(dir)
+    switched = 'dir' in result
+    return result
+  } finally {
+    if (!switched) useGen.setState({ switchingLibrary: false })
+  }
+}
 
 /** Paid-request checks and acquisition of the shared running state must be synchronous to prevent concurrent charges. */
 function prepare(tabId: string, job?: InpaintJob, maxAnlas?: number) {
@@ -244,6 +260,7 @@ export const useGen = create<GenState>()((set, get) => ({
   selected: {},
   imageDocs: null,
   closing: false,
+  switchingLibrary: false,
   running: null,
 
   load: async (docId) => {
@@ -322,9 +339,14 @@ export const useGen = create<GenState>()((set, get) => ({
       const token = nai.token
       let encodingSpent = 0
       const checkBudget = () => {
-        if (maxAnlas === undefined || job) return
+        if (maxAnlas === undefined) return
         const live = useNai.getState()
         if (token !== live.token) throw new GenerationStopped({ kind: 'failed', message: 'NovelAI account changed during generation preparation.' })
+        if (job) {
+          const price = inpaintPrice(doc.settings, size, n, job.strength, pricingAccount(live))
+          if (price > maxAnlas) throw new GenerationStopped({ kind: 'over_budget', message: '' })
+          return
+        }
         const quote = genPrice(doc.settings, pricingAccount(live), useVibeCodes.getState().have)
         // Newly cached encodings already consumed part of this call's budget.
         if (encodingSpent + quote.parts.total > maxAnlas)

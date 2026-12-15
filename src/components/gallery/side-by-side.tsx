@@ -8,7 +8,7 @@ import { ZOOM_MAX } from '@/components/gen/zoom-pan'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { tileLayout } from '@/lib/gallery-stacks'
-import { thumbUrl } from '@/lib/thumbs'
+import { useThumbUrl } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
 import { useGalleryUi } from '@/store/gallery'
 import { imageUrl, type GenImage } from '@/store/gen'
@@ -141,7 +141,7 @@ export function SideBySide({ imgs }: { imgs: GenImage[] }) {
 function Picture({ img, transform }: { img: GenImage; transform: string }) {
   useTranslation()
   const [full, setFull] = useState(false)
-  const small = thumbUrl(img.id)
+  const small = useThumbUrl(full || img.missing ? undefined : img.id, true)
   return (
     <div className="absolute inset-0 will-change-transform" style={{ transform, transformOrigin: 'center' }}>
       {small && !full && <img src={small} alt="" draggable={false} className="absolute inset-0 size-full object-contain select-none" />}

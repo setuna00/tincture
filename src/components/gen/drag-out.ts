@@ -2,6 +2,7 @@ import { t as tr } from '@/i18n'
 import type { DragEvent as ReactDragEvent } from 'react'
 import { toast } from 'sonner'
 import { desktop } from '@/lib/desktop'
+import { reserveDragName } from '@/lib/drag-name'
 import { thumbUrl } from '@/lib/thumbs'
 import { imageUrl, type GenImage } from '@/store/gen'
 import { useNai } from '@/store/nai'
@@ -107,10 +108,7 @@ async function loadImage(url: string): Promise<HTMLImageElement | null> {
 }
 
 async function fileFor(img: GenImage, taken: Set<string>): Promise<string> {
-  const base = exportName(img)
-  let name = base
-  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})`
-  taken.add(name.toLowerCase())
+  const name = reserveDragName(exportName(img), taken)
   const key = `${img.id}|${useNai.getState().imageFormat}|${name}`
   const hit = await api!.find(key)
   if (hit) return hit

@@ -17,8 +17,18 @@ const ADDED: Record<RefKind, string> = { get base() { return tr('gen.refs.setBas
 
 export function undoReferenceSwitch(store: DocStore, kind: 'vibe' | 'character', before: Doc, after: Doc) {
   undoIfUnchanged(store, after, () => {
-    const refs = kind === 'vibe' ? { vibes: before.settings.vibes } : { characterRefs: before.settings.characterRefs }
-    store.getState().updateSettings({ model: before.settings.model, ...refs })
+    const { doc, updateSettings, applyDoc } = store.getState()
+    if (doc.settings === after.settings) {
+      applyDoc({ ...doc, settings: before.settings })
+      return
+    }
+    // Appends preserve prior entries. Match by identity so later edits and identical images survive.
+    const key = kind === 'vibe' ? 'vibes' : 'characterRefs'
+    const appended = new Set<RefImage>(after.settings[key]?.slice(before.settings[key]?.length ?? 0))
+    const current = doc.settings[key]
+    if (!current?.some((ref) => appended.has(ref))) return
+    if (kind === 'vibe') updateSettings({ vibes: doc.settings.vibes?.filter((ref) => !appended.has(ref)) })
+    else updateSettings({ characterRefs: doc.settings.characterRefs?.filter((ref) => !appended.has(ref)) })
   })
 }
 

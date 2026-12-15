@@ -158,7 +158,7 @@ function PlanForm({ preview }: { preview: AiPreview }) {
     const undo = () => undoIfUnchanged(store, after)
     toast(tr('ai.appliedChangesFrom', { v0: fromAgent ? tr('ai.aiAgent') : tr('ai.ai'), v1: picks.size, count: picks.size }), { action: { label: tr('artists.artistsPage.undo'), onClick: undo } })
     if (after !== before) void recordAiVersion(docIdOf(after, tabId), after, picks.size, useAiImport.getState().preview?.request || undefined)
-    useAiImport.getState().preview?.onApplied?.(picks.size, plan.changes.length, after, rejectedLines)
+    useAiImport.getState().preview?.onApplied?.(picks.size, plan.changes.length, after, rejectedLines, before)
     settleAgent({ applied: [...picks], rejected: rejectedLines })
     closeAiImport()
   }

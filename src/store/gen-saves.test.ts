@@ -3,7 +3,8 @@ import * as pixels from '@/lib/inpaint-image'
 import * as api from '@/lib/nai-api'
 import { newMask } from '@/lib/nai-inpaint'
 import * as tools from '@/lib/nai-tools'
-import { useGen } from './gen'
+import { genBusy, switchLibrary, useGen } from './gen'
+import * as storage from './storage'
 import { runAction } from './image-actions'
 import { useNai } from './nai'
 import { assetStore, imageStore, type GenImage } from './storage'
@@ -46,6 +47,31 @@ it('retries the same seed after a preview-only stream or a failed save until a f
   expect((await generate()).images).toHaveLength(1)
   expect((await generate()).error?.kind).toBe('unchanged')
   expect(send).toHaveBeenCalledTimes(3)
+})
+
+it.each(['ok', 'cancel'] as const)('asks again when a free manual generation becomes paid during history load (%s)', async (choice) => {
+  const { requestGenerate } = await import('@/components/gen/gen-request')
+  const { closeConfirm, useConfirm } = await import('./confirm')
+  const id = 'manual-price-' + choice
+  const free = api.parseSubscription({ active: true, tier: 3, usage: { percent: 50 } })
+  const paid = { ...free, usage: { ...free.usage!, isNegative: true } }
+  getDocStore(id).getState().updateGen({ steps: 28, nSamples: 1, width: 832, height: 1216 })
+  useNai.setState({ confirmSpend: true, account: { status: 'ok', account: free } })
+  const send = vi.spyOn(api, 'generateStream').mockResolvedValue(undefined)
+  const load = useGen.getState().load
+  useGen.setState({ load: async () => { useNai.setState({ account: { status: 'ok', account: paid } }) } })
+  try {
+    await requestGenerate(id)
+    await vi.waitFor(() => expect(useConfirm.getState().ask?.price).toBe(30))
+    expect(send).not.toHaveBeenCalled()
+    expect(useGen.getState().running).toBeNull()
+    closeConfirm(choice)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(send).toHaveBeenCalledTimes(choice === 'ok' ? 1 : 0)
+  } finally {
+    closeConfirm('cancel')
+    useGen.setState({ load })
+  }
 })
 
 it('rechecks the same account after history loads before sending a capped request', async () => {
@@ -190,6 +216,33 @@ it('uses the confirmed Enhance steps after loading the source image', async () =
   await pending
   expect(send).toHaveBeenCalledOnce()
   expect(send.mock.calls[0][1].parameters.steps).toBe(23)
+})
+
+it.each([true, false])('reserves generation through a library switch (success: %s)', async (success) => {
+  const send = vi.spyOn(api, 'generateStream').mockResolvedValue(undefined)
+  const change = vi.spyOn(storage, 'changeLibraryDir')
+  let release!: () => void
+  let respond!: (value: Awaited<ReturnType<typeof storage.changeLibraryDir>>) => void
+  change.mockReturnValue(new Promise((resolve) => { respond = resolve }))
+  const load = useGen.getState().load
+  useGen.setState({ load: () => new Promise<void>((resolve) => { release = resolve }) })
+  try {
+    const pending = useGen.getState().generate(tab)
+    const switching = switchLibrary('new')
+    release()
+    expect((await pending).error?.kind).toBe('generating')
+    expect((await useGen.getState().generate(tab)).error?.kind).toBe('generating')
+    await runAction(tab, tab, source(), 'enhance')
+    expect(imageStore.blob).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(await switchLibrary('other')).toHaveProperty('error')
+    expect(change).toHaveBeenCalledOnce()
+    respond(success ? { dir: 'new' } : { error: 'locked' })
+    await switching
+    expect(genBusy(useGen.getState())).toBe(success)
+  } finally {
+    useGen.setState({ load, switchingLibrary: false })
+  }
 })
 
 it('rejects a generation still loading history and an image action when closing starts', async () => {

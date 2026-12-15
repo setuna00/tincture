@@ -46,10 +46,26 @@ export function latestVersion(docId: string): number | undefined {
   return list?.length ? list[list.length - 1].n : undefined
 }
 
-export const findVersion = (list: readonly DocVersion[], doc: Doc) => {
-  const key = versionKey(doc)
-  return list.find((v) => versionKey(v.snapshot) === key)
+// Lists are replaced on append. Build each index only when its lookup is needed.
+function versionIndex(key: (v: DocVersion) => string) {
+  const cache = new WeakMap<readonly DocVersion[], Map<string, DocVersion>>()
+  return (list: readonly DocVersion[], value: string) => {
+    let index = cache.get(list)
+    if (!index) {
+      index = new Map()
+      for (const v of list) {
+        const k = key(v)
+        if (!index.has(k)) index.set(k, v)
+      }
+      cache.set(list, index)
+    }
+    return index.get(value)
+  }
 }
+
+const byId = versionIndex((v) => v.id)
+const byPrompt = versionIndex((v) => versionKey(v.snapshot))
+export const findVersion = (list: readonly DocVersion[], doc: Doc) => byPrompt(list, versionKey(doc))
 
 export function recordVersion(docId: string, doc: Doc, info: { kind: 'gen' } | { kind: 'ai'; aiRequest?: string; aiCount: number }): DocVersion | null {
   const list = useVersions.getState().byDoc[docId]
@@ -71,7 +87,12 @@ export function recordVersion(docId: string, doc: Doc, info: { kind: 'gen' } | {
 }
 
 export async function recordAiVersion(docId: string, doc: Doc, aiCount: number, aiRequest?: string) {
-  await loadVersions(docId)
+  try {
+    await readVersions(docId).catch(() => readVersions(docId))
+  } catch {
+    toast.error(tr('storage.writeRejected.version'))
+    return
+  }
   recordVersion(docId, doc, { kind: 'ai', aiCount, aiRequest })
 }
 
@@ -99,7 +120,7 @@ export function revertToVersion(store: DocStore, v: DocVersion) {
 export function imageVersion(img: Pick<GenImage, 'label' | 'doc' | 'versionId'>, list: readonly DocVersion[] | undefined): DocVersion | null {
   if (!list) return null
   if (img.label === 'inpaint') return findVersion(list, img.doc) ?? null
-  return (img.versionId && list.find((v) => v.id === img.versionId)) || null
+  return (img.versionId && byId(list, img.versionId)) || null
 }
 
 export function useImageVersion(docId: string, img: GenImage | null): DocVersion | null {

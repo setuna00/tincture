@@ -49,6 +49,27 @@ beforeEach(() => {
   }
 })
 
+it.each(['token', 'aiKeys'] as const)('waits for both the %s write and a queued clear before closing', async (name) => {
+  const storage = await import('./storage')
+  await storage.startSecrets()
+  let first!: () => void
+  let clear!: () => void
+  const box = fake[name]
+  box.set.mockReturnValueOnce(new Promise((resolve) => { first = resolve }))
+    .mockReturnValueOnce(new Promise((resolve) => { clear = resolve }))
+  for (const token of ['temporary', '']) {
+    if (name === 'token') storage.safeStorage.setItem('pe:nai', JSON.stringify({ state: { token } }))
+    else storage.safeStorage.setItem('pe:ai', aiState([{ id: 'ai_1', key: token }]))
+  }
+  expect(await storage.settleWrites(0)).toBe(false)
+  first()
+  await flush()
+  expect(box.set).toHaveBeenLastCalledWith('')
+  expect(await storage.settleWrites(0)).toBe(false)
+  clear()
+  expect(await storage.settleWrites(1000)).toBe(true)
+})
+
 async function migrateLegacySecrets() {
   data.set('pe:ai', aiState([{ id: 'ai_1', preset: 'deepseek', url: '', model: 'deepseek-chat', key: 'sk-old-1' }, { id: 'ai_2', preset: 'novelai', url: '', model: 'glm-4-6', key: '' }]))
   data.set('pe:nai', JSON.stringify({ state: { token: 'pst-old', stream: false }, version: 1 }))

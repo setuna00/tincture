@@ -885,7 +885,7 @@ export const imageStore = {
       ),
     )
   },
-  purge(images: GenImage[], stillTrashed: (id: string) => boolean, onDeleted: (ids: string[]) => void) {
+  purge(images: GenImage[], stillTrashed: (id: string) => boolean, onDeleted: (ids: string[]) => void, markBusy?: (id: string, busy: boolean) => void) {
     let next = 0
     const run = async () => {
       const deleted: string[] = []
@@ -894,12 +894,18 @@ export const imageStore = {
         for (; next < images.length; next++) {
           const img = images[next]
           if (!stillTrashed(img.id)) continue
+          markBusy?.(img.id, true)
           try {
             if (BROWSER_ONLY) await del(idbKey(img))
             else await api(`/images/${img.id}?purge=1`, { method: 'DELETE' })
           } catch (e) {
             // A locked file (423) stays in the trash; keep deleting the rest, then let runOps drop this op.
-            if (!(e instanceof Rejected)) throw e
+            if (!(e instanceof Rejected)) {
+              // A network failure may have lost the response after deletion. Keep the lock through retries.
+              if (BROWSER_ONLY || e instanceof Stale) markBusy?.(img.id, false)
+              throw e
+            }
+            markBusy?.(img.id, false)
             rejected = e
             continue
           }
@@ -908,7 +914,13 @@ export const imageStore = {
           deleted.push(img.id)
         }
       } finally {
-        if (deleted.length) onDeleted(deleted)
+        if (deleted.length) {
+          try {
+            onDeleted(deleted)
+          } finally {
+            for (const id of deleted) markBusy?.(id, false)
+          }
+        }
       }
       if (rejected) throw rejected
     }
@@ -1010,7 +1022,11 @@ export const chatStore = {
   },
 }
 
-const writesDrained = () => !pending.size && !inflight && !ops.length && !opsRunning
+const writesDrained = () => {
+  if (pending.size || inflight || ops.length || opsRunning) return false
+  for (const secret of SECRETS.values()) if (secret.writing) return false
+  return true
+}
 
 export async function settleWrites(timeout = 120_000) {
   const end = Date.now() + timeout

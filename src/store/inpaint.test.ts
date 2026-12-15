@@ -65,9 +65,9 @@ it('rolls the source again with its mask, and a result starts from a blank mask 
     finishInpaint()
     useInpaint.setState({ strength: 0.5 })
     await runInpaint('tab', 'doc2')
-    await runInpaint('tab', 'doc2')
+    await runInpaint('tab', 'doc2', 0)
     expect(gen.generate).toHaveBeenCalledTimes(2)
-    expect(gen.generate).toHaveBeenLastCalledWith('tab', expect.objectContaining({ source, strength: 0.5 }))
+    expect(gen.generate).toHaveBeenLastCalledWith('tab', expect.objectContaining({ source, strength: 0.5 }), 0)
     const job = (gen.generate.mock.calls[0] as unknown[])[1] as { mask: { grid: Uint8Array } }
     expect([...job.mask.grid]).toEqual([0, 1])
     expect(job.mask.grid).not.toBe(maskOf('source')!.mask.grid)

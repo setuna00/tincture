@@ -4,7 +4,8 @@ import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { DragFiles, dragIcon, dragOver, runDrag, safeName } from './drag-out.ts'
+import { DragFiles, dragIcon, dragOver, runDrag } from './drag-out.ts'
+import { reserveDragName, safeName } from '../src/lib/drag-name.ts'
 
 let root: string
 let files: DragFiles
@@ -68,6 +69,33 @@ it('文件名兜底：非法字符换 _、末尾点和空格去掉、空的叫 i
   expect(safeName('  ')).toBe('image')
   expect(safeName('CON')).toBe('_CON')
   expect(safeName('x'.repeat(300))).toHaveLength(180)
+})
+
+it('keeps numbered stems unique after the main process writes long Windows filenames', () => {
+  const taken = new Set<string>()
+  const base = '图'.repeat(180)
+  const names = Array.from({ length: 10 }, (_, i) => {
+    const name = reserveDragName(base, taken)
+    const file = files.write(String(i), name, 'png', new Uint8Array([i]))
+    return path.basename(file, '.png')
+  })
+  expect(new Set(names).size).toBe(10)
+  expect(names[0]).toBe(base)
+  expect(names[1]).toBe(base.slice(0, 176) + ' (2)')
+  expect(names[9]).toBe(base.slice(0, 175) + ' (10)')
+})
+
+it('checks collisions after sanitizing names and skips an existing numbered name', () => {
+  const taken = new Set<string>()
+  const names = ['A:B', 'a_b (2)', 'a/b.', 'CON', '_con'].map((s) => reserveDragName(s, taken))
+  expect(names).toEqual(['A_B', 'a_b (2)', 'a_b (3)', '_CON', '_con (2)'])
+})
+
+it('does not split surrogate pairs at either truncation boundary', () => {
+  const taken = new Set<string>()
+  const prefix = 'x'.repeat(175)
+  expect(reserveDragName(prefix + '🌙🌙🌙', taken)).toBe(prefix + '🌙🌙')
+  expect(reserveDragName(prefix + '🌙🌙🌞', taken)).toBe(prefix + ' (2)')
 })
 
 function fakeContents(startDrag: () => void = () => {}) {

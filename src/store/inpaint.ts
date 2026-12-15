@@ -148,13 +148,13 @@ export function redoMask() {
 }
 
 /** Roll the inpaint state of this document once more: same source, same mask, the editor's current prompt. */
-export async function runInpaint(tabId: string, docId: string): Promise<GenResult | null> {
+export async function runInpaint(tabId: string, docId: string, maxAnlas?: number): Promise<GenResult | null> {
   const source = useInpaint.getState().active[docId]
   const s = source && sessions.get(source.id)
   if (!source || !s || maskEmpty(s.mask) || useInpaint.getState().open) return null
   const { strength } = useInpaint.getState()
   const grid = s.mask.grid.slice()
-  const result = await useGen.getState().generate(tabId, { source, mask: { ...s.mask, grid }, prefill: s.prefill, strength })
+  const result = await useGen.getState().generate(tabId, { source, mask: { ...s.mask, grid }, prefill: s.prefill, strength }, maxAnlas)
   if (result.images.length) {
     const key = maskHash(grid)
     useInpaint.setState((st) => ({ maskKeys: { ...st.maskKeys, ...Object.fromEntries(result.images.map((x) => [x.id, key])) } }))

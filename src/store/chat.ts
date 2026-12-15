@@ -408,6 +408,16 @@ function setCard(x: CardCtx, patch: Partial<NonNullable<ChatAlt['card']>>) {
   }, { touch: false })
 }
 
+// Only the session that applied the card can identify its undo entry.
+const cardEdits = new WeakMap<Doc, { aiId: string; before: WeakRef<Doc> }>()
+
+export const isCardResult = (aiId: string, doc: Doc) => cardEdits.get(doc)?.aiId === aiId
+
+export function isCardEdit(aiId: string, doc: Doc, before?: Doc) {
+  const edit = cardEdits.get(doc)
+  return !!before && edit?.aiId === aiId && edit.before.deref() === before
+}
+
 const appliedCardKeys = (doc: Doc) => ({ afterKey: docKey(doc, aiOptions()), undoKey: cardUndoKey(doc) })
 
 /** Require the document to match the sent snapshot so applying an AI reply cannot overwrite intervening edits. */
@@ -425,6 +435,8 @@ export function applyCard(aiId: string) {
   const picked = allOn(plan)
   store.getState().applyDoc({ ...applyPlan(doc, plan, picked), meta: doc.meta })
   const after = store.getState().doc
+  if (after === doc) return
+  cardEdits.set(after, { aiId, before: new WeakRef(doc) })
   setCard(x, { status: 'applied', ...appliedCardKeys(after) })
   void recordAiVersion(x.docId, after, picked.size, x.user.text)
 }
@@ -433,14 +445,19 @@ export function undoCard(aiId: string) {
   const x = cardCtx(aiId)
   if (!x) return
   const store = activeStore()
-  if (canUndoCard(x.alt.card, store.getState().doc)) store.temporal.getState().undo()
+  const { doc } = store.getState()
+  const history = store.temporal.getState()
+  if (!isCardEdit(aiId, doc, history.pastStates.at(-1)?.doc) || !canUndoCard(x.alt.card, doc)) return
+  history.undo()
   setCard(x, { status: 'none', afterKey: undefined, undoKey: undefined })
 }
 
 export function previewCard(aiId: string) {
   const x = cardCtx(aiId)
   if (!x) return
-  previewAiPlan(x.alt.raw, x.user.text, (picked, total, after, rejected) => {
+  previewAiPlan(x.alt.raw, x.user.text, (picked, total, after, rejected, before) => {
+    if (after === before) return
+    cardEdits.set(after, { aiId, before: new WeakRef(before) })
     const y = cardCtx(aiId)
     const part = picked < total || rejected.length > 0
     if (y) setCard(y, { status: part ? 'reviewed' : 'applied', ...appliedCardKeys(after), rejected: part ? rejected : undefined })

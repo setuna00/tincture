@@ -2,11 +2,11 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { blankDoc } from './sample'
 import { stripFollow, useGen } from './gen'
-import { useMarks } from './gallery-marks'
-import { IMPORTED, openImage, useGallery, useGalleryUi } from './gallery'
+import { markPurging, moveImagesToTrash, useMarks } from './gallery-marks'
+import { IMPORTED, openImage, restoreImages, useGallery, useGalleryUi } from './gallery'
 import { useTabs } from './tabs'
 import { imageStore, versionStore, type GenImage } from './storage'
-import { loadVersions, recordVersion, useVersions } from './versions'
+import { loadVersions, recordAiVersion, recordVersion, useVersions } from './versions'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
@@ -18,6 +18,26 @@ beforeEach(() => {
   useMarks.setState({ trash: { b: 1 }, fav: {} })
   useGen.setState({ history: { [docId]: images }, selected: { [docId]: 'a' } })
   useGalleryUi.getState().set({ selected: ['d'], anchor: 'd' })
+})
+
+it('blocks restore and toast undo only while a permanent delete is in flight', () => {
+  moveImagesToTrash(['a'])
+  const notice = vi.mocked(toast).mock.calls[0][1]
+  markPurging('a', true)
+  try {
+    restoreImages(['a'])
+    expect(toast).toHaveBeenCalledOnce()
+    const action = notice?.action
+    if (!action || typeof action !== 'object' || !('onClick' in action)) throw new Error('Missing undo')
+    action.onClick({} as Parameters<typeof action.onClick>[0])
+    expect(useMarks.getState().trash).toHaveProperty('a')
+    restoreImages(['b'])
+    expect(useMarks.getState().trash).not.toHaveProperty('b')
+  } finally {
+    markPurging('a', false)
+  }
+  restoreImages(['a'])
+  expect(useMarks.getState().trash).not.toHaveProperty('a')
 })
 
 it('keeps an unreadable imported image in its gallery without creating a version or tab', async () => {
@@ -76,6 +96,27 @@ it('retries a failed version list before assigning the next version number', asy
     expect(list).toHaveBeenCalledTimes(2)
   } finally {
     list.mockRestore()
+  }
+})
+
+it('retries an AI snapshot against saved versions and reports persistent read failures', async () => {
+  const snapshot = blankDoc()
+  const prior = { id: 'saved', docId: 'ai-retry', kind: 'gen' as const, n: 7, createdAt: 1, snapshot }
+  const list = vi.spyOn(versionStore, 'list').mockRejectedValue(new Error('offline')).mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce([prior])
+  const put = vi.spyOn(versionStore, 'put').mockResolvedValue(undefined)
+  try {
+    const changed = structuredClone(snapshot)
+    changed.settings.gen.steps++
+    await recordAiVersion(prior.docId, changed, 2, 'request')
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ n: 8, kind: 'ai', snapshot: changed, aiCount: 2, aiRequest: 'request' }))
+    expect(toast.error).not.toHaveBeenCalled()
+    await recordAiVersion('ai-offline', snapshot, 1)
+    expect(toast.error).toHaveBeenCalledOnce()
+    expect(put).toHaveBeenCalledOnce()
+    expect(useVersions.getState().byDoc['ai-offline']).toBeUndefined()
+  } finally {
+    list.mockRestore()
+    put.mockRestore()
   }
 })
 

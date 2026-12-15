@@ -10,7 +10,7 @@ import { newDocSettings, usePrefs } from './prefs'
 import { getDocStore, useTabs } from './tabs'
 
 export type AgentReview = { applied: string[]; rejected?: string[] } | 'cancelled' | 'replaced' | 'timeout'
-type OnApplied = (picked: number, total: number, after: Doc, rejected: string[]) => void
+type OnApplied = (picked: number, total: number, after: Doc, rejected: string[], before: Doc) => void
 
 export type AiPreview = {
   plan: AiPlan

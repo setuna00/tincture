@@ -23,7 +23,7 @@ import { copyImage, downloadImage, saveLabel } from '@/components/gen/image-io'
 import { ImageCopyTip } from '@/components/image-copy-tip'
 import { canCopyImage } from '@/lib/clipboard'
 import { SORT_DEFAULT_DIR, type Entry, type SortBy, type SortDir } from '@/lib/gallery-stacks'
-import { openImage, purgeImages, removeFromDir, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks } from '@/store/gallery'
+import { openImage, purgeImages, removeFromDir, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks, usePurging } from '@/store/gallery'
 import type { GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
 import { DirChoices } from './dirs'
@@ -54,6 +54,7 @@ function Items({ all, entries, later }: { all: GenImage[]; entries: Entry[]; lat
   useTranslation()
   const menu = useGalleryUi((s) => s.menu)
   const selected = useGalleryUi((s) => s.selected)
+  const purging = usePurging((busy) => selected.some((id) => busy.has(id)))
   const fav = useMarks((s) => s.fav)
   const trash = useMarks((s) => s.trash)
   const scope = useGalleryUi((s) => s.scope)
@@ -68,9 +69,9 @@ function Items({ all, entries, later }: { all: GenImage[]; entries: Entry[]; lat
     return (
       <>
         {n > 1 && <ContextMenuLabel>{tr('gallery.menu.images', { v0: n, count: n })}</ContextMenuLabel>}
-        <ContextMenuItem className={T} onSelect={() => restoreImages(ids)} data-testid="gallery-menu-restore">
+        <ContextMenuItem className={T} onSelect={() => restoreImages(ids)} disabled={purging} data-testid="gallery-menu-restore">
           <Icon icon={RestoreBinIcon} size={14} />{tr('gallery.menu.restore')}</ContextMenuItem>
-        <ContextMenuItem className={T} variant="destructive" onSelect={() => void purgeImages(ids)} data-testid="gallery-menu-purge">
+        <ContextMenuItem className={T} variant="destructive" onSelect={() => void purgeImages(ids)} disabled={purging} data-testid="gallery-menu-purge">
           <Icon icon={Delete02Icon} size={14} />{tr('gallery.menu.permanentlyDelete')}<ContextMenuShortcut>Del</ContextMenuShortcut>
         </ContextMenuItem>
       </>

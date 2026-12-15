@@ -7,7 +7,7 @@ import { Icon } from '@/components/icon'
 import { Button } from '@/components/ui/button'
 import { dragOutProps } from '@/components/gen/drag-out'
 import { fitStyle, transparencyStyle, useZoomPan } from '@/components/gen/zoom-pan'
-import { thumbUrl } from '@/lib/thumbs'
+import { useThumbUrl } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
 import { useGalleryUi } from '@/store/gallery'
 import { imageUrl, type GenImage } from '@/store/gen'
@@ -71,6 +71,7 @@ function Stage({ img, onZoom }: { img: GenImage; onZoom: () => void }) {
   const bg = useNai((s) => s.transparencyBg)
   const color = useNai((s) => s.transparencyColor)
   const [full, setFull] = useState(false)
+  const small = useThumbUrl(full || img.missing ? undefined : img.id, true)
   if (img.missing)
     return (
       <div ref={box} className="absolute inset-0 overflow-hidden" data-testid="gallery-viewer">
@@ -79,7 +80,6 @@ function Stage({ img, onZoom }: { img: GenImage; onZoom: () => void }) {
         </div>
       </div>
     )
-  const small = thumbUrl(img.id)
   const style = { ...fitStyle(img.width, img.height, true), transform }
   return (
     <div

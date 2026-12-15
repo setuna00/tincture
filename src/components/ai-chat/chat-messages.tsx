@@ -18,6 +18,8 @@ import { openSettings } from '@/lib/settings-nav'
 import {
   applyCard,
   cardPlan,
+  isCardEdit,
+  isCardResult,
   openCardInTab,
   previewCard,
   regenChat,
@@ -28,7 +30,7 @@ import {
   undoCard,
   useChat,
 } from '@/store/chat'
-import { useDoc } from '@/store/context'
+import { useDoc, useHistory } from '@/store/context'
 import { usePrefs } from '@/store/prefs'
 import { EmptyActions } from './chat-actions'
 import { ChatMd } from './chat-md'
@@ -316,7 +318,8 @@ function ChangeCard({ m, a, user }: { m: ChatAiMsg; a: ChatAlt; user: ChatUserMs
   useTranslation()
   const card = a.card!
   const plan = useMemo(() => cardPlan(user, a), [user, a, i18n.resolvedLanguage])
-  const canUndo = useDoc((s) => canUndoCard(card, s.doc))
+  const applied = useDoc((s) => card.status === 'applied' && isCardResult(m.id, s.doc) ? s.doc : null)
+  const canUndo = useHistory((s) => !!applied && isCardEdit(m.id, applied, s.pastStates.at(-1)?.doc) && canUndoCard(card, applied))
   return (
     <div className="chat-card-box" data-testid="ai-change-card" data-status={card.status}>
       <div className="chat-card-h">

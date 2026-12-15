@@ -496,6 +496,12 @@ function overBudget(tabId: string, max: number, error?: GenResult['error']): Too
 /** Refuse overlapping agent confirmations so one call cannot replace another call awaiting permission to spend Anlas. */
 let step: 'waiting' | 'asking' | null = null
 
+// A token can change and change back while an image is being generated.
+let accountEpoch = 0
+useNai.subscribe((s, prev) => {
+  if (s.token !== prev.token) accountEpoch++
+})
+
 function confirmedAnlas() {
   const { account } = useNai.getState()
   return account.status === 'ok' ? account.account.anlas : null
@@ -567,15 +573,17 @@ async function generateImages(a: { tab?: string; max_anlas?: unknown }): Promise
     if (answer === 'cancel') return json({ tab: tabId, generated: 0, waited_seconds: waited, note: 'The user did not confirm; nothing was generated.' })
     checkTarget(tabId)
   }
+  const accountAtStart = accountEpoch
   const before = confirmedAnlas()
   const r = await useGen.getState().generate(tabId, undefined, max)
   if (r.error?.kind === 'over_budget') throw overBudget(tabId, max!, r.error)
   if (!r.images.length) throw new ToolError(failText(r.error ?? { kind: 'failed', message: 'no image came back' }))
-  const [left, images, paths] = await Promise.all([
+  const [balance, images, paths] = await Promise.all([
     anlasAfter(),
     Promise.all(r.images.map(async (img) => ({ data: await toBase64(await shrinkJpeg(await imageBlob(img), AGENT_IMAGE_PX)), mimeType: 'image/jpeg' }))),
     Promise.all(r.images.map((img) => imageStore.path(img.id))),
   ])
+  const left = accountAtStart === accountEpoch ? balance : null
   const text = json({
     tab: tabId,
     version: r.images[0].version ?? null,

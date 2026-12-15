@@ -19,11 +19,11 @@ import { LightboxContent } from '@/components/gen/lightbox'
 import { copyImage, downloadImage, saveLabel } from '@/components/gen/image-io'
 import { SIDE_MAX, type Entry, type Stack } from '@/lib/gallery-stacks'
 import { formatTime } from '@/lib/format-time'
-import { thumbUrl, wantThumb } from '@/lib/thumbs'
+import { useThumbUrl } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
-import { IMPORTED, openImage, purgeImages, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks } from '@/store/gallery'
+import { IMPORTED, openImage, purgeImages, restoreImages, toggleFav, trashImages, useGalleryUi, useMarks, usePurging } from '@/store/gallery'
 import { renameImage, renameStack } from '@/store/gallery-names'
-import { imageBlob, imageUrl, type GenImage } from '@/store/gen'
+import { imageUrl, type GenImage } from '@/store/gen'
 import { usePrefs } from '@/store/prefs'
 import { openSide, selectedStack, useGalleryNamer } from './data'
 import { MissingFile } from './missing'
@@ -75,8 +75,7 @@ function None({ count }: { count: number }) {
 
 function Thumb({ img, className }: { img: GenImage; className?: string }) {
   useTranslation()
-  const [url, setUrl] = useState<string | null | undefined>(() => (img.missing ? null : thumbUrl(img.id)))
-  useEffect(() => (img.missing ? undefined : wantThumb(img.id, () => imageBlob(img), setUrl)), [img])
+  const url = useThumbUrl(img.missing ? undefined : img.id)
   return url ? <img src={url} alt="" draggable={false} className={cn('object-cover', className)} /> : <span className={cn('block bg-surface-2', className)} />
 }
 
@@ -404,15 +403,16 @@ function NameInput({ value, onDone }: { value: string; onDone: (v: string | null
 }
 
 function TrashActions({ ids }: { ids: string[] }) {
+  const purging = usePurging((busy) => ids.some((id) => busy.has(id)))
   useTranslation()
   const n = ids.length
   return (
     <>
-      <Button variant="outline" size="sm" className="h-7 gap-1 text-[12px]" onClick={() => restoreImages(ids)} data-testid="gallery-restore">
+      <Button variant="outline" size="sm" className="h-7 gap-1 text-[12px]" onClick={() => restoreImages(ids)} disabled={purging} data-testid="gallery-restore">
         <Icon icon={RestoreBinIcon} size={14} />
         {n > 1 ? tr('gallery.detail.restoreImages', { v0: n, count: n }) : tr('gallery.detail.restore')}
       </Button>
-      <Button variant="outline" size="sm" className="h-7 gap-1 text-[12px] text-(--danger)" onClick={() => void purgeImages(ids)} data-testid="gallery-purge">
+      <Button variant="outline" size="sm" className="h-7 gap-1 text-[12px] text-(--danger)" onClick={() => void purgeImages(ids)} disabled={purging} data-testid="gallery-purge">
         <Icon icon={Delete02Icon} size={14} />
         {n > 1 ? tr('gallery.detail.permanentlyDeleteImages', { v0: n, count: n }) : tr('gallery.detail.permanentlyDelete')}
       </Button>

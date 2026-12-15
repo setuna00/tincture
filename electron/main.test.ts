@@ -74,6 +74,20 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+it('requires the new page to register its own flush handler after reload', () => {
+  ipc.emit('pe:can-flush', page)
+  contents.emit('did-navigate-in-page')
+  const preventDefault = vi.fn()
+  win.emit('close', { preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  app.emit('second-instance', {}, [])
+  contents.emit('did-navigate')
+  contents.send.mockClear()
+  win.emit('close', { preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  expect(contents.send).not.toHaveBeenCalled()
+})
+
 it('ignores a late acknowledgement after reopening and closing again', () => {
   ipc.emit('pe:can-flush', page)
   const startClose = () => {

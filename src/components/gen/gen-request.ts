@@ -64,7 +64,7 @@ export function acceptGenConfirm(tabId: string, shown: number) {
       return
     }
     closeGenConfirm('run')
-    void runInpaint(tabId, target.docId)
+    void runManual(tabId, current.price, target)
     return
   }
   const current = currentQuote(tabId)
@@ -73,7 +73,7 @@ export function acceptGenConfirm(tabId: string, shown: number) {
     return
   }
   closeGenConfirm('run')
-  if (!state.agent) void useGen.getState().generate(tabId)
+  if (!state.agent) void runManual(tabId, current.parts.total)
 }
 
 export function genDesc(n: number, encodeCount = 0) {
@@ -84,7 +84,7 @@ export const agentGenTitle = () => tr('gen.page.agentTitle')
 
 let agentDialog: ReturnType<typeof confirmSpend> | null = null
 
-async function confirmGenDialog(tabId: string, quote: GenQuote, agent: boolean): Promise<GenAnswer> {
+async function confirmGenDialog(tabId: string, quote: GenQuote, agent: boolean): Promise<number | 'cancel' | 'busy'> {
   for (;;) {
     const dialog = confirmSpend({
       title: agent ? agentGenTitle() : tr('settings.generate'),
@@ -99,30 +99,52 @@ async function confirmGenDialog(tabId: string, quote: GenQuote, agent: boolean):
     if (!ok) return 'cancel'
     if (agent && genBusy(useGen.getState())) return 'busy'
     const current = currentQuote(tabId)
-    if (!priceIncreased(quote.parts.total, current.parts.total)) return 'run'
+    if (!priceIncreased(quote.parts.total, current.parts.total)) return Math.max(0, current.parts.total)
     quote = current
   }
 }
 
-async function confirmInpaintDialog(tabId: string, source: GenImage, quote: InpaintQuote): Promise<boolean> {
+async function confirmInpaintDialog(tabId: string, source: GenImage, quote: InpaintQuote): Promise<number | null> {
   for (;;) {
     const ok = await confirmSpend({ title: tr('gen.actions.inpaint'), body: inpaintDesc(source, quote.n), action: tr('gen.actions.inpaint'), price: Math.max(0, quote.price) }).ok
-    if (!ok) return false
+    if (!ok) return null
     const current = inpaintQuote(tabId, source)
-    if (!priceIncreased(quote.price, current.price)) return true
+    if (!priceIncreased(quote.price, current.price)) return Math.max(0, current.price)
     quote = current
+  }
+}
+
+/** Keep the accepted price through history loading, reference encoding and the final send. */
+async function runManual(tabId: string, limit: number | undefined, target?: { docId: string; source: GenImage }) {
+  const token = useNai.getState().token
+  const store = getDocStore(tabId)
+  const doc = store.getState().doc
+  const valid = () => !genBusy(useGen.getState()) && useNai.getState().token === token && store.getState().doc === doc &&
+    (!target || inpaintTarget(tabId)?.source === target.source)
+  for (;;) {
+    const result = target
+      ? await runInpaint(tabId, target.docId, limit)
+      : await useGen.getState().generate(tabId, undefined, limit)
+    if (result?.error?.kind !== 'over_budget' || !valid()) return
+    // The previous attempt has released running. Only ask for work that is still outstanding.
+    const accepted = target
+      ? await confirmInpaintDialog(tabId, target.source, inpaintQuote(tabId, target.source))
+      : await confirmGenDialog(tabId, currentQuote(tabId), false)
+    if (typeof accepted !== 'number' || !valid()) return
+    limit = accepted
   }
 }
 
 /** Another roll of the inpaint state: the same confirm rules as Generate. */
 async function requestInpaint(tabId: string, docId: string, source: GenImage, shown: boolean) {
-  const run = () => void runInpaint(tabId, docId)
+  const run = (limit?: number) => void runManual(tabId, limit, { docId, source })
   if (!useNai.getState().confirmSpend || genBusy(useGen.getState())) return run()
   const quote = inpaintQuote(tabId, source)
   // Zero means free; negative prices mean unavailable or unknown. generate() must validate those cases.
-  if (quote.price <= 0) return run()
+  if (quote.price <= 0) return run(0)
   if (!shown) {
-    if (await confirmInpaintDialog(tabId, source, quote)) run()
+    const accepted = await confirmInpaintDialog(tabId, source, quote)
+    if (accepted !== null) run(accepted)
     return
   }
   const el = document.activeElement
@@ -133,14 +155,15 @@ async function requestInpaint(tabId: string, docId: string, source: GenImage, sh
 export async function requestGenerate(tabId: string, shown = true) {
   const target = inpaintTarget(tabId)
   if (target) return requestInpaint(tabId, target.docId, target.source, shown)
-  const run = () => void useGen.getState().generate(tabId)
+  const run = (limit?: number) => void runManual(tabId, limit)
   const nai = useNai.getState()
   if (!nai.confirmSpend || genBusy(useGen.getState())) return run()
   const quote = currentQuote(tabId)
   // Zero means free; negative prices mean unavailable or unknown. generate() must validate those cases.
-  if (quote.parts.total <= 0) return run()
+  if (quote.parts.total <= 0) return run(0)
   if (!shown) {
-    if (await confirmGenDialog(tabId, quote, false) === 'run') run()
+    const accepted = await confirmGenDialog(tabId, quote, false)
+    if (typeof accepted === 'number') run(accepted)
     return
   }
   const el = document.activeElement
@@ -150,7 +173,10 @@ export async function requestGenerate(tabId: string, shown = true) {
 
 export async function askAgentGenerate(tabId: string, shown: boolean): Promise<GenAnswer> {
   const quote = currentQuote(tabId)
-  if (!shown) return confirmGenDialog(tabId, quote, true)
+  if (!shown) {
+    const answer = await confirmGenDialog(tabId, quote, true)
+    return typeof answer === 'number' ? 'run' : answer
+  }
   return new Promise((resolve) => useGenConfirm.setState({ tabId, quote, inpaint: undefined, back: null, agent: resolve }))
 }
 

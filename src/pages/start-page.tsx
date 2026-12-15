@@ -21,10 +21,10 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tip } from '@/components/tip'
 import { chipLiteral, exportString } from '@/lib/nai'
 import { chipZh } from '@/lib/tagdb'
-import { markShown, thumbUrl, wantThumb, wasShown } from '@/lib/thumbs'
+import { markShown, useThumbUrl, wasShown } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
 import { allSections } from '@/store/doc'
-import { imageBlob, useGen, useShownHistory, type GenImage } from '@/store/gen'
+import { useGen, useShownHistory, type GenImage } from '@/store/gen'
 import { isRecentLink, recentViews, useLibrary, type RecentView, type SavedDoc } from '@/store/library'
 import { newBlankDoc } from '@/store/new-doc'
 import { forkDoc, getDocStore, tabOfSaved, useTabs } from '@/store/tabs'
@@ -527,9 +527,8 @@ function RecentPreview({ doc }: { doc: Doc }) {
 }
 
 function RecentThumb({ img }: { img: GenImage }) {
-  const [url, setUrl] = useState<string | null | undefined>(() => thumbUrl(img.id))
+  const url = useThumbUrl(img.id)
   const [ready, setReady] = useState(() => wasShown(img.id))
-  useEffect(() => wantThumb(img.id, () => imageBlob(img), setUrl), [img])
   if (!url) return null
   return (
     <img

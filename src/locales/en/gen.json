@@ -98,6 +98,8 @@
     "included": "Includes {{v1}}",
     "switchModel": "Switches to {{v0}}",
     "importedWithModel": "{{v0}}; model switched to {{v1}}",
+    "exportTooLarge": "Cannot export a file larger than the import limit",
+    "exportInBatches": "File exceeds the import limit. Export in smaller batches",
     "cannotImportVibe": "Cannot import Vibe Transfer file",
     "alreadyVibes": "These images are already added as Vibe Transfer",
     "alreadyVibe": "This image is already added as Vibe Transfer",

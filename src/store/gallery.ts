@@ -20,7 +20,7 @@ import { confirmDelete } from './confirm'
 import { byNewest, forgetImages, mergeImageHistory, useGen, type GenImage } from './gen'
 import { isImage } from './import'
 import { newDocSettings, NSFW_MAX_LEVEL, usePrefs } from './prefs'
-import { moveImagesToTrash, useMarks } from './gallery-marks'
+import { markPurging, moveImagesToTrash, useMarks, usePurging } from './gallery-marks'
 import { nameKey } from './gallery-names'
 import { useLibrary, type RecentCopy } from './library'
 import { imageStore } from './storage'
@@ -28,7 +28,7 @@ import { tabOfDoc, tabOfSaved, useTabs } from './tabs'
 import { loadVersions, recordVersion } from './versions'
 import type { Doc } from '@/types'
 
-export { IMPORTED, useMarks }
+export { IMPORTED, useMarks, usePurging }
 
 interface GalleryData {
   images: GenImage[] | null
@@ -128,14 +128,15 @@ export async function trashImages(ids: readonly string[]) {
 }
 
 export function restoreImages(ids: readonly string[]) {
-  if (!ids.length) return
-  useMarks.setState(restore(marks(), ids))
+  const current = marks()
+  if (!ids.length || ids.some((id) => usePurging.getState().has(id) || !(id in current.trash))) return
+  useMarks.setState(restore(current, ids))
   useGalleryUi.getState().set(emptyGallerySelection())
   toast(ids.length > 1 ? tr('gallery.actions.restoredImages', { v0: ids.length, count: ids.length }) : tr('gallery.actions.restoredImage'), { id: 'gallery-restore' })
 }
 
 export async function purgeImages(ids: readonly string[], ask: { title: string; action: string } = { title: ids.length > 1 ? tr('gallery.actions.permanentlyDeleteImages', { v0: ids.length, count: ids.length }) : tr('gallery.actions.permanentlyDeleteThisImage'), action: tr('gallery.actions.permanentlyDelete') }) {
-  if (!ids.length) return
+  if (!ids.length || ids.some((id) => usePurging.getState().has(id))) return
   const trash = useMarks.getState().trash
   if (!(await confirmDelete({ ...ask, body: tr('gallery.actions.deletedImagesCannotBeRestored') }))) return
   const requested = new Set(ids)
@@ -154,7 +155,7 @@ export async function purgeImages(ids: readonly string[], ask: { title: string; 
     forgetImages(gone)
     for (const id of deleted) dropThumb(id)
     toast(deleted.length > 1 ? tr('gallery.actions.permanentlyDeletedImages', { v0: deleted.length, count: deleted.length }) : tr('gallery.actions.permanentlyDeletedImage'), { id: 'gallery-purge' })
-  })
+  }, markPurging)
 }
 
 export function emptyTrash() {

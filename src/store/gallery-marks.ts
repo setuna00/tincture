@@ -24,6 +24,18 @@ export const useMarks = create<MarksState>()(
   }),
 )
 
+// Keep in-flight deletes out of persisted marks. Queued images remain restorable until their DELETE starts.
+export const usePurging = create<ReadonlySet<string>>(() => new Set<string>())
+
+export function markPurging(id: string, busy: boolean) {
+  const current = usePurging.getState()
+  if (current.has(id) === busy) return
+  const next = new Set(current)
+  if (busy) next.add(id)
+  else next.delete(id)
+  usePurging.setState(next, true)
+}
+
 export const pickCover = (id: string) => useMarks.setState((s) => ({ covers: { ...s.covers, [id]: Date.now() } }))
 
 export function moveImagesToTrash(ids: readonly string[], onUndo?: () => void) {
@@ -35,7 +47,10 @@ export function moveImagesToTrash(ids: readonly string[], onUndo?: () => void) {
     action: {
       label: tr('gallery.galleryMarks.undo'),
       onClick: () => {
-        useMarks.setState(restore(useMarks.getState(), fresh))
+        const marks = useMarks.getState()
+        const available = fresh.filter((id) => id in marks.trash && !usePurging.getState().has(id))
+        if (!available.length) return
+        useMarks.setState(restore(marks, available))
         onUndo?.()
       },
     },

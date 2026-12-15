@@ -7,10 +7,9 @@ import { composing } from '@/components/draft-field'
 import { Section, Collapse } from '@/components/settings/kit'
 import { Button } from '@/components/ui/button'
 import { Tip } from '@/components/tip'
-import { useGen } from '@/store/gen'
+import { switchLibrary, useGen } from '@/store/gen'
 import { desktop } from '@/lib/desktop'
-import { changeLibraryDir, libraryDir, revealLibraryDir, serverMode } from '@/store/storage'
-import { flushDocWrites } from '@/store/tabs'
+import { libraryDir, revealLibraryDir, serverMode } from '@/store/storage'
 
 /** Library folder section of the General page; hidden in browser-only builds. */
 export function LibrarySection() {
@@ -41,8 +40,7 @@ export function LibrarySection() {
   const apply = async () => {
     if (busy || !draft.trim() || same || useGen.getState().running) return
     setBusy(true)
-    flushDocWrites()
-    const r = await changeLibraryDir(draft)
+    const r = await switchLibrary(draft)
     if ('error' in r) {
       setError(r.error)
       setBusy(false)

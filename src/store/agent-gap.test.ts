@@ -54,7 +54,7 @@ it('can generate immediately when the entire gap has already elapsed', async () 
   expect(generate).toHaveBeenCalledTimes(1)
 })
 
-it.each(['error', 'timeout', 'stale before'])('reports unknown spending when a balance is unavailable (%s)', async (mode) => {
+it.each(['error', 'timeout', 'stale before', 'switch', 'switch back', 'same'])('reports spending only for verified balances on the same account (%s)', async (mode) => {
   const account = naiApi.parseSubscription({ trainingStepsLeft: 100 })
   useNai.setState({ token: 'test', account: mode === 'stale before' ? { status: 'error', error: 'network', account } : { status: 'ok', account } })
   const read = vi.spyOn(naiApi, 'fetchSubscription')
@@ -63,6 +63,8 @@ it.each(['error', 'timeout', 'stale before'])('reports unknown spending when a b
   else read.mockResolvedValue({ ...account, anlas: 80 })
   const shrink = vi.spyOn(thumbs, 'shrinkJpeg').mockResolvedValue(new Blob())
   generate.mockImplementationOnce(async () => {
+    if (mode.startsWith('switch')) useNai.setState({ token: 'second' })
+    if (mode === 'switch back') useNai.setState({ token: 'test' })
     void useNai.getState().refresh()
     return { images: [{ id: 'image', tabId: 'tab', batch: 'b', index: 0, createdAt: 1, seed: 1, width: 64, height: 64, model: 'v5-full', mime: 'image/png', size: 1, doc: blankDoc() }] }
   })
@@ -72,7 +74,7 @@ it.each(['error', 'timeout', 'stale before'])('reports unknown spending when a b
     await vi.advanceTimersByTimeAsync(10_000)
     const reply = await pending
     if (typeof reply === 'string') throw new Error('Expected a generation reply')
-    expect(JSON.parse(reply.text)).toMatchObject({ anlas_spent: null, anlas_left: mode === 'stale before' ? 80 : null })
+    expect(JSON.parse(reply.text)).toMatchObject({ anlas_spent: mode === 'same' ? 20 : null, anlas_left: mode === 'same' || mode === 'stale before' ? 80 : null })
     expect(read).toHaveBeenCalledOnce()
   } finally {
     read.mockRestore()

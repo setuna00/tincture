@@ -11,7 +11,7 @@ import { Tip } from '@/components/tip'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { hitTest, justify, locate, neighbor, type LaidRow } from '@/lib/gallery'
 import type { Entry, Stack } from '@/lib/gallery-stacks'
-import { markShown, thumbUrl, wantThumb, wasShown } from '@/lib/thumbs'
+import { markShown, useThumbUrl, wantThumb, wasShown } from '@/lib/thumbs'
 import { cn } from '@/lib/utils'
 import { emptyGallerySelection, toggleFav, useGalleryUi, useMarks } from '@/store/gallery'
 import { pickCover } from '@/store/gallery-marks'
@@ -440,15 +440,13 @@ export function GalleryGrid({ label, entries, sections = null, onFold, resetKey,
 }
 
 function useThumb(img: GenImage | undefined) {
-  const [url, setUrl] = useState<string | null | undefined>(() => (img ? thumbUrl(img.id) : undefined))
+  const url = useThumbUrl(img?.id)
   const [ready, setReady] = useState(() => (img ? wasShown(img.id) : false))
   const [for_, setFor] = useState(img?.id)
   if (img?.id !== for_) {
     setFor(img?.id)
-    setUrl(img ? thumbUrl(img.id) : undefined)
     setReady(img ? wasShown(img.id) : false)
   }
-  useEffect(() => (img ? wantThumb(img.id, () => imageBlob(img), setUrl) : undefined), [img])
   const onLoad = () => {
     if (!img) return
     markShown(img.id)

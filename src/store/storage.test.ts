@@ -132,6 +132,21 @@ describe('library write queues', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([204, 423])('locks only dispatched purges and releases them after HTTP %i', async (status) => {
+    const respond = holdNextRequest()
+    const busy = vi.fn()
+    const deleted = vi.fn()
+    const trash = new Set([image.id, 'later'])
+    storage.imageStore.purge([image, { ...image, id: 'later' }], (id) => trash.has(id), deleted, busy)
+    expect(busy.mock.calls).toEqual([[image.id, true]])
+    trash.delete('later')
+    respond(new Response(null, { status }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(busy.mock.calls).toEqual([[image.id, true], [image.id, false]])
+    expect(deleted).toHaveBeenCalledTimes(status === 204 ? 1 : 0)
+    expect(urls()).toEqual(['/api/images/img1?purge=1'])
+  })
+
   it('returns false at the deadline and true once a retried write is acknowledged', async () => {
     request.mockImplementation(() => Promise.resolve(new Response(null, { status: 500 })))
     storage.safeStorage.setItem('pe:tabs', 'edited')

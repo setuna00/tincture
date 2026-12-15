@@ -353,6 +353,11 @@ async function createWindow(url: string) {
     if (process.env.PE_NO_FOCUS === '1') w.showInactive()
     else w.show()
   })
+  // Reload keeps the WebContents ID but replaces the page that registered the flush handler.
+  w.webContents.on('did-navigate', () => {
+    canFlush.delete(w.webContents.id)
+    if (closing) finishClose(w, closing.id)
+  })
   w.on('close', (e) => {
     if (closeNow) return
     if (closing) return e.preventDefault()

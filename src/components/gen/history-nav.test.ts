@@ -17,6 +17,18 @@ const v3doc = { ...blankDoc(), settings: { ...v1doc.settings, gen: { ...v1doc.se
 const v3 = ver('v3', 3, v3doc)
 const segLabels = (list: GenImage[], vs = versions) => segments(list, vs).map((s) => [s.key, s.label, s.images.map((x) => x.id)])
 
+it('indexes a history once per list and preserves the earliest matching prompt', () => {
+  let reads = 0
+  const list = Array.from({ length: 100 }, (_, i) => ({
+    ...ver(String(i), i + 1),
+    get id() { reads++; return String(i) },
+  }))
+  for (let i = 0; i < list.length; i++) expect(imageVersion(img('a', { versionId: String(i) }), list)).toBe(list[i])
+  expect(reads).toBeLessThanOrEqual(list.length * 2)
+  expect(imageVersion(img('b', { label: 'inpaint' }), list)).toBe(list[0])
+  expect(imageVersion(img('c', { versionId: v3.id }), [...list, v3])).toBe(v3)
+})
+
 it('orders runs by time, one per batch', () => {
   const a = img('a', { versionId: 'v1' })
   const b1 = img('b1', { versionId: 'v2', doc: v2doc, batch: 'b' })

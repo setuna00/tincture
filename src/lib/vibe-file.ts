@@ -154,7 +154,7 @@ export interface VibeExport {
 }
 
 /** NovelAI Vibe serialization stores createdAt in milliseconds. */
-export async function vibeObject(v: VibeExport) {
+export async function vibeObject(v: VibeExport, budget = vibeImportBudget()) {
   const encodings: Record<string, Record<string, { encoding: string; params?: { information_extracted: number } }>> = {}
   let id: string
   if (v.image) {
@@ -165,7 +165,7 @@ export async function vibeObject(v: VibeExport) {
     encodings[ENC_KEY[e.model]] = { unknown: { encoding: e.data, params: { information_extracted: e.info } } }
     id = await sha256Text(e.data)
   }
-  return {
+  const entry = {
     identifier: VIBE_ID,
     version: 1,
     type: v.image ? 'image' : 'encoding',
@@ -177,17 +177,27 @@ export async function vibeObject(v: VibeExport) {
     createdAt: v.createdAt,
     importInfo: { model: MODELS[v.model].api, information_extracted: v.info, strength: v.strength },
   }
+  // Charge the exact serialized fields, including thumbnails, model keys and cached encodings.
+  parseOne(entry, budget)
+  return entry
+}
+
+function exportText(value: unknown) {
+  const text = JSON.stringify(value, null, 2)
+  checkVibeText(text)
+  return text
 }
 
 export async function vibeFile(v: VibeExport): Promise<{ name: string; text: string }> {
   const o = await vibeObject(v)
-  return { name: `${o.name}${VIBE_EXT}`, text: JSON.stringify(o, null, 2) }
+  return { name: `${o.name}${VIBE_EXT}`, text: exportText(o) }
 }
 
-export async function bundleFile(vs: VibeExport[], now = new Date()): Promise<{ name: string; text: string }> {
+export async function bundleFile(vs: Iterable<VibeExport> | AsyncIterable<VibeExport>, now = new Date()): Promise<{ name: string; text: string }> {
   const vibes = []
-  for (const v of vs) vibes.push(await vibeObject(v))
-  return { name: `${now.toISOString().slice(0, 10)}${BUNDLE_EXT}`, text: JSON.stringify({ identifier: BUNDLE_ID, version: 1, vibes }, null, 2) }
+  const budget = vibeImportBudget()
+  for await (const v of vs) vibes.push(await vibeObject(v, budget))
+  return { name: `${now.toISOString().slice(0, 10)}${BUNDLE_EXT}`, text: exportText({ identifier: BUNDLE_ID, version: 1, vibes }) }
 }
 
 export const isVibeFileName = (name: string) => /\.naiv4vibe(bundle)?$/i.test(name)
